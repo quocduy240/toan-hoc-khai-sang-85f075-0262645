@@ -1211,6 +1211,232 @@ export async function fetchProcessAiInsights(params: {
   };
 }
 
+export const SLA_SAMPLE_PROPOSAL_CODES = [
+  'KB-901A',
+  'KB-902B',
+  'KB-903C',
+  'KB-904D',
+  'KB-905E',
+  'KB-906F',
+  'KB-907G',
+  'KB-908H',
+] as const;
+
+function buildSampleProposalsSeed(actor: UserProfileRecord) {
+  const adminName = clampString(actor.displayName, 2, 80, 'Quản trị Web');
+  return [
+    {
+      id: makeDocId('kb'),
+      proposalCode: 'KB-901A',
+      submitterRole: 'parent' as OpsRole,
+      submitterName: 'Chị Đặng Thu Hà (PH Thảo Vy)',
+      category: 'webapp' as ProposalCategory,
+      title: 'Bổ sung nút tải nhanh lịch học tuần kế tiếp ngay trên giao diện di động',
+      description:
+        'Khi xem báo cáo tiến độ của con trên điện thoại, phụ huynh muốn có nút lưu nhanh lịch buổi học tiếp theo và bài tập cần nhắc con mà không cần chụp màn hình.',
+      priority: 'P1' as ProposalPriority,
+      ownerRole: 'admin' as ProposalOwnerRole,
+      assigneeName: adminName,
+      aiRationale:
+        'Tác động trực tiếp trải nghiệm phụ huynh trên mobile và tỷ lệ theo dõi bài tập đúng hạn.',
+      slaDueAtIso: addHoursIso(-1.5), // Overdue P1 in_progress
+      status: 'in_progress' as ProposalStatus,
+      resolutionNote: 'Đang thiết kế khối tóm tắt lịch tuần đồng bộ với lộ trình 2 chiều.',
+      satisfactionRating: 0,
+    },
+    {
+      id: makeDocId('kb'),
+      proposalCode: 'KB-902B',
+      submitterRole: 'teacher' as OpsRole,
+      submitterName: 'ThS. Trần Minh Khôi (Giáo viên)',
+      category: 'pedagogy' as ProposalCategory,
+      title: 'Thêm bộ 5 bài tập phân tích ngược Hình học lớp 8 có gợi ý bậc 1 nhẹ hơn',
+      description:
+        'Nhiều học sinh mới chuyển từ học thuộc sang tư duy chứng minh còn bỡ ngỡ ở câu gợi mở đầu tiên. Đề xuất tách gợi ý bậc 1 thành câu hỏi nhận diện dữ kiện.',
+      priority: 'P2' as ProposalPriority,
+      ownerRole: 'teacher' as ProposalOwnerRole,
+      assigneeName: 'ThS. Trần Minh Khôi',
+      aiRationale:
+        'Cải tiến trực tiếp hiệu quả sư phạm Socratic và giảm tỷ lệ học sinh bỏ dở bài tập.',
+      slaDueAtIso: addHoursIso(18),
+      status: 'resolved' as ProposalStatus, // Completed (awaiting verification)
+      resolutionNote: 'Đã biên soạn 5 bài mẫu và cập nhật kịch bản gợi mở bậc 1 trên kho bài giảng.',
+      satisfactionRating: 0,
+    },
+    {
+      id: makeDocId('kb'),
+      proposalCode: 'KB-903C',
+      submitterRole: 'student' as OpsRole,
+      submitterName: 'Lê Hoàng Gia Bảo (Học sinh)',
+      category: 'pedagogy' as ProposalCategory,
+      title: 'Đề xuất bổ sung chế độ bấm giờ 15 phút cho bài luyện tốc độ Đạo hàm',
+      description:
+        'Khi tự luyện câu vận dụng cao buổi tối, em muốn có bộ đếm giờ 15 phút để rèn tâm lý phòng thi THPT Quốc gia.',
+      priority: 'P2' as ProposalPriority,
+      ownerRole: 'admin' as ProposalOwnerRole,
+      assigneeName: adminName,
+      aiRationale: 'Nâng cao hiệu quả tự học 24/7 cho khối lớp 11–12 luyện thi.',
+      slaDueAtIso: addHoursIso(4.5), // Approaching SLA, Pending Review (triaged)
+      status: 'triaged' as ProposalStatus,
+      resolutionNote: '',
+      satisfactionRating: 0,
+    },
+    {
+      id: makeDocId('kb'),
+      proposalCode: 'KB-904D',
+      submitterRole: 'applicant' as OpsRole,
+      submitterName: 'Anh Nguyễn Văn Nam (Người đăng ký)',
+      category: 'care_ops' as ProposalCategory,
+      title: 'Gửi sẵn tài liệu chuẩn bị trước 24h cho buổi đánh giá năng lực 1-1',
+      description:
+        'Phụ huynh đăng ký mới thường chưa biết cần chuẩn bị vở, bút hay máy tính bảng khi đánh giá Zoom. Gửi checklist ngắn trước 24h sẽ giúp buổi học suôn sẻ hơn.',
+      priority: 'P3' as ProposalPriority,
+      ownerRole: 'coordinator' as ProposalOwnerRole,
+      assigneeName: 'Giáo vụ Tuyển sinh',
+      aiRationale: 'Tối ưu quy trình tiếp nhận đầu vào và giảm tỷ lệ trễ giờ buổi đánh giá 1-1.',
+      slaDueAtIso: addHoursIso(48),
+      status: 'verified' as ProposalStatus, // Completed & verified 5/5
+      resolutionNote: 'Đã bổ sung tin nhắn checklist tự động gửi qua Zalo OA trước 24h.',
+      satisfactionRating: 5,
+    },
+    {
+      id: makeDocId('kb'),
+      proposalCode: 'KB-905E',
+      submitterRole: 'parent' as OpsRole,
+      submitterName: 'Anh Lê Quốc Hùng (PH Gia Bảo)',
+      category: 'schedule_tuition' as ProposalCategory,
+      title: 'Tự động gửi thông báo xác nhận đổi lịch học bù và bảng đối soát học phí tháng',
+      description:
+        'Khi học sinh xin đổi buổi học sang cuối tuần, phụ huynh muốn nhận xác nhận lịch mới kèm số buổi còn lại trong kỳ ngay trên Cổng Vận Hành.',
+      priority: 'P2' as ProposalPriority,
+      ownerRole: 'coordinator' as ProposalOwnerRole,
+      assigneeName: 'Giáo vụ Tuyển sinh',
+      aiRationale: 'Tăng tính minh bạch lịch học bù và đối soát học phí hai chiều cho phụ huynh.',
+      slaDueAtIso: addHoursIso(16), // On track, Pending Review (new)
+      status: 'new' as ProposalStatus,
+      resolutionNote: '',
+      satisfactionRating: 0,
+    },
+    {
+      id: makeDocId('kb'),
+      proposalCode: 'KB-906F',
+      submitterRole: 'student' as OpsRole,
+      submitterName: 'Phạm Thảo Vy (Học sinh)',
+      category: 'webapp' as ProposalCategory,
+      title: 'Lưu sổ tay các lỗi sai thường gặp theo từng chuyên đề Hình học lớp 7',
+      description:
+        'Em muốn có mục tổng hợp lại các lỗi chứng minh tam giác bằng nhau mà cô đã sửa trong tháng để xem lại nhanh trước bài kiểm tra giữa kỳ.',
+      priority: 'P3' as ProposalPriority,
+      ownerRole: 'admin' as ProposalOwnerRole,
+      assigneeName: adminName,
+      aiRationale: 'Cá nhân hóa ôn tập lỗ hổng kiến thức giúp học sinh tránh lặp lại lỗi trình bày.',
+      slaDueAtIso: addHoursIso(46), // On track, In Progress
+      status: 'in_progress' as ProposalStatus,
+      resolutionNote: 'Đang tổng hợp mẫu thẻ ghi nhớ lỗi sai gắn trực tiếp vào từng cột mốc tuần.',
+      satisfactionRating: 0,
+    },
+    {
+      id: makeDocId('kb'),
+      proposalCode: 'KB-907G',
+      submitterRole: 'teacher' as OpsRole,
+      submitterName: 'Cô Phạm Bảo Ngọc (Giáo viên)',
+      category: 'pedagogy' as ProposalCategory,
+      title: 'Bổ sung minh họa 3 bước dựng đường phụ tam giác cân cho nhóm lớp 7 tăng cường',
+      description:
+        'Trong buổi học tối nay, học sinh nhóm nền tảng cần hình vẽ tách từng bước để tự nhận ra trục đối xứng trước khi viết lời giải đầy đủ.',
+      priority: 'P1' as ProposalPriority,
+      ownerRole: 'teacher' as ProposalOwnerRole,
+      assigneeName: 'Cô Phạm Bảo Ngọc',
+      aiRationale: 'Cần cập nhật gấp trước ca học kế tiếp để đảm bảo hiệu quả giảng dạy lớp 7.',
+      slaDueAtIso: addHoursIso(-0.8), // Overdue P1, Pending Review (triaged)
+      status: 'triaged' as ProposalStatus,
+      resolutionNote: '',
+      satisfactionRating: 0,
+    },
+    {
+      id: makeDocId('kb'),
+      proposalCode: 'KB-908H',
+      submitterRole: 'applicant' as OpsRole,
+      submitterName: 'Chị Nguyễn Thu Trang (PH Trần Khánh Linh)',
+      category: 'care_ops' as ProposalCategory,
+      title: 'Xuất phiếu nhận xét năng lực đầu vào bản PDF sau buổi đánh giá 1-1',
+      description:
+        'Sau buổi đánh giá mục tiêu thi chuyên Toán lớp 10 của Khánh Linh, gia đình muốn tải bản tổng hợp điểm mạnh và lộ trình dự kiến để lưu trữ.',
+      priority: 'P2' as ProposalPriority,
+      ownerRole: 'coordinator' as ProposalOwnerRole,
+      assigneeName: 'Giáo vụ Tuyển sinh',
+      aiRationale: 'Nâng cao chất lượng tư vấn chuyên sâu và tỷ lệ chuyển đổi nhập học lớp 9.',
+      slaDueAtIso: addHoursIso(3.2), // Approaching SLA, In Progress
+      status: 'in_progress' as ProposalStatus,
+      resolutionNote: 'Đang hoàn thiện biểu mẫu nhận xét năng lực 1-1 chuẩn hóa cho khối lớp 9.',
+      satisfactionRating: 0,
+    },
+  ];
+}
+
+export async function supplementSampleProposals(
+  actor: UserProfileRecord,
+  existingProposalCodes: string[]
+): Promise<number> {
+  const existingSet = new Set(existingProposalCodes.map((c) => c.trim().toUpperCase()));
+  const missing = buildSampleProposalsSeed(actor).filter(
+    (item) => !existingSet.has(item.proposalCode.toUpperCase())
+  );
+
+  if (missing.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  for (const p of missing) {
+    batch.set(doc(db, 'knowledge_proposals', p.id), {
+      proposalCode: p.proposalCode,
+      submitterUid: actor.uid,
+      submitterName: p.submitterName,
+      submitterRole: p.submitterRole,
+      category: p.category,
+      title: p.title,
+      description: p.description,
+      priority: p.priority,
+      ownerRole: p.ownerRole,
+      assigneeUid: actor.uid,
+      assigneeName: p.assigneeName,
+      aiRationale: p.aiRationale,
+      slaDueAtIso: p.slaDueAtIso,
+      status: p.status,
+      resolutionNote: p.resolutionNote,
+      satisfactionRating: p.satisfactionRating,
+      comments: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const logId = makeDocId('log');
+  batch.set(doc(db, 'audit_logs', logId), {
+    actorUid: actor.uid,
+    actorName: clampString(actor.displayName, 1, 80, 'Quản trị Web'),
+    actorRole: 'admin',
+    actionType: 'SLA_PROPOSALS_SUPPLEMENTED',
+    targetCollection: 'knowledge_proposals',
+    targetId: missing[0].id,
+    summary: clampString(
+      `Bổ sung ${missing.length} đề xuất SLA đủ trạng thái (${missing.map((m) => m.proposalCode).join(', ')}).`,
+      3,
+      260,
+      'Bổ sung đề xuất SLA mẫu'
+    ),
+    previousState: `${existingProposalCodes.length}_proposals`,
+    nextState: `${existingProposalCodes.length + missing.length}_proposals`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return missing.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'knowledge_proposals/supplement');
+  }
+}
+
 // ============================================================================
 // ADMIN 1-CLICK SAMPLE OPERATIONS DATA SEEDER (REAL FIRESTORE DOCUMENTS)
 // ============================================================================
@@ -1325,7 +1551,8 @@ export async function seedSampleOperationsData(actor: UserProfileRecord): Promis
         authorUid: actor.uid,
         authorName: 'ThS. Trần Minh Khôi',
         authorRole: 'teacher',
-        message: 'Tuần này Gia Bảo tiến bộ rõ rệt ở bước vẽ bảng biến thiên. Đã giao thêm 2 bài cô lập tham số m.',
+        message:
+          'Tuần này Gia Bảo tiến bộ rõ rệt ở bước vẽ bảng biến thiên. Đã giao thêm 2 bài cô lập tham số m.',
         createdAtIso: nowIso,
       },
       {
@@ -1333,7 +1560,8 @@ export async function seedSampleOperationsData(actor: UserProfileRecord): Promis
         authorUid: actor.uid,
         authorName: 'Anh Lê Quốc Hùng (PH Gia Bảo)',
         authorRole: 'parent',
-        message: 'Cảm ơn thầy Khôi, gia đình đã xem báo cáo tuần và nhắc con ôn kỹ phần biện luận điều kiện biên.',
+        message:
+          'Cảm ơn thầy Khôi, gia đình đã xem báo cáo tuần và nhắc con ôn kỹ phần biện luận điều kiện biên.',
         createdAtIso: nowIso,
       },
     ],
@@ -1384,7 +1612,8 @@ export async function seedSampleOperationsData(actor: UserProfileRecord): Promis
         authorUid: actor.uid,
         authorName: 'Phạm Thảo Vy',
         authorRole: 'student',
-        message: 'Cô ơi bài số 3 phần đường trung trực con hơi phân vân nên kẻ đường cao hay trung tuyến ạ?',
+        message:
+          'Cô ơi bài số 3 phần đường trung trực con hơi phân vân nên kẻ đường cao hay trung tuyến ạ?',
         createdAtIso: nowIso,
       },
     ],
@@ -1394,81 +1623,8 @@ export async function seedSampleOperationsData(actor: UserProfileRecord): Promis
     updatedAt: serverTimestamp(),
   });
 
-  // 4 routed Knowledge Proposals spanning all categories, priorities & statuses
-  const proposalsSeed = [
-    {
-      id: makeDocId('kb'),
-      proposalCode: 'KB-901A',
-      submitterRole: 'parent' as OpsRole,
-      submitterName: 'Chị Đặng Thu Hà (Phụ huynh)',
-      category: 'webapp' as ProposalCategory,
-      title: 'Bổ sung nút tải nhanh lịch học tuần kế tiếp ngay trên giao diện di động',
-      description:
-        'Khi xem báo cáo tiến độ của con trên điện thoại, phụ huynh muốn có nút lưu nhanh lịch buổi học tiếp theo và bài tập cần nhắc con mà không cần chụp màn hình.',
-      priority: 'P1' as ProposalPriority,
-      ownerRole: 'admin' as ProposalOwnerRole,
-      assigneeName: actor.displayName || 'Quản trị Web',
-      aiRationale: 'Tác động trực tiếp trải nghiệm phụ huynh trên mobile và tỷ lệ theo dõi bài tập đúng hạn.',
-      slaDueAtIso: addHoursIso(-1.5), // Overdue P1 alert
-      status: 'in_progress' as ProposalStatus,
-      resolutionNote: 'Đang thiết kế khối tóm tắt lịch tuần đồng bộ với lộ trình 2 chiều.',
-      satisfactionRating: 0,
-    },
-    {
-      id: makeDocId('kb'),
-      proposalCode: 'KB-902B',
-      submitterRole: 'teacher' as OpsRole,
-      submitterName: 'ThS. Trần Minh Khôi (Giáo viên)',
-      category: 'pedagogy' as ProposalCategory,
-      title: 'Thêm bộ 5 bài tập phân tích ngược Hình học lớp 8 có gợi ý bậc 1 nhẹ hơn',
-      description:
-        'Nhiều học sinh mới chuyển từ học thuộc sang tư duy chứng minh còn bỡ ngỡ ở câu gợi mở đầu tiên. Đề xuất tách gợi ý bậc 1 thành câu hỏi nhận diện dữ kiện.',
-      priority: 'P2' as ProposalPriority,
-      ownerRole: 'teacher' as ProposalOwnerRole,
-      assigneeName: 'ThS. Trần Minh Khôi',
-      aiRationale: 'Cải tiến trực tiếp hiệu quả sư phạm Socratic và giảm tỷ lệ học sinh bỏ dở bài tập.',
-      slaDueAtIso: addHoursIso(18),
-      status: 'resolved' as ProposalStatus,
-      resolutionNote: 'Đã biên soạn 5 bài mẫu và cập nhật kịch bản gợi mở bậc 1 trên kho bài giảng.',
-      satisfactionRating: 0,
-    },
-    {
-      id: makeDocId('kb'),
-      proposalCode: 'KB-903C',
-      submitterRole: 'student' as OpsRole,
-      submitterName: 'Lê Hoàng Gia Bảo (Học sinh)',
-      category: 'pedagogy' as ProposalCategory,
-      title: 'Đề xuất bổ sung chế độ bấm giờ 15 phút cho bài luyện tốc độ Đạo hàm',
-      description:
-        'Khi tự luyện câu vận dụng cao buổi tối, em muốn có bộ đếm giờ 15 phút để rèn tâm lý phòng thi THPT Quốc gia.',
-      priority: 'P2' as ProposalPriority,
-      ownerRole: 'admin' as ProposalOwnerRole,
-      assigneeName: actor.displayName || 'Quản trị Web',
-      aiRationale: 'Nâng cao hiệu quả tự học 24/7 cho khối lớp 11–12 luyện thi.',
-      slaDueAtIso: addHoursIso(4.5), // Approaching SLA
-      status: 'triaged' as ProposalStatus,
-      resolutionNote: '',
-      satisfactionRating: 0,
-    },
-    {
-      id: makeDocId('kb'),
-      proposalCode: 'KB-904D',
-      submitterRole: 'applicant' as OpsRole,
-      submitterName: 'Anh Nguyễn Văn Nam (Người đăng ký)',
-      category: 'care_ops' as ProposalCategory,
-      title: 'Gửi sẵn tài liệu chuẩn bị trước 24h cho buổi đánh giá năng lực 1-1',
-      description:
-        'Phụ huynh đăng ký mới thường chưa biết cần chuẩn bị vở, bút hay máy tính bảng khi đánh giá Zoom. Gửi checklist ngắn trước 24h sẽ giúp buổi học suôn sẻ hơn.',
-      priority: 'P3' as ProposalPriority,
-      ownerRole: 'coordinator' as ProposalOwnerRole,
-      assigneeName: 'Giáo vụ Tuyển sinh',
-      aiRationale: 'Tối ưu quy trình tiếp nhận đầu vào và giảm tỷ lệ trễ giờ buổi đánh giá 1-1.',
-      slaDueAtIso: addHoursIso(48),
-      status: 'verified' as ProposalStatus,
-      resolutionNote: 'Đã bổ sung tin nhắn checklist tự động gửi qua Zalo OA trước 24h.',
-      satisfactionRating: 5,
-    },
-  ];
+  // 8 routed Knowledge Proposals spanning all categories, priorities, SLA buckets & statuses
+  const proposalsSeed = buildSampleProposalsSeed(actor);
 
   for (const p of proposalsSeed) {
     batch.set(doc(db, 'knowledge_proposals', p.id), {
@@ -1504,7 +1660,7 @@ export async function seedSampleOperationsData(actor: UserProfileRecord): Promis
     targetCollection: 'knowledge_proposals',
     targetId: proposalsSeed[0].id,
     summary:
-      'Khởi tạo bộ dữ liệu vận hành mẫu gồm 3 hồ sơ tuyển sinh, 2 lộ trình học tập 2 chiều và 4 đề xuất phân luồng SLA.',
+      'Khởi tạo bộ dữ liệu vận hành mẫu gồm 3 hồ sơ tuyển sinh, 2 lộ trình học tập 2 chiều và 8 đề xuất SLA đầy đủ trạng thái.',
     previousState: 'empty',
     nextState: 'seeded_active',
     createdAt: serverTimestamp(),

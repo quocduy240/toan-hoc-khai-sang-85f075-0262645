@@ -56,13 +56,15 @@ import {
   isBootstrappedAdminUser,
   requestAiProposalTriage,
   seedSampleOperationsData,
+  SLA_SAMPLE_PROPOSAL_CODES,
   subscribeOperationsData,
+  supplementSampleProposals,
   updateEnrollmentStatusAndAudit,
   updateProposalActionAndAudit,
   updateRoadmapInteractionAndAudit,
   updateUserRoleAndAudit,
 } from '../services/operationsService';
-import { ProposalSlaDashboard } from './ProposalSlaDashboard';
+import { ProposalSlaDashboard, type QuickCreateProposalInput } from './ProposalSlaDashboard';
 
 type PortalTab =
   | 'roadmaps'
@@ -459,11 +461,84 @@ export function OperationsPortal({
       await seedSampleOperationsData(profile);
       flashSuccess(
         lang === 'vi'
-          ? 'Đã khởi tạo dữ liệu vận hành 5 vai trò vào Cloud Firestore.'
-          : 'Sample 5-role operations dataset initialized in Cloud Firestore.'
+          ? 'Đã khởi tạo dữ liệu vận hành 5 vai trò (gồm 8 đề xuất SLA đủ trạng thái) vào Cloud Firestore.'
+          : 'Sample 5-role operations dataset (including 8 full-status SLA proposals) initialized in Cloud Firestore.'
       );
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Không thể khởi tạo dữ liệu mẫu.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  const missingSampleProposalCount = useMemo(() => {
+    const existing = new Set(proposals.map((p) => p.proposalCode.trim().toUpperCase()));
+    return SLA_SAMPLE_PROPOSAL_CODES.filter((code) => !existing.has(code)).length;
+  }, [proposals]);
+
+  async function handleSupplementSampleProposals() {
+    if (!profile) return;
+    setBusyAction('supplement-sla');
+    setBannerError(null);
+    try {
+      const added = await supplementSampleProposals(
+        profile,
+        proposals.map((p) => p.proposalCode)
+      );
+      if (added > 0) {
+        flashSuccess(
+          lang === 'vi'
+            ? `Đã bổ sung ${added} đề xuất SLA đủ trạng thái (Chờ duyệt, Đang xử lý, Trong hạn, Sắp đến hạn, Quá hạn) vào Cloud Firestore.`
+            : `Supplemented ${added} SLA proposals across all statuses in Cloud Firestore.`
+        );
+      } else {
+        flashSuccess(
+          lang === 'vi'
+            ? 'Tất cả 8 đề xuất mẫu đủ trạng thái SLA đã có sẵn trong hệ thống.'
+            : 'All 8 sample SLA proposals are already present.'
+        );
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Không thể bổ sung đề xuất mẫu SLA.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleQuickCreateProposalFromSla(input: QuickCreateProposalInput) {
+    if (!profile) return;
+    setBusyAction('create-prop');
+    setBannerError(null);
+    try {
+      const slaHoursMap: Record<ProposalPriority, number> = { P1: 4, P2: 24, P3: 72 };
+      const defaultAssigneeName =
+        input.ownerRole === 'admin'
+          ? profile.displayName || 'Quản trị Web'
+          : input.ownerRole === 'teacher'
+            ? 'ThS. Trần Minh Khôi'
+            : 'Giáo vụ Tuyển sinh';
+      await createProposalAndAudit({
+        actor: profile,
+        submitterRole: effectiveRole,
+        title: input.title,
+        description: input.description,
+        category: input.category,
+        priority: input.priority,
+        ownerRole: input.ownerRole,
+        assigneeUid: profile.uid,
+        assigneeName: defaultAssigneeName,
+        slaHours: slaHoursMap[input.priority] ?? 24,
+        aiRationale: `Tạo trực tiếp từ Bảng điều khiển SLA theo nhóm ${CATEGORY_LABELS[input.category].vi}.`,
+      });
+      flashSuccess(
+        lang === 'vi'
+          ? 'Đã bổ sung đề xuất mới vào bảng SLA và ghi nhận nhật ký kiểm toán.'
+          : 'Added new proposal to SLA dashboard and recorded audit log.'
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Không thể tạo đề xuất mới.';
+      setBannerError(message);
+      throw err;
     } finally {
       setBusyAction(null);
     }
@@ -2468,11 +2543,19 @@ export function OperationsPortal({
             <ProposalSlaDashboard
               lang={lang}
               proposals={proposals}
+              enrollments={enrollments}
+              roadmaps={roadmaps}
               currentUserUid={profile.uid}
+              currentUserName={profile.displayName}
               isAdmin={isRealAdmin}
               busyAction={busyAction}
+              missingSampleCount={missingSampleProposalCount}
               onQuickAction={(prop, mode, resolutionNote) =>
                 handleProposalAction(prop, mode, resolutionNote)
+              }
+              onQuickCreateProposal={handleQuickCreateProposalFromSla}
+              onSupplementSampleProposals={
+                isRealAdmin ? handleSupplementSampleProposals : undefined
               }
               onOpenProposalInHub={(prop) => {
                 setPropFilterCategory(prop.category);
