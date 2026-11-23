@@ -1183,8 +1183,287 @@ Trả về JSON đúng schema.`;
   }
 });
 
-// 9. Contact & Assessment Booking API (strict validation, zero PII exposure)
-app.post('/api/booking', (req: Request, res: Response) => {
+// 9. Google Form -> Google Sheets Server-Side Booking Sync (strictly allowlisted)
+interface GoogleFormFieldMap {
+  ticket: string;
+  name: string;
+  phone: string;
+  grade: string;
+  packageTitle: string;
+  slot: string;
+  note: string;
+}
+
+interface GoogleFormRuntimeConfig {
+  actionUrl: string;
+  entries: GoogleFormFieldMap;
+}
+
+type SheetsSyncStatus = 'synced' | 'queued-local' | 'error';
+
+const GOOGLE_FORM_PATH_REGEX = /^\/forms\/d\/(e\/)?([A-Za-z0-9_-]{10,120})\/(formResponse|viewform)$/;
+const GOOGLE_ENTRY_KEY_REGEX = /^entry\.[0-9]{4,16}$/;
+
+function validateGoogleFormActionUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 512) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname !== 'docs.google.com' ||
+      parsed.port !== '' ||
+      parsed.username !== '' ||
+      parsed.password !== ''
+    ) {
+      return null;
+    }
+    const match = GOOGLE_FORM_PATH_REGEX.exec(parsed.pathname);
+    if (!match) return null;
+    const isPublishedPrefix = match[1] ? 'e/' : '';
+    const formId = match[2];
+    return `https://docs.google.com/forms/d/${isPublishedPrefix}${formId}/formResponse`;
+  } catch {
+    return null;
+  }
+}
+
+function validateEntryKey(rawKey: unknown): string {
+  if (typeof rawKey !== 'string') return '';
+  const trimmed = rawKey.trim();
+  return GOOGLE_ENTRY_KEY_REGEX.test(trimmed) ? trimmed : '';
+}
+
+function maskGoogleFormId(actionUrl: string | null): string | null {
+  if (!actionUrl) return null;
+  try {
+    const parsed = new URL(actionUrl);
+    const match = GOOGLE_FORM_PATH_REGEX.exec(parsed.pathname);
+    const formId = match?.[2];
+    if (!formId) return null;
+    if (formId.length <= 12) return `${formId.slice(0, 4)}…${formId.slice(-3)}`;
+    return `${formId.slice(0, 8)}…${formId.slice(-6)}`;
+  } catch {
+    return null;
+  }
+}
+
+let runtimeGoogleFormConfig: GoogleFormRuntimeConfig | null = null;
+const googleFormSyncStats: {
+  lastSyncAt: string | null;
+  lastSyncStatus: SheetsSyncStatus | 'idle';
+  totalSynced: number;
+  lastTestAtMs: number;
+} = {
+  lastSyncAt: null,
+  lastSyncStatus: 'idle',
+  totalSynced: 0,
+  lastTestAtMs: 0,
+};
+
+function getActiveGoogleFormConfig(): {
+  source: 'env' | 'runtime' | 'none';
+  actionUrl: string | null;
+  entries: GoogleFormFieldMap;
+} {
+  const envActionUrl = validateGoogleFormActionUrl(process.env.GOOGLE_FORM_ACTION_URL);
+  const envEntries: GoogleFormFieldMap = {
+    ticket: validateEntryKey(process.env.GOOGLE_FORM_ENTRY_TICKET),
+    name: validateEntryKey(process.env.GOOGLE_FORM_ENTRY_NAME),
+    phone: validateEntryKey(process.env.GOOGLE_FORM_ENTRY_PHONE),
+    grade: validateEntryKey(process.env.GOOGLE_FORM_ENTRY_GRADE),
+    packageTitle: validateEntryKey(process.env.GOOGLE_FORM_ENTRY_PACKAGE),
+    slot: validateEntryKey(process.env.GOOGLE_FORM_ENTRY_SLOT),
+    note: validateEntryKey(process.env.GOOGLE_FORM_ENTRY_NOTE),
+  };
+
+  if (envActionUrl && Object.values(envEntries).some(Boolean)) {
+    return { source: 'env', actionUrl: envActionUrl, entries: envEntries };
+  }
+
+  if (runtimeGoogleFormConfig && Object.values(runtimeGoogleFormConfig.entries).some(Boolean)) {
+    return {
+      source: 'runtime',
+      actionUrl: runtimeGoogleFormConfig.actionUrl,
+      entries: runtimeGoogleFormConfig.entries,
+    };
+  }
+
+  return {
+    source: 'none',
+    actionUrl: null,
+    entries: {
+      ticket: '',
+      name: '',
+      phone: '',
+      grade: '',
+      packageTitle: '',
+      slot: '',
+      note: '',
+    },
+  };
+}
+
+function buildGoogleFormPublicStatus() {
+  const active = getActiveGoogleFormConfig();
+  const mappedFieldsCount = Object.values(active.entries).filter(Boolean).length;
+  return {
+    configured: Boolean(active.actionUrl && mappedFieldsCount > 0),
+    source: active.source,
+    maskedFormId: maskGoogleFormId(active.actionUrl),
+    mappedFieldsCount,
+    entries: active.entries,
+    lastSyncAt: googleFormSyncStats.lastSyncAt,
+    lastSyncStatus: googleFormSyncStats.lastSyncStatus,
+    totalSynced: googleFormSyncStats.totalSynced,
+  };
+}
+
+async function syncBookingToGoogleForm(payload: {
+  ticketCode: string;
+  fullName: string;
+  phone: string;
+  grade: string;
+  packageTitle: string;
+  scheduleSlot: string;
+  note: string;
+}): Promise<SheetsSyncStatus> {
+  const active = getActiveGoogleFormConfig();
+  if (!active.actionUrl) {
+    return 'queued-local';
+  }
+
+  const formBody = new URLSearchParams();
+  if (active.entries.ticket) formBody.set(active.entries.ticket, payload.ticketCode);
+  if (active.entries.name) formBody.set(active.entries.name, payload.fullName);
+  if (active.entries.phone) formBody.set(active.entries.phone, payload.phone);
+  if (active.entries.grade) formBody.set(active.entries.grade, payload.grade);
+  if (active.entries.packageTitle) formBody.set(active.entries.packageTitle, payload.packageTitle);
+  if (active.entries.slot) formBody.set(active.entries.slot, payload.scheduleSlot);
+  if (active.entries.note) formBody.set(active.entries.note, payload.note || '(Không có ghi chú)');
+
+  if (Array.from(formBody.keys()).length === 0) {
+    return 'queued-local';
+  }
+
+  try {
+    const response = await fetch(active.actionUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      },
+      body: formBody.toString(),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5000),
+    });
+
+    const ok = response.status === 200;
+    googleFormSyncStats.lastSyncAt = new Date().toISOString();
+    if (ok) {
+      googleFormSyncStats.lastSyncStatus = 'synced';
+      googleFormSyncStats.totalSynced += 1;
+      return 'synced';
+    }
+    googleFormSyncStats.lastSyncStatus = 'error';
+    console.warn(`Google Form sync returned HTTP ${response.status}`);
+    return 'error';
+  } catch (err: unknown) {
+    googleFormSyncStats.lastSyncAt = new Date().toISOString();
+    googleFormSyncStats.lastSyncStatus = 'error';
+    console.warn('Google Form sync failed:', err instanceof Error ? err.message : 'network error');
+    return 'error';
+  }
+}
+
+app.get('/api/integrations/google-form', (_req: Request, res: Response) => {
+  res.json(buildGoogleFormPublicStatus());
+});
+
+app.put('/api/integrations/google-form', (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (body.clear === true) {
+    runtimeGoogleFormConfig = null;
+    res.json(buildGoogleFormPublicStatus());
+    return;
+  }
+
+  const validUrl = validateGoogleFormActionUrl(body.actionUrl);
+  if (!validUrl) {
+    res.status(400).json({
+      error:
+        'Liên kết Google Form không hợp lệ. Chỉ chấp nhận đường dẫn HTTPS chính thức từ docs.google.com/forms/d/.../formResponse hoặc /viewform.',
+    });
+    return;
+  }
+
+  const rawEntries = (body.entries && typeof body.entries === 'object'
+    ? body.entries
+    : {}) as Record<string, unknown>;
+
+  const entries: GoogleFormFieldMap = {
+    ticket: validateEntryKey(rawEntries.ticket),
+    name: validateEntryKey(rawEntries.name),
+    phone: validateEntryKey(rawEntries.phone),
+    grade: validateEntryKey(rawEntries.grade),
+    packageTitle: validateEntryKey(rawEntries.packageTitle),
+    slot: validateEntryKey(rawEntries.slot),
+    note: validateEntryKey(rawEntries.note),
+  };
+
+  if (!Object.values(entries).some(Boolean)) {
+    res.status(400).json({
+      error: 'Cần ít nhất 1 mã trường hợp lệ dạng entry.123456789 để kích hoạt đồng bộ Google Sheets.',
+    });
+    return;
+  }
+
+  runtimeGoogleFormConfig = { actionUrl: validUrl, entries };
+  res.json(buildGoogleFormPublicStatus());
+});
+
+app.post('/api/integrations/google-form/test', async (_req: Request, res: Response) => {
+  const active = getActiveGoogleFormConfig();
+  if (!active.actionUrl) {
+    res.status(400).json({
+      error: 'Chưa cấu hình liên kết Google Form. Hãy dán link điền sẵn (Pre-filled link) hoặc thiết lập biến môi trường.',
+    });
+    return;
+  }
+
+  const now = Date.now();
+  if (now - googleFormSyncStats.lastTestAtMs < 3000) {
+    res.status(429).json({
+      error: 'Vui lòng chờ 3 giây trước khi gửi dòng kiểm thử tiếp theo.',
+    });
+    return;
+  }
+  googleFormSyncStats.lastTestAtMs = now;
+
+  const testCode = `KS-TEST-${crypto.randomInt(1000, 9999)}`;
+  const syncStatus = await syncBookingToGoogleForm({
+    ticketCode: testCode,
+    fullName: '[KIỂM THỬ] Phụ huynh Toán Học Khai Sáng',
+    phone: '0900000000',
+    grade: 'Lớp 8',
+    packageTitle: 'Kiểm thử kết nối Google Sheets',
+    scheduleSlot: 'Tối 19:00 – 21:00 (Linh hoạt qua Zoom / Tại lớp)',
+    note: 'Dòng dữ liệu kiểm thử tự động từ trình quản trị CMS — có thể xóa trong Google Sheets.',
+  });
+
+  res.status(syncStatus === 'synced' ? 200 : 502).json({
+    ticketCode: testCode,
+    sheetsSyncStatus: syncStatus,
+    status: buildGoogleFormPublicStatus(),
+    message:
+      syncStatus === 'synced'
+        ? `Đã gửi thành công dòng kiểm thử ${testCode} sang Google Form / Google Sheets.`
+        : 'Google Form từ chối phản hồi. Hãy kiểm tra Form đã tắt yêu cầu đăng nhập Google ("Limit to 1 response") và không có câu hỏi bắt buộc bị bỏ trống.',
+  });
+});
+
+// 10. Contact & Assessment Booking API (strict validation, zero PII exposure, server-side Sheets sync)
+app.post('/api/booking', async (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>;
   const fullName = cleanText(body?.fullName, 80);
   const rawPhone = cleanText(body?.phone, 24).replace(/[\s.-]/g, '');
@@ -1231,16 +1510,28 @@ app.post('/api/booking', (req: Request, res: Response) => {
   }
 
   const matchedCourse = cmsState.courses.find((c) => c.id === record.packageId);
+  const packageTitle = matchedCourse?.titleVi ?? 'Đánh giá năng lực Toán tư duy';
+
+  const sheetsSyncStatus = await syncBookingToGoogleForm({
+    ticketCode: record.ticketCode,
+    fullName: record.fullName,
+    phone: rawPhone,
+    grade: record.grade,
+    packageTitle,
+    scheduleSlot: record.scheduleSlot,
+    note,
+  });
 
   res.status(201).json({
     ticketCode: record.ticketCode,
     fullName: record.fullName,
     phoneMasked: record.phoneMasked,
     grade: record.grade,
-    packageTitle: matchedCourse?.titleVi ?? 'Đánh giá năng lực Toán tư duy',
+    packageTitle,
     scheduleSlot: record.scheduleSlot,
     notePreview: note ? `${note.slice(0, 120)}${note.length > 120 ? '…' : ''}` : '',
     createdAt: record.createdAt,
+    sheetsSyncStatus,
   });
 });
 

@@ -12,6 +12,7 @@ import {
   FileText,
   Award,
   Search,
+  Download,
 } from 'lucide-react';
 import {
   ASSET_IMAGES,
@@ -34,6 +35,7 @@ import { AiAutopilotDrawer } from './components/AiAutopilotDrawer';
 import { StudioCompanionDock } from './components/StudioCompanionDock';
 import { TuitionEstimator } from './components/TuitionEstimator';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
+import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 
 export default function App() {
   const [lang, setLang] = useState<Lang>('vi');
@@ -50,6 +52,8 @@ export default function App() {
   const [activeStoryId, setActiveStoryId] = useState<string>(OUTCOME_STORIES[0]?.id ?? 'story-1');
   const [articleSearch, setArticleSearch] = useState<string>('');
   const [articleCategoryFilter, setArticleCategoryFilter] = useState<string>('all');
+  const [faqSearch, setFaqSearch] = useState<string>('');
+  const [pdfExportState, setPdfExportState] = useState<'idle' | 'generating' | 'done' | 'error'>('idle');
 
   // Synced booking context from Curriculum Grid, Quick Test, or AI Roadmap
   const [selectedPackageId, setSelectedPackageId] = useState<string>('secondary-mastery');
@@ -147,10 +151,42 @@ export default function App() {
     });
   }, [cms.articles, articleCategoryFilter, articleSearch]);
 
+  const filteredFaqs = useMemo(() => {
+    const normalize = (value: string) =>
+      value
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd');
+
+    const query = normalize(faqSearch.trim());
+    if (!query) return cms.faqs;
+
+    return cms.faqs.filter((faq) => {
+      const haystack = normalize(
+        `${faq.questionVi} ${faq.questionEn} ${faq.answerVi} ${faq.answerEn}`
+      );
+      return haystack.includes(query);
+    });
+  }, [cms.faqs, faqSearch]);
+
   function openCertificateModal(course: CmsCourse | null, tab: 'preview' | 'verify') {
     setPreviewCertificateCourse(course);
     setCertificateModalTab(tab);
     setCertificateModalOpen(true);
+  }
+
+  async function handleDownloadWeeklyPdf() {
+    if (pdfExportState === 'generating') return;
+    setPdfExportState('generating');
+    try {
+      await downloadWeeklyReportPdf(ZALO_WEEKLY_REPORT_SAMPLE, lang);
+      setPdfExportState('done');
+      window.setTimeout(() => setPdfExportState('idle'), 3000);
+    } catch {
+      setPdfExportState('error');
+      window.setTimeout(() => setPdfExportState('idle'), 4000);
+    }
   }
 
   function handleSelectOutcomeFilter(nextLevel: 'all' | OutcomeLevel) {
@@ -902,6 +938,45 @@ export default function App() {
                       </p>
                     </div>
                   </div>
+
+                  {/* PDF Export & Print-Ready Archive Bar */}
+                  <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <p className="text-[11px] text-slate-500">
+                      {pdfExportState === 'error'
+                        ? lang === 'vi'
+                          ? 'Không thể tạo tệp PDF lúc này. Vui lòng thử lại.'
+                          : 'Unable to generate PDF right now. Please try again.'
+                        : lang === 'vi'
+                        ? 'Bản A4 chuẩn in ấn · Đầy đủ chỉ số, nhận xét & lịch sử kỹ năng'
+                        : 'Print-ready A4 PDF · Includes metrics, notes & competency history'}
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadWeeklyPdf}
+                      disabled={pdfExportState === 'generating'}
+                      className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {pdfExportState === 'done' ? (
+                        <Check className="w-3.5 h-3.5 text-[#FF6B81]" aria-hidden="true" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {pdfExportState === 'generating'
+                          ? lang === 'vi'
+                            ? 'Đang tạo tệp PDF...'
+                            : 'Generating PDF...'
+                          : pdfExportState === 'done'
+                          ? lang === 'vi'
+                            ? 'Đã tải báo cáo PDF'
+                            : 'PDF Report Downloaded'
+                          : lang === 'vi'
+                          ? 'Tải báo cáo PDF (Lưu / In)'
+                          : 'Download PDF Summary'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1404,46 +1479,119 @@ export default function App() {
           aria-labelledby="faq-heading"
         >
           <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="mb-10">
-              <p className="text-xs font-medium text-slate-500 mb-3">{ui.faq.kicker}</p>
-              <h2
-                id="faq-heading"
-                className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0B192C]"
-              >
-                {ui.faq.heading}
-              </h2>
+            <div className="mb-8 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-slate-500 mb-3">{ui.faq.kicker}</p>
+                <h2
+                  id="faq-heading"
+                  className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0B192C]"
+                >
+                  {ui.faq.heading}
+                </h2>
+              </div>
+
+              <p className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
+                {lang === 'vi'
+                  ? `${filteredFaqs.length} / ${cms.faqs.length} câu hỏi`
+                  : `${filteredFaqs.length} of ${cms.faqs.length} questions`}
+              </p>
             </div>
 
-            <div className="divide-y divide-slate-200 border-y border-slate-200">
-              {cms.faqs.map((faq) => {
-                const isOpen = openFaqId === faq.id;
-                return (
-                  <div key={faq.id}>
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      onClick={() => setOpenFaqId(isOpen ? null : faq.id)}
-                      className="w-full py-5 flex items-center justify-between gap-4 text-left cursor-pointer"
-                    >
-                      <span className="text-base font-semibold text-[#0B192C]">
-                        {lang === 'vi' ? faq.questionVi : faq.questionEn}
-                      </span>
-                      <ChevronDown
-                        className={`w-5 h-5 text-slate-500 shrink-0 transition-transform duration-200 ${
-                          isOpen ? 'rotate-180 text-[#C8102E]' : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    {isOpen && (
-                      <div className="pb-5 pr-8 text-sm text-slate-600 leading-relaxed">
-                        {lang === 'vi' ? faq.answerVi : faq.answerEn}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+            {/* FAQ Keyword Search Input */}
+            <div className="mb-6">
+              <label htmlFor="faq-search-input" className="sr-only">
+                {lang === 'vi' ? 'Tìm kiếm câu hỏi thường gặp' : 'Search frequently asked questions'}
+              </label>
+              <div className="relative">
+                <Search
+                  className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="faq-search-input"
+                  type="text"
+                  value={faqSearch}
+                  onChange={(e) => setFaqSearch(e.target.value)}
+                  placeholder={
+                    lang === 'vi'
+                      ? 'Tìm kiếm theo từ khóa: Gia sư AI, mất gốc, Zalo, hoàn học phí...'
+                      : 'Filter questions by keyword: AI Tutor, gaps, Zalo, refund...'
+                  }
+                  className="w-full min-h-[44px] pl-11 pr-11 rounded-lg bg-[#F8FAFC] border border-slate-300 text-sm text-[#0B192C] placeholder:text-slate-400 focus:outline-none focus:border-[#0B192C] focus:bg-white transition-colors"
+                />
+                {faqSearch.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFaqSearch('')}
+                    aria-label={lang === 'vi' ? 'Xóa từ khóa tìm kiếm' : 'Clear search'}
+                    className="w-8 h-8 rounded-md hover:bg-slate-200/70 text-slate-500 hover:text-[#0B192C] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </div>
+
+            {filteredFaqs.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-8 text-center space-y-3">
+                <p className="text-sm font-semibold text-[#0B192C]">
+                  {lang === 'vi'
+                    ? `Không tìm thấy câu hỏi nào khớp với “${faqSearch.trim()}”.`
+                    : `No FAQ entries matched “${faqSearch.trim()}”.`}
+                </p>
+                <p className="text-xs text-slate-600">
+                  {lang === 'vi'
+                    ? 'Hãy thử từ khóa ngắn hơn hoặc đặt câu hỏi trực tiếp qua cửa sổ Hỗ trợ trực tuyến.'
+                    : 'Try a shorter keyword or message an advisor in Live Support.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setFaqSearch('')}
+                  className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  {lang === 'vi' ? 'Hiển thị tất cả câu hỏi' : 'Show all questions'}
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200 border-y border-slate-200">
+                {filteredFaqs.map((faq) => {
+                  const isSearching = faqSearch.trim().length > 0;
+                  const isOpen = isSearching || openFaqId === faq.id;
+                  return (
+                    <div key={faq.id}>
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => {
+                          if (isSearching) {
+                            setFaqSearch('');
+                            setOpenFaqId(faq.id);
+                          } else {
+                            setOpenFaqId(openFaqId === faq.id ? null : faq.id);
+                          }
+                        }}
+                        className="w-full py-5 flex items-center justify-between gap-4 text-left cursor-pointer"
+                      >
+                        <span className="text-base font-semibold text-[#0B192C]">
+                          {lang === 'vi' ? faq.questionVi : faq.questionEn}
+                        </span>
+                        <ChevronDown
+                          className={`w-5 h-5 text-slate-500 shrink-0 transition-transform duration-200 ${
+                            isOpen ? 'rotate-180 text-[#C8102E]' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                      {isOpen && (
+                        <div className="pb-5 pr-8 text-sm text-slate-600 leading-relaxed">
+                          {lang === 'vi' ? faq.answerVi : faq.answerEn}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
       </main>
@@ -1612,11 +1760,12 @@ export default function App() {
         onCmsUpdated={(next) => setCms(next)}
       />
 
-      {/* COLLAPSIBLE STUDIO COMPANION DOCK + ZALO / MESSENGER QUICK CONNECT */}
+      {/* COLLAPSIBLE STUDIO COMPANION DOCK + LIVE SUPPORT CHAT (ZALO / MESSENGER) */}
       <StudioCompanionDock
         lang={lang}
         onOpenCms={() => setCmsOpen(true)}
         onOpenAutopilot={() => setAutopilotOpen(true)}
+        onJumpToBooking={() => scrollToSection('dang-ky')}
       />
     </div>
   );

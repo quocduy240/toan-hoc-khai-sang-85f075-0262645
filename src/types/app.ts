@@ -106,6 +106,8 @@ export interface DiagnosticPlan {
   weeks: DiagnosticWeek[];
 }
 
+export type SheetsSyncStatus = 'synced' | 'queued-local' | 'error';
+
 export interface BookingReceipt {
   ticketCode: string;
   fullName: string;
@@ -115,6 +117,28 @@ export interface BookingReceipt {
   scheduleSlot: string;
   notePreview: string;
   createdAt: string;
+  sheetsSyncStatus?: SheetsSyncStatus;
+}
+
+export interface GoogleFormFieldMap {
+  ticket: string;
+  name: string;
+  phone: string;
+  grade: string;
+  packageTitle: string;
+  slot: string;
+  note: string;
+}
+
+export interface GoogleFormSyncStatus {
+  configured: boolean;
+  source: 'env' | 'runtime' | 'none';
+  maskedFormId: string | null;
+  mappedFieldsCount: number;
+  entries: GoogleFormFieldMap;
+  lastSyncAt: string | null;
+  lastSyncStatus: SheetsSyncStatus | 'idle';
+  totalSynced: number;
 }
 
 export interface LeadAggregateSummary {

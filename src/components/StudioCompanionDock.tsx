@@ -4,8 +4,6 @@ import {
   MessageSquare,
   X,
   CheckCircle2,
-  Copy,
-  Check,
   ShieldCheck,
   AlertCircle,
   Loader2,
@@ -13,11 +11,13 @@ import {
 } from 'lucide-react';
 import { STUDIO_COMPANION_DATA } from '../data/content';
 import type { Lang } from '../types/app';
+import { SupportChatWidget } from './SupportChatWidget';
 
 interface StudioCompanionDockProps {
   lang: Lang;
   onOpenCms: () => void;
   onOpenAutopilot: () => void;
+  onJumpToBooking: () => void;
 }
 
 type CompanionTab = 'rationales' | 'roadmap' | 'ownership' | 'request';
@@ -26,6 +26,7 @@ export function StudioCompanionDock({
   lang,
   onOpenCms,
   onOpenAutopilot,
+  onJumpToBooking,
 }: StudioCompanionDockProps) {
   const [openPanel, setOpenPanel] = useState<'none' | 'companion' | 'messenger'>('none');
   const [activeTab, setActiveTab] = useState<CompanionTab>('rationales');
@@ -38,25 +39,6 @@ export function StudioCompanionDock({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ticketCode, setTicketCode] = useState<string | null>(null);
-
-  // Zalo / Messenger quick message template
-  const [zaloCopied, setZaloCopied] = useState(false);
-  const [selectedChannel, setSelectedChannel] = useState<'zalo' | 'messenger'>('zalo');
-
-  const quickTemplate =
-    lang === 'vi'
-      ? 'Xin chào Toán Học Khai Sáng, phụ huynh muốn đăng ký buổi đánh giá năng lực Toán tư duy 1-1 miễn phí và tìm hiểu Gia sư AI 24/7 cho con.'
-      : 'Hello Toán Học Khai Sáng, I would like to schedule a complimentary 1-on-1 math diagnostic assessment and learn about the 24/7 AI Tutor.';
-
-  async function handleCopyQuickMessage() {
-    try {
-      await navigator.clipboard.writeText(quickTemplate);
-      setZaloCopied(true);
-      setTimeout(() => setZaloCopied(false), 2500);
-    } catch {
-      setZaloCopied(false);
-    }
-  }
 
   async function handleSubmitStudioRequest(e: React.FormEvent) {
     e.preventDefault();
@@ -101,121 +83,40 @@ export function StudioCompanionDock({
       <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2">
         <button
           type="button"
-          onClick={() => setOpenPanel(openPanel === 'messenger' ? 'none' : 'messenger')}
-          aria-expanded={openPanel === 'messenger'}
-          className="h-11 px-3.5 rounded-lg bg-white text-[#0B192C] border border-slate-300 shadow-sm hover:border-[#0B192C] text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          onClick={() => setOpenPanel(openPanel === 'companion' ? 'none' : 'companion')}
+          aria-expanded={openPanel === 'companion'}
+          className="h-11 px-3.5 rounded-lg bg-white hover:border-[#0B192C] text-[#0B192C] border border-slate-300 shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <MessageSquare className="w-4 h-4 text-[#0B192C]" aria-hidden="true" />
-          <span>Zalo · Messenger</span>
+          <Layers className="w-4 h-4 text-[#0B192C]" aria-hidden="true" />
+          <span>{lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}</span>
         </button>
 
         <button
           type="button"
-          onClick={() => setOpenPanel(openPanel === 'companion' ? 'none' : 'companion')}
-          aria-expanded={openPanel === 'companion'}
-          className="h-11 px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white border border-white/15 shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          onClick={() => setOpenPanel(openPanel === 'messenger' ? 'none' : 'messenger')}
+          aria-expanded={openPanel === 'messenger'}
+          className={`h-11 px-4 rounded-lg shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+            openPanel === 'messenger'
+              ? 'bg-[#0B192C] text-white border border-[#0B192C]'
+              : 'bg-[#C8102E] hover:bg-[#A30D25] text-white border border-[#C8102E]'
+          }`}
         >
-          <Layers className="w-4 h-4" aria-hidden="true" />
-          <span>{lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}</span>
+          {openPanel === 'messenger' ? (
+            <X className="w-4 h-4" aria-hidden="true" />
+          ) : (
+            <MessageSquare className="w-4 h-4" aria-hidden="true" />
+          )}
+          <span>{lang === 'vi' ? 'Hỗ trợ trực tuyến' : 'Live Support'}</span>
         </button>
       </div>
 
-      {/* Zalo / Messenger In-App Quick Connect Sheet */}
-      {openPanel === 'messenger' && (
-        <div
-          role="dialog"
-          aria-label="Zalo & Messenger Quick Connect"
-          className="fixed bottom-18 right-4 left-4 sm:left-auto sm:w-[390px] z-40 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden"
-        >
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-slate-500">
-                {lang === 'vi' ? 'Kết nối nhanh với bộ phận học vụ' : 'Direct Admissions Channels'}
-              </p>
-              <h3 className="text-sm font-bold text-[#0B192C]">Zalo OA &amp; Facebook Messenger</h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => setOpenPanel('none')}
-              aria-label="Close"
-              className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="p-5 space-y-4">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setSelectedChannel('zalo')}
-                className={`flex-1 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                  selectedChannel === 'zalo'
-                    ? 'bg-white text-[#0B192C] shadow-sm'
-                    : 'text-slate-600 hover:text-[#0B192C]'
-                }`}
-              >
-                Zalo Official Account
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedChannel('messenger')}
-                className={`flex-1 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                  selectedChannel === 'messenger'
-                    ? 'bg-white text-[#0B192C] shadow-sm'
-                    : 'text-slate-600 hover:text-[#0B192C]'
-                }`}
-              >
-                Messenger Fanpage
-              </button>
-            </div>
-
-            <div className="p-3.5 bg-[#F8FAFC] border border-slate-200 rounded-lg space-y-1.5 text-xs">
-              <p className="font-semibold text-[#0B192C]">
-                {selectedChannel === 'zalo'
-                  ? 'Zalo OA: @toanhockhaisang'
-                  : 'Messenger: m.me/toanhockhaisang'}
-              </p>
-              <p className="text-slate-600">
-                {lang === 'vi'
-                  ? 'Khung giờ tư vấn trực tiếp: 08:00 – 21:30 hàng ngày · Gia sư AI hỗ trợ tự động 24/7.'
-                  : 'Live advisors: 08:00 – 21:30 daily · AI Math Tutor available 24/7.'}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-xs font-semibold text-[#0B192C] mb-1.5">
-                {lang === 'vi' ? 'Tin nhắn mẫu gửi nhanh:' : 'Ready-to-send inquiry message:'}
-              </p>
-              <div className="p-3 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
-                {quickTemplate}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleCopyQuickMessage}
-              className="w-full min-h-[42px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              {zaloCopied ? (
-                <>
-                  <Check className="w-4 h-4" aria-hidden="true" />
-                  <span>{lang === 'vi' ? 'Đã sao chép tin nhắn mẫu' : 'Message template copied'}</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-4 h-4" aria-hidden="true" />
-                  <span>
-                    {lang === 'vi'
-                      ? `Sao chép mẫu gửi qua ${selectedChannel === 'zalo' ? 'Zalo OA' : 'Messenger'}`
-                      : `Copy message for ${selectedChannel === 'zalo' ? 'Zalo OA' : 'Messenger'}`}
-                  </span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Interactive Live Support Chat Window (Zalo OA & Messenger On-Duty Advisors) */}
+      <SupportChatWidget
+        open={openPanel === 'messenger'}
+        lang={lang}
+        onClose={() => setOpenPanel('none')}
+        onJumpToBooking={onJumpToBooking}
+      />
 
       {/* Collapsible Studio Companion Dock Panel (Zero FOMO red clocks) */}
       {openPanel === 'companion' && (

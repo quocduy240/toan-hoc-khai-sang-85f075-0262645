@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { CheckCircle2, AlertCircle, Copy, Check, Calendar, Loader2 } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Copy, Check, Calendar, Loader2, FileSpreadsheet } from 'lucide-react';
 import type { BookingReceipt, CmsCourse, Lang } from '../types/app';
 
 interface BookingWidgetProps {
@@ -256,6 +256,23 @@ export function BookingWidget({
                   {receipt.notePreview && (
                     <p className="text-xs text-slate-600 mt-2">{receipt.notePreview}</p>
                   )}
+                </div>
+
+                <div className="flex items-start gap-2.5 text-xs text-slate-600 border-t border-slate-200 pt-4">
+                  <FileSpreadsheet
+                    className="w-4 h-4 text-[#0B192C] shrink-0 mt-0.5"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {receipt.sheetsSyncStatus === 'synced'
+                      ? lang === 'vi'
+                        ? 'Hồ sơ đã tự động đồng bộ vào bảng Google Sheets quản trị của trung tâm — giáo vụ sẽ liên hệ qua Zalo trong 15 phút làm việc.'
+                        : 'Automatically synced to the center’s Google Sheets register — our coordinator will confirm via Zalo within 15 working minutes.'
+                      : lang === 'vi'
+                        ? 'Hồ sơ đã được ghi nhận an toàn trên hệ thống đặt lịch. Phụ huynh có thể sao chép mã hồ sơ gửi Zalo OA để ưu tiên xếp lịch nhanh.'
+                        : 'Your request is safely recorded in our booking ledger. Copy the reference code to Zalo OA for priority scheduling.'}
+                  </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 pt-2">
