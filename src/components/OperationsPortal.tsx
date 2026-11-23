@@ -62,8 +62,16 @@ import {
   updateRoadmapInteractionAndAudit,
   updateUserRoleAndAudit,
 } from '../services/operationsService';
+import { ProposalSlaDashboard } from './ProposalSlaDashboard';
 
-type PortalTab = 'roadmaps' | 'enrollments' | 'proposals' | 'accountability' | 'audit' | 'users';
+type PortalTab =
+  | 'roadmaps'
+  | 'enrollments'
+  | 'proposals'
+  | 'sla'
+  | 'accountability'
+  | 'audit'
+  | 'users';
 
 interface OperationsPortalProps {
   lang: Lang;
@@ -377,6 +385,18 @@ export function OperationsPortal({
     () => slaAlerts.filter((a) => a.severity === 'overdue').length,
     [slaAlerts]
   );
+
+  const proposalSlaCounts = useMemo(() => {
+    let overdue = 0;
+    let approaching = 0;
+    for (const prop of proposals) {
+      const isClosed = prop.status === 'resolved' || prop.status === 'verified';
+      const ev = evaluateSla(prop.slaDueAtIso, isClosed);
+      if (ev.status === 'overdue') overdue += 1;
+      else if (ev.status === 'approaching') approaching += 1;
+    }
+    return { overdue, approaching, urgentTotal: overdue + approaching };
+  }, [proposals]);
 
   const scorecards = useMemo(
     () => computeAccountabilityScorecards(enrollments, roadmaps, proposals),
@@ -718,7 +738,8 @@ export function OperationsPortal({
 
   async function handleProposalAction(
     prop: KnowledgeProposalRecord,
-    mode: 'progress' | 'resolve' | 'verify' | 'comment'
+    mode: 'progress' | 'resolve' | 'verify' | 'comment',
+    resolutionNoteOverride?: string
   ) {
     if (!profile) return;
     setBusyAction(`prop-${prop.id}-${mode}`);
@@ -729,7 +750,7 @@ export function OperationsPortal({
         isAdmin: isRealAdmin,
         proposal: prop,
         mode,
-        resolutionNote: resolutionDrafts[prop.id],
+        resolutionNote: resolutionNoteOverride ?? resolutionDrafts[prop.id],
         commentText: commentDrafts[prop.id],
         satisfactionRating: ratingDrafts[prop.id] || 5,
       });
@@ -1016,16 +1037,25 @@ export function OperationsPortal({
       icon: Inbox,
     },
     {
-      id: 'accountability',
+      id: 'sla',
       num: '04',
-      label: lang === 'vi' ? 'Trách nhiệm & SLA' : 'Accountability & SLA',
+      label: lang === 'vi' ? 'Bảng điều khiển SLA' : 'SLA Dashboard',
+      count:
+        proposalSlaCounts.urgentTotal > 0 ? proposalSlaCounts.urgentTotal : proposals.length,
+      alert: proposalSlaCounts.overdue > 0,
+      icon: Clock,
+    },
+    {
+      id: 'accountability',
+      num: '05',
+      label: lang === 'vi' ? 'Trách nhiệm & AI' : 'Accountability & AI',
       count: overdueCount > 0 ? overdueCount : undefined,
       alert: overdueCount > 0,
       icon: BarChart3,
     },
     {
       id: 'audit',
-      num: '05',
+      num: '06',
       label: lang === 'vi' ? 'Nhật ký Kiểm toán' : 'Audit Trail',
       count: auditLogs.length,
       icon: ScrollText,
@@ -1034,7 +1064,7 @@ export function OperationsPortal({
       ? [
           {
             id: 'users' as PortalTab,
-            num: '06',
+            num: '07',
             label: lang === 'vi' ? 'Phân quyền 5 vai trò' : 'Role Management',
             count: usersList.length,
             icon: Users,
@@ -1333,27 +1363,40 @@ export function OperationsPortal({
               </p>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-xs text-slate-500">
-                {lang === 'vi' ? 'Kho Đề xuất cải tiến' : 'Knowledge Proposals'}
+            <button
+              type="button"
+              onClick={() => setActiveTab('sla')}
+              className="bg-white border border-slate-200 hover:border-[#0B192C] rounded-xl p-4 text-left transition-colors cursor-pointer"
+            >
+              <p className="text-xs text-slate-500 flex items-center justify-between gap-2">
+                <span>{lang === 'vi' ? 'SLA Đề xuất cải tiến' : 'Proposal SLA Monitor'}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
               </p>
               <p className="font-mono text-2xl font-bold text-[#0B192C] mt-1 tabular-nums">
                 {proposals.length}
               </p>
               <p
                 className={`font-mono text-[11px] mt-1 tabular-nums ${
-                  overdueCount > 0 ? 'text-[#C8102E] font-semibold' : 'text-slate-500'
+                  proposalSlaCounts.overdue > 0
+                    ? 'text-[#C8102E] font-semibold'
+                    : proposalSlaCounts.approaching > 0
+                      ? 'text-amber-700 font-semibold'
+                      : 'text-emerald-700'
                 }`}
               >
-                {overdueCount > 0
+                {proposalSlaCounts.overdue > 0
                   ? lang === 'vi'
-                    ? `${overdueCount} cảnh báo trễ hạn SLA`
-                    : `${overdueCount} SLA overdue alerts`
-                  : lang === 'vi'
-                    ? '100% đúng hạn SLA'
-                    : 'All items within SLA'}
+                    ? `${proposalSlaCounts.overdue} quá hạn · ${proposalSlaCounts.approaching} sắp hạn`
+                    : `${proposalSlaCounts.overdue} overdue · ${proposalSlaCounts.approaching} due soon`
+                  : proposalSlaCounts.approaching > 0
+                    ? lang === 'vi'
+                      ? `${proposalSlaCounts.approaching} đề xuất sắp đến hạn`
+                      : `${proposalSlaCounts.approaching} approaching SLA`
+                    : lang === 'vi'
+                      ? '100% đúng hạn SLA'
+                      : 'All proposals within SLA'}
               </p>
-            </div>
+            </button>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4">
               <p className="text-xs text-slate-500">
@@ -2022,6 +2065,42 @@ export function OperationsPortal({
                 </p>
               </div>
 
+              {proposalSlaCounts.urgentTotal > 0 && (
+                <div
+                  role="alert"
+                  className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    proposalSlaCounts.overdue > 0
+                      ? 'border-red-200 bg-red-50 text-[#991B1B]'
+                      : 'border-amber-200 bg-amber-50 text-amber-950'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 text-xs">
+                    {proposalSlaCounts.overdue > 0 ? (
+                      <AlertTriangle className="w-4 h-4 text-[#C8102E] shrink-0 mt-0.5" aria-hidden="true" />
+                    ) : (
+                      <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    )}
+                    <p className="font-medium leading-relaxed">
+                      {lang === 'vi'
+                        ? `Cảnh báo SLA đề xuất: Hiện có ${proposalSlaCounts.overdue} đề xuất quá hạn và ${proposalSlaCounts.approaching} đề xuất sắp đến hạn xử lý.`
+                        : `Proposal SLA Alert: ${proposalSlaCounts.overdue} overdue and ${proposalSlaCounts.approaching} approaching deadline.`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('sla')}
+                    className={`min-h-[36px] px-3.5 rounded-lg text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto ${
+                      proposalSlaCounts.overdue > 0
+                        ? 'bg-[#C8102E] hover:bg-[#A30D25]'
+                        : 'bg-amber-700 hover:bg-amber-800'
+                    }`}
+                  >
+                    <span>{lang === 'vi' ? 'Mở bảng điều khiển SLA' : 'Open SLA Dashboard'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
               {/* Submit Proposal Composer */}
               <form
                 onSubmit={handleSubmitProposal}
@@ -2383,14 +2462,43 @@ export function OperationsPortal({
           )}
 
           {/* ================================================================= */}
-          {/* MODULE 04: ACCOUNTABILITY SCORECARD, SLA ALERTS & AI INSIGHTS     */}
+          {/* MODULE 04: DEDICATED PROPOSAL SLA CONTROL DASHBOARD               */}
+          {/* ================================================================= */}
+          {activeTab === 'sla' && (
+            <ProposalSlaDashboard
+              lang={lang}
+              proposals={proposals}
+              currentUserUid={profile.uid}
+              isAdmin={isRealAdmin}
+              busyAction={busyAction}
+              onQuickAction={(prop, mode, resolutionNote) =>
+                handleProposalAction(prop, mode, resolutionNote)
+              }
+              onOpenProposalInHub={(prop) => {
+                setPropFilterCategory(prop.category);
+                setPropFilterStatus('all');
+                setActiveTab('proposals');
+              }}
+              onGoCreateProposal={() => {
+                setPropFilterCategory('all');
+                setPropFilterStatus('all');
+                setActiveTab('proposals');
+              }}
+              onSeedSample={isRealAdmin ? () => void handleSeedWorkspace() : undefined}
+            />
+          )}
+
+          {/* ================================================================= */}
+          {/* MODULE 05: ACCOUNTABILITY SCORECARD, SLA ALERTS & AI INSIGHTS     */}
           {/* ================================================================= */}
           {activeTab === 'accountability' && (
             <section className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                 <div>
-                  <p className="font-mono text-xs text-[#C8102E] font-semibold">
-                    04 / ACCOUNTABILITY & SLA
+                  <p className="text-xs font-medium text-slate-500">
+                    {lang === 'vi'
+                      ? 'Tổng hợp trách nhiệm theo vai trò & Phân tích AI'
+                      : 'Role Accountability & AI Synthesis'}
                   </p>
                   <h2 className="text-xl font-bold text-[#0B192C]">
                     {lang === 'vi'
