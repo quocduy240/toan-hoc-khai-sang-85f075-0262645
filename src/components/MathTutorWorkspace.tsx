@@ -8,12 +8,27 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
+  ImagePlus,
+  X,
+  Compass,
+  ClipboardCheck,
 } from 'lucide-react';
 import type { DiagnosticPlan, Lang, TutorMessage, TutorMode } from '../types/app';
+import { MathVisualSimulator } from './MathVisualSimulator';
+import { QuickThinkingTest } from './QuickThinkingTest';
 
 interface MathTutorWorkspaceProps {
   lang: Lang;
   onApplyRecommendedPackage: (packageId: string, grade: string, summaryNote: string) => void;
+}
+
+type StudioTab = 'tutor' | 'simulator' | 'quiz';
+
+interface AttachedImage {
+  name: string;
+  mimeType: string;
+  base64: string;
+  previewUrl: string;
 }
 
 const SAMPLE_PROMPTS: Record<Lang, Array<{ label: string; grade: string; prompt: string }>> = {
@@ -103,9 +118,12 @@ function nowTimeLabel(): string {
 }
 
 export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTutorWorkspaceProps) {
+  const [studioTab, setStudioTab] = useState<StudioTab>('tutor');
   const [mode, setMode] = useState<TutorMode>('socratic');
+  const [hintStep, setHintStep] = useState<1 | 2 | 3>(1);
   const [tutorGrade, setTutorGrade] = useState<string>(lang === 'vi' ? 'Lớp 8' : 'Grade 8');
   const [input, setInput] = useState('');
+  const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
   const [messages, setMessages] = useState<TutorMessage[]>([
     {
       id: 'welcome-msg',
@@ -113,8 +131,8 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
       timestamp: nowTimeLabel(),
       text:
         lang === 'vi'
-          ? 'Chào em! Thầy là Gia sư AI Toán Học Khai Sáng, trực tuyến hỗ trợ em 24/7.\n\n1. Em hãy gõ đề bài đang vướng hoặc chọn một ví dụ gợi ý bên dưới.\n2. Ở chế độ Gợi mở Socratic, thầy sẽ đặt câu hỏi dẫn đường để em tự tìm ra lời giải thay vì đưa đáp án sẵn.\n\nEm muốn bắt đầu với bài Toán nào hôm nay?'
-          : 'Hello! I am the Toán Học Khai Sáng 24/7 AI Math Tutor.\n\n1. Enter a math problem you are working on or pick a starter below.\n2. In Socratic Mode, I will guide you step-by-step with focused questions rather than spoiling the final answer.\n\nWhich problem shall we explore today?',
+          ? 'Chào em! Thầy là Gia sư AI Toán Học Khai Sáng, trực tuyến hỗ trợ 24/7.\n\n1. Em có thể gõ đề bài, chọn đề mẫu hoặc tải ảnh chụp bài tập Toán lên.\n2. Ở chế độ Gợi mở Socratic, em sẽ đi qua 3 nấc tư duy (Giả thiết → Chiến lược → Kiểm chứng) để tự tìm ra lời giải mà không bị ỷ lại.\n\nEm muốn bắt đầu với bài Toán nào hôm nay?'
+          : 'Hello! I am the Toán Học Khai Sáng 24/7 AI Math Tutor.\n\n1. Type a problem, choose a starter, or upload a photo of your math exercise.\n2. In Socratic Mode, progress across 3 scaffolding tiers (Givens → Strategy → Verification) to solve independently.\n\nWhich math problem shall we work on today?',
     },
   ]);
   const [isSending, setIsSending] = useState(false);
@@ -132,6 +150,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
   const [plan, setPlan] = useState<DiagnosticPlan | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -139,23 +158,76 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
     }
   }, [messages, isSending]);
 
-  async function sendTutorMessage(customText?: string, overrideGrade?: string) {
+  function handleSelectImage(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setTutorError(null);
+
+    const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowed.includes(file.type)) {
+      setTutorError(
+        lang === 'vi'
+          ? 'Chỉ hỗ trợ ảnh chụp định dạng PNG, JPG hoặc WebP.'
+          : 'Only PNG, JPG, or WebP images are supported.'
+      );
+      return;
+    }
+
+    if (file.size > 4 * 1024 * 1024) {
+      setTutorError(
+        lang === 'vi'
+          ? 'Ảnh đề bài cần nhỏ hơn 4MB để tải nhanh trên di động.'
+          : 'Problem photo must be under 4MB.'
+      );
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.includes(',') ? result.split(',')[1] : '';
+      if (base64) {
+        setAttachedImage({
+          name: file.name,
+          mimeType: file.type,
+          base64,
+          previewUrl: result,
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  async function sendTutorMessage(
+    customText?: string,
+    overrideGrade?: string,
+    overrideHintStep?: 1 | 2 | 3
+  ) {
     const textToSend = (customText ?? input).trim();
-    if (!textToSend || isSending) return;
+    const currentImage = customText ? null : attachedImage;
+    if ((!textToSend && !currentImage) || isSending) return;
 
     const activeGrade = overrideGrade ?? tutorGrade;
     if (overrideGrade) setTutorGrade(overrideGrade);
+    const targetStep = overrideHintStep ?? hintStep;
+    if (overrideHintStep) setHintStep(overrideHintStep);
+
+    const displayUserText = currentImage
+      ? `${textToSend || (lang === 'vi' ? 'Nhờ thầy đọc đề bài trong ảnh này và gợi mở giúp em.' : 'Please read the math problem in this photo and guide me.')}\n[${lang === 'vi' ? 'Đính kèm ảnh' : 'Attached photo'}: ${currentImage.name}]`
+      : textToSend;
 
     const userMsg: TutorMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
-      text: textToSend,
+      text: displayUserText,
       timestamp: nowTimeLabel(),
     };
 
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setInput('');
+    setAttachedImage(null);
     setTutorError(null);
     setIsSending(true);
 
@@ -171,7 +243,11 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
           messages: apiMessages,
           mode,
           grade: activeGrade,
+          hintStep: targetStep,
           lang,
+          image: currentImage
+            ? { mimeType: currentImage.mimeType, base64: currentImage.base64 }
+            : undefined,
         }),
       });
 
@@ -203,6 +279,8 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
 
   function handleResetChat() {
     setTutorError(null);
+    setHintStep(1);
+    setAttachedImage(null);
     setMessages([
       {
         id: 'welcome-msg',
@@ -210,8 +288,8 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
         timestamp: nowTimeLabel(),
         text:
           lang === 'vi'
-            ? 'Phiên học mới đã sẵn sàng. Em hãy nhập bài Toán hoặc chia sẻ bước giải hiện tại của em để thầy cùng phân tích nhé.'
-            : 'Fresh study session ready. Share a math problem or your current working steps so we can analyze it together.',
+            ? 'Phiên học mới đã sẵn sàng ở Nấc gợi ý 1/3. Em hãy nhập bài Toán hoặc tải ảnh chụp đề bài lên để thầy cùng phân tích nhé.'
+            : 'Fresh session ready at Scaffolding Tier 1/3. Type a math problem or upload a photo to begin.',
       },
     ]);
   }
@@ -253,6 +331,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
 
   const gradeOptions = lang === 'vi' ? GRADES_VI : GRADES_EN;
   const goalOptions = lang === 'vi' ? GOALS_VI : GOALS_EN;
+  const hasRealExchange = messages.length > 1;
 
   return (
     <section
@@ -265,213 +344,376 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
         <div className="max-w-3xl mb-10 lg:mb-12">
           <p className="text-xs font-medium tracking-wide text-slate-300 mb-3">
             {lang === 'vi'
-              ? 'Hỗ trợ học tập 24/7 · Gia sư AI Socratic & Tự động hóa lộ trình'
-              : '24/7 Learning Support · Socratic AI Tutor & Automated Study Roadmap'}
+              ? 'Phòng Tự Học Toán 24/7 · Đọc ảnh đề bài · Mô phỏng trực quan · Test tư duy 3 câu'
+              : '24/7 Smart Math Studio · Photo Reading · Visual Simulation · 3-Question Diagnostic'}
           </p>
           <h2
             id="tutor-section-heading"
             className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-white leading-tight"
           >
             {lang === 'vi'
-              ? 'Trải nghiệm trực tiếp phòng tự học Toán thông minh 24/7'
-              : 'Experience the 24/7 interactive math study studio firsthand'}
+              ? 'Trải nghiệm thực tế trước khi đăng ký học'
+              : 'Experience our pedagogy firsthand before enrolling'}
           </h2>
           <p className="mt-4 text-slate-300 text-base leading-relaxed">
             {lang === 'vi'
-              ? 'Học sinh được gợi mở từng bước mỗi khi vướng bài tập về nhà; phụ huynh có ngay lộ trình 4 tuần cá nhân hóa chỉ trong một lượt phân tích.'
-              : 'Students get step-by-step Socratic hints whenever homework gets tough; parents generate a tailored 4-week study roadmap in seconds.'}
+              ? 'Học sinh thử hỏi Gia sư AI 24/7 bằng chữ hoặc ảnh chụp đề bài theo thang gợi ý 3 nấc, kéo thanh trượt trực quan hóa Parabol/Hình học, hoặc làm bài Test tư duy nhanh 3 câu để nhận chẩn đoán ngay lập tức.'
+              : 'Try our photo-enabled 24/7 Socratic AI across 3 hint tiers, manipulate live Parabola & Geometry models, or take the 3-question diagnostic for an instant reasoning profile.'}
           </p>
         </div>
 
-        {/* Two-Zone Educational Sandbox: Left 65% Stage + Right 35% Control Deck */}
+        {/* Two-Zone Educational Sandbox: Left 7 cols Unified Interactive Stage + Right 5 cols Roadmap Deck */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
-          {/* LEFT ZONE: 24/7 Socratic AI Math Tutor (7 cols) */}
+          {/* LEFT ZONE: Unified 3-Mode Learning Stage (7 cols) */}
           <div className="lg:col-span-7 flex flex-col bg-[#10233C] border border-white/12 rounded-xl overflow-hidden">
-            {/* Tutor Toolbar */}
-            <div className="p-4 sm:p-5 border-b border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <BookOpen className="w-5 h-5 text-[#E8455E] shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <div className="min-w-0">
-                  <h3 className="text-base font-semibold text-white truncate">
-                    {lang === 'vi' ? 'Gia sư AI Socratic 24/7' : '24/7 Socratic Math Tutor'}
-                  </h3>
-                  <p className="text-xs text-slate-300 truncate">
-                    {lang === 'vi'
-                      ? 'Gợi mở tư duy · Không giải hộ chép sẵn'
-                      : 'Guided inquiry · Zero answer-spoiling'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <label htmlFor="tutor-grade-select" className="sr-only">
-                  {lang === 'vi' ? 'Chọn khối lớp' : 'Select grade'}
-                </label>
-                <select
-                  id="tutor-grade-select"
-                  value={tutorGrade}
-                  onChange={(e) => setTutorGrade(e.target.value)}
-                  className="h-9 px-3 rounded-lg bg-[#0B192C] border border-white/15 text-xs font-medium text-white focus:border-[#C8102E] focus:outline-none"
-                >
-                  {gradeOptions.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
+            {/* Primary 3-Tab Studio Switcher */}
+            <div className="p-3 sm:p-4 border-b border-white/10 bg-[#0B192C] flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label={lang === 'vi' ? 'Chế độ phòng tự học' : 'Study studio modes'}
+                className="flex flex-wrap items-center gap-1.5"
+              >
                 <button
                   type="button"
-                  onClick={handleResetChat}
-                  className="h-9 px-3 rounded-lg border border-white/15 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  role="tab"
+                  aria-selected={studioTab === 'tutor'}
+                  onClick={() => setStudioTab('tutor')}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                    studioTab === 'tutor'
+                      ? 'bg-[#C8102E] text-white'
+                      : 'bg-[#10233C] text-slate-300 hover:text-white border border-white/10'
+                  }`}
                 >
-                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{lang === 'vi' ? 'Làm mới' : 'Reset'}</span>
+                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Gia sư AI 24/7' : '24/7 AI Tutor'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={studioTab === 'simulator'}
+                  onClick={() => setStudioTab('simulator')}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                    studioTab === 'simulator'
+                      ? 'bg-[#C8102E] text-white'
+                      : 'bg-[#10233C] text-slate-300 hover:text-white border border-white/10'
+                  }`}
+                >
+                  <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Mô phỏng Đồ thị & Hình' : 'Visual Math Lab'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={studioTab === 'quiz'}
+                  onClick={() => setStudioTab('quiz')}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                    studioTab === 'quiz'
+                      ? 'bg-[#C8102E] text-white'
+                      : 'bg-[#10233C] text-slate-300 hover:text-white border border-white/10'
+                  }`}
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Test Tư Duy 3 Câu' : '3-Q Quick Test'}</span>
                 </button>
               </div>
             </div>
 
-            {/* Segmented Mode Control (Interactive Filter Tabs) */}
-            <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-white/10 bg-[#0D1E34]">
-              <div
-                role="tablist"
-                aria-label={lang === 'vi' ? 'Chế độ hỗ trợ học tập' : 'Tutoring mode'}
-                className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 bg-[#0B192C] border border-white/10 rounded-lg"
-              >
-                {(
-                  [
-                    { id: 'socratic', vi: 'Gợi mở Socratic', en: 'Socratic Hints' },
-                    { id: 'verify', vi: 'Phân tích lỗi sai', en: 'Check My Steps' },
-                    { id: 'concept', vi: 'Khai sáng bản chất', en: 'Core Intuition' },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === item.id}
-                    onClick={() => setMode(item.id)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      mode === item.id
-                        ? 'bg-[#C8102E] text-white'
-                        : 'text-slate-300 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    {lang === 'vi' ? item.vi : item.en}
-                  </button>
-                ))}
-              </div>
-            </div>
+            {studioTab === 'simulator' && <MathVisualSimulator lang={lang} />}
 
-            {/* Conversation Viewport */}
-            <div
-              ref={scrollRef}
-              className="flex-1 min-h-[340px] max-h-[430px] overflow-y-auto p-4 sm:p-5 space-y-4"
-            >
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
-                >
-                  <div className="flex items-center gap-2 text-[11px] text-slate-400 mb-1.5 font-mono tabular-nums">
-                    <span>
-                      {msg.role === 'user'
-                        ? lang === 'vi'
-                          ? 'Học sinh'
-                          : 'Student'
-                        : lang === 'vi'
-                        ? 'Gia sư Khai Sáng'
-                        : 'Khai Sáng Tutor'}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{msg.timestamp}</span>
-                  </div>
-                  <div
-                    className={`max-w-[90%] rounded-lg px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
-                      msg.role === 'user'
-                        ? 'bg-white text-[#0B192C] font-medium'
-                        : 'bg-[#0B192C] border border-white/12 text-slate-100'
-                    }`}
-                  >
-                    {msg.text}
-                  </div>
-                </div>
-              ))}
-
-              {isSending && (
-                <div className="flex items-center gap-2.5 text-xs text-slate-300 py-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#E8455E]" aria-hidden="true" />
-                  <span>
-                    {lang === 'vi'
-                      ? 'Gia sư đang phân tích cấu trúc bài toán và chuẩn bị câu hỏi gợi mở...'
-                      : 'Analyzing problem structure and preparing a guiding question...'}
-                  </span>
-                </div>
-              )}
-
-              {tutorError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 p-3.5 rounded-lg bg-[#C8102E]/15 border border-[#C8102E]/40 text-xs text-red-100"
-                >
-                  <AlertCircle className="w-4 h-4 text-[#FF6B81] shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>{tutorError}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Quick Problem Starters */}
-            <div className="px-4 sm:px-5 py-3 border-t border-white/10 bg-[#0D1E34]">
-              <p className="text-xs text-slate-400 mb-2">
-                {lang === 'vi' ? 'Thử nhanh với đề bài mẫu:' : 'Try a sample problem:'}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {SAMPLE_PROMPTS[lang].map((sample) => (
-                  <button
-                    key={sample.label}
-                    type="button"
-                    disabled={isSending}
-                    onClick={() => sendTutorMessage(sample.prompt, sample.grade)}
-                    className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-[#0B192C] border border-white/15 rounded-md hover:border-white/40 hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
-                  >
-                    {sample.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Input Form */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendTutorMessage();
-              }}
-              className="p-4 sm:p-5 border-t border-white/10 bg-[#0B192C] flex flex-col sm:flex-row gap-3"
-            >
-              <label htmlFor="tutor-input" className="sr-only">
-                {lang === 'vi' ? 'Nhập bài Toán hoặc câu hỏi của em' : 'Enter your math problem'}
-              </label>
-              <input
-                id="tutor-input"
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                maxLength={1500}
-                placeholder={
-                  lang === 'vi'
-                    ? 'Nhập đề bài Toán hoặc dòng biến đổi em đang làm dở...'
-                    : 'Type a math problem or your current proof attempt...'
-                }
-                className="flex-1 min-h-[44px] px-4 rounded-lg bg-[#10233C] border border-white/15 text-sm text-white placeholder:text-slate-400 focus:border-[#C8102E] focus:outline-none"
+            {studioTab === 'quiz' && (
+              <QuickThinkingTest
+                lang={lang}
+                onSendDiagnosticToBooking={onApplyRecommendedPackage}
               />
-              <button
-                type="submit"
-                disabled={isSending || !input.trim()}
-                className="min-h-[44px] px-5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-50 text-white text-sm font-medium transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>{lang === 'vi' ? 'Gửi bài' : 'Ask Tutor'}</span>
-                <Send className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </form>
+            )}
+
+            {studioTab === 'tutor' && (
+              <>
+                {/* Tutor Controls: Mode + Grade + Reset */}
+                <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-[#0D1E34] flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#0B192C] border border-white/10 rounded-lg">
+                    {(
+                      [
+                        { id: 'socratic', vi: 'Gợi mở Socratic', en: 'Socratic' },
+                        { id: 'verify', vi: 'Soi lỗi sai', en: 'Verify Work' },
+                        { id: 'concept', vi: 'Bản chất', en: 'Intuition' },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setMode(item.id)}
+                        className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          mode === item.id
+                            ? 'bg-white text-[#0B192C]'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {lang === 'vi' ? item.vi : item.en}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label htmlFor="tutor-grade-select" className="sr-only">
+                      {lang === 'vi' ? 'Chọn khối lớp' : 'Select grade'}
+                    </label>
+                    <select
+                      id="tutor-grade-select"
+                      value={tutorGrade}
+                      onChange={(e) => setTutorGrade(e.target.value)}
+                      className="h-8 px-2.5 rounded-md bg-[#0B192C] border border-white/15 text-xs font-medium text-white focus:border-[#C8102E] focus:outline-none"
+                    >
+                      {gradeOptions.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleResetChat}
+                      className="h-8 px-2.5 rounded-md border border-white/15 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{lang === 'vi' ? 'Mới' : 'Reset'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3-Tier Socratic Scaffolding Ladder */}
+                {mode === 'socratic' && (
+                  <div className="px-4 sm:px-5 py-2.5 border-b border-white/10 bg-[#0B192C] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-400">
+                      {lang === 'vi' ? 'Thang gợi ý Socratic:' : 'Scaffolding Ladder:'}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { step: 1 as const, vi: 'Nấc 1 · Giả thiết', en: 'Tier 1 · Givens' },
+                          { step: 2 as const, vi: 'Nấc 2 · Chiến lược', en: 'Tier 2 · Strategy' },
+                          { step: 3 as const, vi: 'Nấc 3 · Kiểm chứng', en: 'Tier 3 · Verify' },
+                        ] as const
+                      ).map((tier) => (
+                        <button
+                          key={tier.step}
+                          type="button"
+                          onClick={() => setHintStep(tier.step)}
+                          className={`px-2.5 py-1 rounded text-[11px] font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            hintStep === tier.step
+                              ? 'bg-[#C8102E] text-white font-semibold'
+                              : hintStep > tier.step
+                              ? 'bg-white/15 text-white'
+                              : 'bg-[#10233C] text-slate-400 hover:text-slate-200 border border-white/10'
+                          }`}
+                        >
+                          {lang === 'vi' ? tier.vi : tier.en}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Conversation Viewport */}
+                <div
+                  ref={scrollRef}
+                  className="flex-1 min-h-[300px] max-h-[390px] overflow-y-auto p-4 sm:p-5 space-y-4"
+                >
+                  {messages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+                    >
+                      <div className="flex items-center gap-2 text-[11px] text-slate-400 mb-1.5 font-mono tabular-nums">
+                        <span>
+                          {msg.role === 'user'
+                            ? lang === 'vi'
+                              ? 'Học sinh'
+                              : 'Student'
+                            : lang === 'vi'
+                            ? 'Gia sư Khai Sáng'
+                            : 'Khai Sáng Tutor'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{msg.timestamp}</span>
+                      </div>
+                      <div
+                        className={`max-w-[92%] rounded-lg px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                          msg.role === 'user'
+                            ? 'bg-white text-[#0B192C] font-medium'
+                            : 'bg-[#0B192C] border border-white/12 text-slate-100'
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* 1-Click Unlock Next Scaffolding Tier */}
+                  {mode === 'socratic' && hasRealExchange && !isSending && hintStep < 3 && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextStep = (hintStep + 1) as 2 | 3;
+                          sendTutorMessage(
+                            nextStep === 2
+                              ? lang === 'vi'
+                                ? 'Em đã đọc kỹ giả thiết rồi. Thầy mở giúp em Nấc gợi ý 2 (chiến lược / đường phụ) nhé.'
+                                : 'I reviewed the givens. Please unlock Tier 2 (strategy / auxiliary step).'
+                              : lang === 'vi'
+                              ? 'Em muốn mở Nấc 3 để kiểm chứng lại toàn bộ lời giải chuẩn và bài học rút ra ạ.'
+                              : 'Please unlock Tier 3 to verify the complete solution and key takeaway.',
+                            undefined,
+                            nextStep
+                          );
+                        }}
+                        className="px-3.5 py-2 rounded-lg border border-white/20 bg-white/5 hover:bg-white/10 text-xs font-medium text-white transition-colors inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <span>
+                          {hintStep === 1
+                            ? lang === 'vi'
+                              ? 'Mở Nấc 2: Gợi ý chiến lược & đường phụ'
+                              : 'Unlock Tier 2: Strategy & Auxiliary Hint'
+                            : lang === 'vi'
+                            ? 'Mở Nấc 3: Kiểm chứng & Chốt lời giải chuẩn'
+                            : 'Unlock Tier 3: Full Verification & Takeaway'}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
+                  {isSending && (
+                    <div className="flex items-center gap-2.5 text-xs text-slate-300 py-2">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#E8455E]" aria-hidden="true" />
+                      <span>
+                        {lang === 'vi'
+                          ? 'Gia sư đang đọc đề và chuẩn bị gợi mở...'
+                          : 'Reading problem and preparing Socratic hint...'}
+                      </span>
+                    </div>
+                  )}
+
+                  {tutorError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2.5 p-3.5 rounded-lg bg-[#C8102E]/15 border border-[#C8102E]/40 text-xs text-red-100"
+                    >
+                      <AlertCircle className="w-4 h-4 text-[#FF6B81] shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{tutorError}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Quick Problem Starters */}
+                <div className="px-4 sm:px-5 py-2.5 border-t border-white/10 bg-[#0D1E34]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] text-slate-400">
+                      {lang === 'vi' ? 'Đề mẫu:' : 'Samples:'}
+                    </span>
+                    {SAMPLE_PROMPTS[lang].map((sample) => (
+                      <button
+                        key={sample.label}
+                        type="button"
+                        disabled={isSending}
+                        onClick={() => sendTutorMessage(sample.prompt, sample.grade, 1)}
+                        className="px-2.5 py-1 text-xs font-medium text-slate-200 bg-[#0B192C] border border-white/15 rounded-md hover:border-white/40 hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                      >
+                        {sample.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Attached Photo Preview Bar */}
+                {attachedImage && (
+                  <div className="px-4 sm:px-5 py-2.5 bg-[#0B192C] border-t border-white/10 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={attachedImage.previewUrl}
+                        alt={attachedImage.name}
+                        className="w-10 h-10 rounded object-cover border border-white/20 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-white truncate">{attachedImage.name}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {lang === 'vi'
+                            ? 'Ảnh đề bài sẵn sàng gửi cho Gia sư AI đọc'
+                            : 'Math problem photo ready for AI analysis'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAttachedImage(null)}
+                      aria-label="Remove attached image"
+                      className="w-8 h-8 rounded-md hover:bg-white/10 flex items-center justify-center text-slate-300 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Input Form + Multimodal Photo Upload */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    sendTutorMessage();
+                  }}
+                  className="p-4 border-t border-white/10 bg-[#0B192C] flex flex-col sm:flex-row gap-2.5"
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleSelectImage}
+                    className="hidden"
+                    aria-label={lang === 'vi' ? 'Tải ảnh đề bài Toán' : 'Upload math problem photo'}
+                  />
+                  <div className="flex items-center gap-2 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isSending}
+                      title={lang === 'vi' ? 'Tải ảnh chụp đề bài Toán' : 'Upload problem photo'}
+                      className="min-h-[44px] px-3 rounded-lg bg-[#10233C] border border-white/15 hover:border-white/40 text-slate-200 hover:text-white text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                      <span className="hidden sm:inline">{lang === 'vi' ? 'Ảnh đề' : 'Photo'}</span>
+                    </button>
+
+                    <label htmlFor="tutor-input" className="sr-only">
+                      {lang === 'vi' ? 'Nhập bài Toán hoặc câu hỏi của em' : 'Enter your math problem'}
+                    </label>
+                    <input
+                      id="tutor-input"
+                      type="text"
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      maxLength={1500}
+                      placeholder={
+                        lang === 'vi'
+                          ? 'Nhập đề bài, bước làm dở hoặc tải ảnh chụp đề...'
+                          : 'Type a problem, your current step, or attach a photo...'
+                      }
+                      className="flex-1 min-h-[44px] px-3.5 rounded-lg bg-[#10233C] border border-white/15 text-sm text-white placeholder:text-slate-400 focus:border-[#C8102E] focus:outline-none"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSending || (!input.trim() && !attachedImage)}
+                    className="min-h-[44px] px-5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-50 text-white text-sm font-medium transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>{lang === 'vi' ? 'Gửi bài' : 'Ask Tutor'}</span>
+                    <Send className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </form>
+              </>
+            )}
           </div>
 
           {/* RIGHT ZONE: Automated 4-Week Study Roadmap Deck (5 cols) */}

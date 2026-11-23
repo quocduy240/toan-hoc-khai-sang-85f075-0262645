@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { X, Save, RotateCcw, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
-import type { CmsData, Lang } from '../types/app';
+import { X, Save, RotateCcw, CheckCircle2, AlertCircle, Loader2, Plus, Trash2 } from 'lucide-react';
+import type { CmsArticle, CmsData, Lang } from '../types/app';
 
 interface CmsDrawerProps {
   open: boolean;
@@ -8,20 +8,84 @@ interface CmsDrawerProps {
   cms: CmsData;
   onClose: () => void;
   onUpdated: (next: CmsData) => void;
+  onOpenAutopilot: () => void;
 }
 
-export function CmsDrawer({ open, lang, cms, onClose, onUpdated }: CmsDrawerProps) {
+export function CmsDrawer({
+  open,
+  lang,
+  cms,
+  onClose,
+  onUpdated,
+  onOpenAutopilot,
+}: CmsDrawerProps) {
   const [draft, setDraft] = useState<CmsData>(cms);
-  const [activeTab, setActiveTab] = useState<'hero' | 'courses' | 'faqs'>('hero');
+  const [activeTab, setActiveTab] = useState<'hero' | 'articles' | 'courses' | 'faqs'>('articles');
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Quick New Article Form inside CMS
+  const [newTitle, setNewTitle] = useState('');
+  const [newCategory, setNewCategory] = useState('Phương pháp Toán tư duy');
+  const [newExcerpt, setNewExcerpt] = useState('');
+  const [newBody, setNewBody] = useState('');
 
   useEffect(() => {
     setDraft(cms);
   }, [cms, open]);
 
   if (!open) return null;
+
+  function handleAddArticle() {
+    if (newTitle.trim().length < 5) {
+      setErrorMessage(
+        lang === 'vi' ? 'Vui lòng nhập tiêu đề bài viết (tối thiểu 5 ký tự).' : 'Enter an article title.'
+      );
+      return;
+    }
+    setErrorMessage(null);
+    const article: CmsArticle = {
+      id: `art-cms-${Date.now()}`,
+      slug: `bai-viet-${Date.now()}`,
+      categoryVi: newCategory.trim() || 'Toán Tư Duy',
+      categoryEn: 'Math Pedagogy',
+      titleVi: newTitle.trim(),
+      titleEn: newTitle.trim(),
+      excerptVi: newExcerpt.trim() || newBody.trim().slice(0, 180),
+      excerptEn: newExcerpt.trim() || newBody.trim().slice(0, 180),
+      bodyVi: newBody
+        .split('\n')
+        .map((p) => p.trim())
+        .filter(Boolean),
+      bodyEn: newBody
+        .split('\n')
+        .map((p) => p.trim())
+        .filter(Boolean),
+      readMinutes: 4,
+      publishedDate: new Date().toISOString().slice(0, 10),
+      source: 'editorial',
+    };
+    setDraft({
+      ...draft,
+      articles: [article, ...draft.articles],
+    });
+    setNewTitle('');
+    setNewExcerpt('');
+    setNewBody('');
+    setStatusMessage(
+      lang === 'vi'
+        ? 'Đã thêm bài viết vào bản nháp. Nhấn "Lưu & Xuất bản ngay" để cập nhật lên trang chủ.'
+        : 'Added article to draft. Click "Save & Publish Live" to publish.'
+    );
+  }
+
+  function handleDeleteArticle(id: string) {
+    setDraft({
+      ...draft,
+      articles: draft.articles.filter((a) => a.id !== id),
+    });
+  }
 
   async function handleSave() {
     setSaving(true);
@@ -82,10 +146,10 @@ export function CmsDrawer({ open, lang, cms, onClose, onUpdated }: CmsDrawerProp
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <div>
             <p className="text-xs font-medium text-slate-500">
-              {lang === 'vi' ? 'Trình quản trị nội dung trực tiếp' : 'Live Content Management System'}
+              {lang === 'vi' ? 'Quản trị bài viết & nội dung trực tiếp' : 'Live Content & Article CMS'}
             </p>
             <h2 id="cms-drawer-title" className="text-lg font-bold text-[#0B192C]">
-              {lang === 'vi' ? 'Quản trị CMS · Toán Học Khai Sáng' : 'CMS Editor · Toán Học Khai Sáng'}
+              {lang === 'vi' ? 'Quản trị CMS · Toán Học Khai Sáng' : 'CMS Manager · Toán Học Khai Sáng'}
             </h2>
           </div>
           <button
@@ -99,13 +163,14 @@ export function CmsDrawer({ open, lang, cms, onClose, onUpdated }: CmsDrawerProp
         </div>
 
         {/* Tabs */}
-        <div className="px-6 py-3 border-b border-slate-200 bg-[#F8FAFC]">
+        <div className="px-6 py-3 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-2 overflow-x-auto">
           <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
             {(
               [
-                { id: 'hero', vi: 'Thông điệp chính', en: 'Hero & Notice' },
-                { id: 'courses', vi: 'Chương trình & Học phí', en: 'Courses & Tuition' },
-                { id: 'faqs', vi: 'Hỏi đáp (FAQ)', en: 'FAQ Entries' },
+                { id: 'articles', vi: 'Bài viết', en: 'Articles' },
+                { id: 'hero', vi: 'Thông điệp', en: 'Hero' },
+                { id: 'courses', vi: 'Học phí', en: 'Courses' },
+                { id: 'faqs', vi: 'FAQ', en: 'FAQs' },
               ] as const
             ).map((tab) => (
               <button
@@ -122,6 +187,17 @@ export function CmsDrawer({ open, lang, cms, onClose, onUpdated }: CmsDrawerProp
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenAutopilot();
+            }}
+            className="text-xs font-semibold text-[#C8102E] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {lang === 'vi' ? 'Mở AI Auto-Pilot →' : 'AI Auto-Pilot →'}
+          </button>
         </div>
 
         {/* Body */}
@@ -139,6 +215,115 @@ export function CmsDrawer({ open, lang, cms, onClose, onUpdated }: CmsDrawerProp
             </div>
           )}
 
+          {activeTab === 'articles' && (
+            <div className="space-y-5">
+              {/* Create Article Box */}
+              <div className="p-4 border border-slate-200 rounded-lg bg-[#F8FAFC] space-y-3">
+                <p className="text-xs font-bold text-[#0B192C]">
+                  {lang === 'vi' ? 'Thêm bài viết chuyên môn mới' : 'Create New Editorial Article'}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder={lang === 'vi' ? 'Tiêu đề bài viết...' : 'Article title...'}
+                    className="h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0B192C]"
+                  />
+                  <input
+                    type="text"
+                    maxLength={48}
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    placeholder={lang === 'vi' ? 'Chuyên mục...' : 'Category...'}
+                    className="h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0B192C]"
+                  />
+                </div>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={newExcerpt}
+                  onChange={(e) => setNewExcerpt(e.target.value)}
+                  placeholder={lang === 'vi' ? 'Đoạn sapo tóm tắt ngắn...' : 'Short excerpt...'}
+                  className="w-full h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0B192C]"
+                />
+                <textarea
+                  rows={3}
+                  maxLength={1500}
+                  value={newBody}
+                  onChange={(e) => setNewBody(e.target.value)}
+                  placeholder={
+                    lang === 'vi'
+                      ? 'Nội dung bài viết (xuống dòng để tách đoạn)...'
+                      : 'Article paragraphs (new line per paragraph)...'
+                  }
+                  className="w-full p-2.5 rounded-md border border-slate-300 bg-white text-xs text-[#0B192C] resize-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddArticle}
+                  className="h-9 px-3.5 rounded-md bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Thêm vào danh sách bài' : 'Add Article'}</span>
+                </button>
+              </div>
+
+              {/* Existing Articles List */}
+              <div className="space-y-3">
+                <p className="text-xs font-semibold text-slate-500">
+                  {lang === 'vi'
+                    ? `Danh sách bài đang hiển thị (${draft.articles.length})`
+                    : `Published Articles (${draft.articles.length})`}
+                </p>
+                {draft.articles.map((art, idx) => (
+                  <div
+                    key={art.id}
+                    className="p-3.5 border border-slate-200 rounded-lg bg-white space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
+                      <span>
+                        {art.categoryVi} · {art.publishedDate} ·{' '}
+                        {art.source === 'ai-autopilot' ? 'AI Auto-Pilot' : 'Editorial'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteArticle(art.id)}
+                        aria-label="Delete article"
+                        className="text-slate-400 hover:text-[#C8102E] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={140}
+                      value={art.titleVi}
+                      onChange={(e) => {
+                        const updated = [...draft.articles];
+                        updated[idx] = { ...art, titleVi: e.target.value };
+                        setDraft({ ...draft, articles: updated });
+                      }}
+                      className="w-full h-9 px-2.5 rounded border border-slate-300 text-xs font-semibold text-[#0B192C]"
+                    />
+                    <textarea
+                      rows={2}
+                      maxLength={260}
+                      value={art.excerptVi}
+                      onChange={(e) => {
+                        const updated = [...draft.articles];
+                        updated[idx] = { ...art, excerptVi: e.target.value };
+                        setDraft({ ...draft, articles: updated });
+                      }}
+                      className="w-full p-2 rounded border border-slate-300 text-xs text-slate-700 resize-none"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {activeTab === 'hero' && (
             <div className="space-y-4">
               <div>
@@ -147,7 +332,7 @@ export function CmsDrawer({ open, lang, cms, onClose, onUpdated }: CmsDrawerProp
                 </label>
                 <input
                   type="text"
-                  maxLength={180}
+                  maxLength={220}
                   value={draft.announcementVi}
                   onChange={(e) => setDraft({ ...draft, announcementVi: e.target.value })}
                   className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0B192C]"

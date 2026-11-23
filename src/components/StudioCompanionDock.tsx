@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   AlertCircle,
   Loader2,
+  Globe,
 } from 'lucide-react';
 import { STUDIO_COMPANION_DATA } from '../data/content';
 import type { Lang } from '../types/app';
@@ -16,11 +17,16 @@ import type { Lang } from '../types/app';
 interface StudioCompanionDockProps {
   lang: Lang;
   onOpenCms: () => void;
+  onOpenAutopilot: () => void;
 }
 
 type CompanionTab = 'rationales' | 'roadmap' | 'ownership' | 'request';
 
-export function StudioCompanionDock({ lang, onOpenCms }: StudioCompanionDockProps) {
+export function StudioCompanionDock({
+  lang,
+  onOpenCms,
+  onOpenAutopilot,
+}: StudioCompanionDockProps) {
   const [openPanel, setOpenPanel] = useState<'none' | 'companion' | 'messenger'>('none');
   const [activeTab, setActiveTab] = useState<CompanionTab>('rationales');
 
@@ -216,7 +222,7 @@ export function StudioCompanionDock({ lang, onOpenCms }: StudioCompanionDockProp
         <div
           role="dialog"
           aria-label="Studio Companion Dock"
-          className="fixed bottom-18 right-4 left-4 sm:left-auto sm:w-[460px] max-h-[78vh] z-40 bg-white border border-slate-200 rounded-xl shadow-lg flex flex-col overflow-hidden"
+          className="fixed bottom-18 right-4 left-4 sm:left-auto sm:w-[470px] max-h-[80vh] z-40 bg-white border border-slate-200 rounded-xl shadow-lg flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="px-5 py-4 bg-[#0B192C] text-white flex items-center justify-between gap-3">
@@ -226,8 +232,8 @@ export function StudioCompanionDock({ lang, onOpenCms }: StudioCompanionDockProp
               </p>
               <h3 className="text-sm font-bold text-white mt-0.5 truncate">
                 {lang === 'vi'
-                  ? 'Studio Companion · Minh bạch Thiết kế & Bàn giao'
-                  : 'Studio Companion · Design Rationale & Ownership'}
+                  ? 'Studio Companion · Minh bạch Thiết kế & Vận hành'
+                  : 'Studio Companion · Design, Domain & Ownership'}
               </h3>
             </div>
             <button
@@ -246,8 +252,8 @@ export function StudioCompanionDock({ lang, onOpenCms }: StudioCompanionDockProp
               {(
                 [
                   { id: 'rationales', vi: '3 Lý do', en: '3 Rationales' },
-                  { id: 'roadmap', vi: 'Lộ trình 4 bước', en: '4-Step Plan' },
-                  { id: 'ownership', vi: 'Cam kết', en: 'Ownership' },
+                  { id: 'roadmap', vi: 'Lộ trình 3–4 tuần', en: '3–4 Wk Plan' },
+                  { id: 'ownership', vi: 'Tên miền & Cam kết', en: 'Domain & Terms' },
                   { id: 'request', vi: 'Đề xuất / Sửa', en: 'Proposal / Edit' },
                 ] as const
               ).map((tab) => (
@@ -282,16 +288,28 @@ export function StudioCompanionDock({ lang, onOpenCms }: StudioCompanionDockProp
                     </p>
                   </div>
                 ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenPanel('none');
-                    onOpenCms();
-                  }}
-                  className="w-full min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] transition-colors cursor-pointer"
-                >
-                  {lang === 'vi' ? 'Mở thử trình chỉnh sửa nội dung CMS' : 'Try Live CMS Editor'}
-                </button>
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenPanel('none');
+                      onOpenCms();
+                    }}
+                    className="min-h-[40px] px-3 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] transition-colors cursor-pointer"
+                  >
+                    {lang === 'vi' ? 'Mở Quản trị CMS' : 'Open CMS'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenPanel('none');
+                      onOpenAutopilot();
+                    }}
+                    className="min-h-[40px] px-3 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-xs font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    {lang === 'vi' ? 'Mở AI Auto-Pilot' : 'Open AI Auto-Pilot'}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -322,8 +340,38 @@ export function StudioCompanionDock({ lang, onOpenCms }: StudioCompanionDockProp
 
             {activeTab === 'ownership' && (
               <div className="space-y-4">
+                {/* Domain & 5-10M VND Budget Advisory */}
+                <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#0B192C]">
+                    <Globe className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                    <span>
+                      {lang === 'vi'
+                        ? STUDIO_COMPANION_DATA.budgetAndDomain.budgetTierVi
+                        : STUDIO_COMPANION_DATA.budgetAndDomain.budgetTierEn}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-200 text-xs">
+                    {STUDIO_COMPANION_DATA.budgetAndDomain.suggestedDomains.map((d) => (
+                      <div key={d.domain} className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-[#0B192C]">{d.domain}</span>
+                        <span className="text-[11px] text-slate-600 text-right">
+                          {lang === 'vi' ? d.noteVi : d.noteEn}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed pt-1">
+                    {lang === 'vi'
+                      ? STUDIO_COMPANION_DATA.budgetAndDomain.annualOpsVi
+                      : STUDIO_COMPANION_DATA.budgetAndDomain.annualOpsEn}
+                  </p>
+                </div>
+
                 {STUDIO_COMPANION_DATA.guarantees.map((g, idx) => (
-                  <div key={idx} className="flex items-start gap-3 pb-3.5 border-b border-slate-200 last:border-b-0 last:pb-0">
+                  <div
+                    key={idx}
+                    className="flex items-start gap-3 pb-3 border-b border-slate-200 last:border-b-0 last:pb-0"
+                  >
                     <ShieldCheck className="w-4 h-4 text-[#0B192C] shrink-0 mt-0.5" aria-hidden="true" />
                     <div>
                       <p className="text-xs font-semibold text-[#0B192C]">
@@ -349,9 +397,7 @@ export function StudioCompanionDock({ lang, onOpenCms }: StudioCompanionDockProp
                       </p>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      {lang === 'vi'
-                        ? 'Mã theo dõi hồ sơ:'
-                        : 'Tracking reference:'}{' '}
+                      {lang === 'vi' ? 'Mã theo dõi hồ sơ:' : 'Tracking reference:'}{' '}
                       <span className="font-mono font-semibold text-[#C8102E]">{ticketCode}</span>
                     </p>
                     <button
@@ -430,8 +476,8 @@ export function StudioCompanionDock({ lang, onOpenCms }: StudioCompanionDockProp
                       <label htmlFor="st-details" className="block text-xs font-semibold text-[#0B192C] mb-1">
                         {requestType === 'proposal'
                           ? lang === 'vi'
-                            ? 'Mục tiêu ưu tiên khi đưa web vào vận hành'
-                            : 'Primary launch priorities'
+                            ? 'Mục tiêu ưu tiên & nhu cầu tên miền khi triển khai'
+                            : 'Primary launch priorities & domain preference'
                           : lang === 'vi'
                           ? 'Hạng mục muốn điều chỉnh về nội dung hoặc bố cục'
                           : 'Requested content or layout adjustments'}

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   ArrowRight,
   ChevronDown,
@@ -7,30 +7,51 @@ import {
   SlidersHorizontal,
   Globe,
   Check,
+  Cpu,
+  ShieldCheck,
+  FileText,
+  Award,
+  Search,
 } from 'lucide-react';
 import {
   ASSET_IMAGES,
+  COMPARISON_ROWS,
+  FACULTY_PROFILES,
   FALLBACK_CMS,
   OUTCOME_STORIES,
   PILLARS,
   VALUE_METRICS,
+  ZALO_WEEKLY_REPORT_SAMPLE,
   getUiText,
+  type OutcomeLevel,
 } from './data/content';
-import type { CmsData, Lang } from './types/app';
+import type { CmsArticle, CmsCourse, CmsData, Lang } from './types/app';
 import { ResilientImage } from './components/ResilientImage';
 import { MathTutorWorkspace } from './components/MathTutorWorkspace';
 import { BookingWidget } from './components/BookingWidget';
 import { CmsDrawer } from './components/CmsDrawer';
+import { AiAutopilotDrawer } from './components/AiAutopilotDrawer';
 import { StudioCompanionDock } from './components/StudioCompanionDock';
+import { TuitionEstimator } from './components/TuitionEstimator';
+import { CertificateVerificationModal } from './components/CertificateVerificationModal';
 
 export default function App() {
   const [lang, setLang] = useState<Lang>('vi');
   const [cms, setCms] = useState<CmsData>(FALLBACK_CMS);
   const [cmsOpen, setCmsOpen] = useState(false);
+  const [autopilotOpen, setAutopilotOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaqId, setOpenFaqId] = useState<string | null>(FALLBACK_CMS.faqs[0]?.id ?? null);
+  const [readingArticle, setReadingArticle] = useState<CmsArticle | null>(null);
+  const [previewCertificateCourse, setPreviewCertificateCourse] = useState<CmsCourse | null>(null);
+  const [certificateModalOpen, setCertificateModalOpen] = useState(false);
+  const [certificateModalTab, setCertificateModalTab] = useState<'preview' | 'verify'>('preview');
+  const [outcomeLevelFilter, setOutcomeLevelFilter] = useState<'all' | OutcomeLevel>('all');
+  const [activeStoryId, setActiveStoryId] = useState<string>(OUTCOME_STORIES[0]?.id ?? 'story-1');
+  const [articleSearch, setArticleSearch] = useState<string>('');
+  const [articleCategoryFilter, setArticleCategoryFilter] = useState<string>('all');
 
-  // Synced booking context from Curriculum Grid or AI Roadmap
+  // Synced booking context from Curriculum Grid, Quick Test, or AI Roadmap
   const [selectedPackageId, setSelectedPackageId] = useState<string>('secondary-mastery');
   const [prefilledGrade, setPrefilledGrade] = useState<string>('Lớp 8');
   const [prefilledNote, setPrefilledNote] = useState<string>('');
@@ -52,7 +73,96 @@ export default function App() {
     };
   }, []);
 
+  // Sync live On-Page SEO Meta & Schema.org JSON-LD whenever CMS/AI Auto-Pilot updates SEO
+  useEffect(() => {
+    if (!cms.seo) return;
+    document.title = cms.seo.metaTitle;
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) {
+      descEl.setAttribute('content', cms.seo.metaDescription);
+    }
+    const ldScript = document.getElementById('khaisang-jsonld');
+    if (ldScript) {
+      const schemaObj = {
+        '@context': 'https://schema.org',
+        '@type': cms.seo.schemaType || 'EducationalOrganization',
+        name: 'Toán Học Khai Sáng',
+        description: cms.seo.metaDescription,
+        keywords: cms.seo.keywords.join(', '),
+        educationalLevel: 'Grades 4-12',
+        availableLanguage: ['vi', 'en'],
+      };
+      ldScript.textContent = JSON.stringify(schemaObj);
+    }
+  }, [cms.seo]);
+
   const ui = getUiText(lang);
+
+  const filteredOutcomes = useMemo(
+    () =>
+      outcomeLevelFilter === 'all'
+        ? OUTCOME_STORIES
+        : OUTCOME_STORIES.filter((story) => story.level === outcomeLevelFilter),
+    [outcomeLevelFilter]
+  );
+
+  const activeStoryIndex = Math.max(
+    0,
+    filteredOutcomes.findIndex((s) => s.id === activeStoryId)
+  );
+  const activeStory = filteredOutcomes[activeStoryIndex] ?? filteredOutcomes[0];
+
+  const articleCategories = useMemo(() => {
+    const seen = new Map<string, { key: string; labelVi: string; labelEn: string }>();
+    for (const art of cms.articles) {
+      if (!seen.has(art.categoryVi)) {
+        seen.set(art.categoryVi, {
+          key: art.categoryVi,
+          labelVi: art.categoryVi,
+          labelEn: art.categoryEn,
+        });
+      }
+    }
+    return Array.from(seen.values());
+  }, [cms.articles]);
+
+  const filteredArticles = useMemo(() => {
+    const q = articleSearch.trim().toLowerCase();
+    return cms.articles.filter((article) => {
+      if (articleCategoryFilter !== 'all' && article.categoryVi !== articleCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        article.titleVi,
+        article.titleEn,
+        article.excerptVi,
+        article.excerptEn,
+        article.categoryVi,
+        article.categoryEn,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [cms.articles, articleCategoryFilter, articleSearch]);
+
+  function openCertificateModal(course: CmsCourse | null, tab: 'preview' | 'verify') {
+    setPreviewCertificateCourse(course);
+    setCertificateModalTab(tab);
+    setCertificateModalOpen(true);
+  }
+
+  function handleSelectOutcomeFilter(nextLevel: 'all' | OutcomeLevel) {
+    setOutcomeLevelFilter(nextLevel);
+    const nextList =
+      nextLevel === 'all'
+        ? OUTCOME_STORIES
+        : OUTCOME_STORIES.filter((story) => story.level === nextLevel);
+    if (nextList.length > 0 && !nextList.some((s) => s.id === activeStoryId)) {
+      setActiveStoryId(nextList[0].id);
+    }
+  }
 
   function scrollToSection(id: string) {
     setMobileMenuOpen(false);
@@ -67,7 +177,7 @@ export default function App() {
     scrollToSection('dang-ky');
   }
 
-  function handleApplyAiRoadmap(packageId: string, grade: string, summaryNote: string) {
+  function handleApplyDiagnosticOrRoadmap(packageId: string, grade: string, summaryNote: string) {
     const validId = cms.courses.some((c) => c.id === packageId) ? packageId : 'secondary-mastery';
     setSelectedPackageId(validId);
     setPrefilledGrade(grade);
@@ -112,10 +222,10 @@ export default function App() {
               {ui.nav.programs}
             </a>
             <a
-              href="#hoi-dap"
+              href="#bai-viet"
               className="hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0"
             >
-              {ui.nav.faq}
+              {ui.nav.articles}
             </a>
             <a
               href="#dang-ky"
@@ -153,7 +263,7 @@ export default function App() {
               { id: 'phuong-phap', label: ui.nav.method },
               { id: 'gia-su-ai', label: ui.nav.tutor },
               { id: 'chuong-trinh', label: ui.nav.programs },
-              { id: 'hoi-dap', label: ui.nav.faq },
+              { id: 'bai-viet', label: ui.nav.articles },
               { id: 'dang-ky', label: ui.nav.booking },
             ].map((item) => (
               <button
@@ -180,15 +290,19 @@ export default function App() {
         {/* HERO SECTION — Asymmetric 2-Column Split (items-stretch) */}
         <section className="bg-white border-b border-slate-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-16 lg:pb-20">
-            {/* Quiet Editorial Notice Line (unboxed text, zero pills) */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-8 mb-8 lg:mb-12 border-b border-slate-200 text-xs text-slate-600">
+            {/* Quiet Editorial Notice & Workspace Controls Line (zero pills) */}
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-7 mb-8 lg:mb-12 border-b border-slate-200 text-xs text-slate-600">
               <p className="font-medium text-[#0B192C]">
                 {lang === 'vi' ? cms.announcementVi : cms.announcementEn}
               </p>
 
-              {/* Workspace Utility Controls (Multilingual Toggle + Live CMS Editor) */}
-              <div className="flex items-center gap-4 shrink-0">
-                <div className="inline-flex items-center gap-1.5" role="group" aria-label={ui.hero.langLabel}>
+              {/* Workspace Utility Controls: Multilingual + CMS + AI Auto-Pilot */}
+              <div className="flex flex-wrap items-center gap-3.5 shrink-0">
+                <div
+                  className="inline-flex items-center gap-1.5"
+                  role="group"
+                  aria-label={ui.hero.langLabel}
+                >
                   <Globe className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                   <button
                     type="button"
@@ -221,10 +335,23 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCmsOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-[#C8102E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{ui.hero.cmsBtn}</span>
+                </button>
+
+                <span aria-hidden="true" className="text-slate-300">
+                  /
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => setAutopilotOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#C8102E] hover:text-[#A30D25] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{ui.hero.autopilotBtn}</span>
                 </button>
               </div>
             </div>
@@ -235,7 +362,7 @@ export default function App() {
               <div className="lg:col-span-6 flex flex-col justify-between py-1">
                 <div>
                   <p className="text-xs font-medium text-slate-500 mb-4">{ui.hero.kicker}</p>
-                  <h1 className="font-display text-3xl sm:text-5xl lg:text-[54px] font-bold tracking-tight text-[#0B192C] leading-[1.12]">
+                  <h1 className="font-display text-3xl sm:text-5xl lg:text-[52px] font-bold tracking-tight text-[#0B192C] leading-[1.12]">
                     {lang === 'vi' ? cms.heroHeadlineVi : cms.heroHeadlineEn}
                   </h1>
                   <p className="mt-6 text-base text-slate-600 leading-[1.7] max-w-[60ch]">
@@ -276,7 +403,6 @@ export default function App() {
                     loading="eager"
                     className="w-full h-full object-cover"
                   />
-                  {/* Measured Contrast Scrim for Media Overlay */}
                   <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0B192C]/90 via-[#0B192C]/45 to-transparent p-6 pt-16 text-white">
                     <p className="text-sm sm:text-base font-semibold leading-snug">
                       {ui.hero.imageCaptionTitle}
@@ -310,11 +436,11 @@ export default function App() {
           </div>
         </section>
 
-        {/* SECTION 2: PEDAGOGICAL METHOD (Triết lý Khai sáng Tư duy) */}
+        {/* SECTION 2: PEDAGOGICAL METHOD + ROTE VS ENLIGHTENED COMPARISON + FACULTY */}
         <section id="phuong-phap" className="py-16 lg:py-24 bg-[#F8FAFC]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16 lg:space-y-20">
+            {/* Part A: 3 Pedagogical Pillars + Editorial Visuals */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-              {/* Left Narrative + Numbered Pillars */}
               <div className="lg:col-span-6 space-y-8">
                 <div>
                   <p className="text-xs font-medium text-slate-500 mb-3">{ui.method.kicker}</p>
@@ -343,7 +469,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right Editorial Visual Pair */}
               <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-6">
                 <figure className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                   <div className="aspect-[4/3] w-full overflow-hidden bg-slate-100">
@@ -374,16 +499,110 @@ export default function App() {
                 </figure>
               </div>
             </div>
+
+            {/* Part B: Side-by-Side Comparison — Học vẹt vs Toán Học Khai Sáng */}
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-6 py-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+                <div>
+                  <p className="text-xs font-medium text-slate-500">
+                    {lang === 'vi' ? 'Bảng đối chiếu phương pháp' : 'Pedagogy Comparison'}
+                  </p>
+                  <h3 className="text-xl font-bold text-[#0B192C] mt-1">
+                    {lang === 'vi'
+                      ? 'Học vẹt công thức vs. Toán Học Khai Sáng'
+                      : 'Rote Memorization vs. Toán Học Khai Sáng'}
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {lang === 'vi' ? 'Khác biệt rõ ràng ngay từ cách đọc đề' : 'Visible from the very first problem'}
+                </p>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-[#0B192C]">
+                      <th className="py-3.5 px-6 w-[28%]">
+                        {lang === 'vi' ? 'Tình huống thực tế' : 'Learning Scenario'}
+                      </th>
+                      <th className="py-3.5 px-6 w-[34%] text-slate-500">
+                        {lang === 'vi' ? 'Cách học vẹt truyền thống' : 'Rote Template Drilling'}
+                      </th>
+                      <th className="py-3.5 px-6 w-[38%] text-[#C8102E]">
+                        {lang === 'vi' ? 'Phương pháp Toán Học Khai Sáng' : 'Toán Học Khai Sáng Method'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 text-sm">
+                    {COMPARISON_ROWS.map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="py-4 px-6 font-semibold text-[#0B192C] align-top">
+                          {lang === 'vi' ? row.dimensionVi : row.dimensionEn}
+                        </td>
+                        <td className="py-4 px-6 text-slate-500 align-top leading-relaxed">
+                          {lang === 'vi' ? row.roteVi : row.roteEn}
+                        </td>
+                        <td className="py-4 px-6 text-[#0B192C] font-medium align-top leading-relaxed bg-[#F8FAFC]/60">
+                          {lang === 'vi' ? row.enlightenedVi : row.enlightenedEn}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Part C: Faculty & Mentor Profiles */}
+            <div>
+              <div className="max-w-2xl mb-8">
+                <p className="text-xs font-medium text-slate-500 mb-2">{ui.faculty.kicker}</p>
+                <h3 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0B192C]">
+                  {ui.faculty.heading}
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {FACULTY_PROFILES.map((mentor) => (
+                  <article
+                    key={mentor.id}
+                    className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between space-y-5"
+                  >
+                    <div>
+                      <div className="flex items-center gap-3.5 pb-4 border-b border-slate-200">
+                        <div className="w-11 h-11 rounded-lg bg-[#0B192C] text-white font-mono text-sm font-semibold flex items-center justify-center shrink-0">
+                          {mentor.initials}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-base font-bold text-[#0B192C] truncate">{mentor.name}</h4>
+                          <p className="text-xs text-slate-600 mt-0.5">
+                            {lang === 'vi' ? mentor.roleVi : mentor.roleEn}
+                          </p>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-4 leading-relaxed">
+                        {lang === 'vi' ? mentor.credentialsVi : mentor.credentialsEn}
+                      </p>
+                    </div>
+                    <p className="text-sm text-[#0B192C] leading-relaxed">
+                      {lang === 'vi' ? mentor.philosophyVi : mentor.philosophyEn}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* SECTION 3: INTERACTIVE 24/7 AI MATH TUTOR & AUTOMATED STUDY ROADMAP */}
-        <MathTutorWorkspace lang={lang} onApplyRecommendedPackage={handleApplyAiRoadmap} />
+        {/* SECTION 3: INTERACTIVE 24/7 SMART MATH STUDIO (Photo AI Tutor + 3-Tier Hints + Simulator + 3-Q Test + 4-Wk Roadmap) */}
+        <MathTutorWorkspace
+          lang={lang}
+          onApplyRecommendedPackage={handleApplyDiagnosticOrRoadmap}
+        />
 
-        {/* SECTION 4: SERVICES & CURRICULUM PACKAGES GRID (Asymmetric Editorial Grid) */}
+        {/* SECTION 4: PROGRAMS, TUITION, 2-WEEK GUARANTEE & WEEKLY ZALO PARENT REPORT PREVIEW */}
         <section id="chuong-trinh" className="py-16 lg:py-24 bg-white border-b border-slate-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-12">
+            <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-10">
               <div className="max-w-2xl">
                 <p className="text-xs font-medium text-slate-500 mb-3">{ui.programs.kicker}</p>
                 <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight">
@@ -392,15 +611,46 @@ export default function App() {
                 <p className="mt-4 text-slate-600 text-base leading-relaxed">{ui.programs.subhead}</p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setCmsOpen(true)}
-                className="self-start lg:self-auto min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{ui.hero.cmsBtn}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openCertificateModal(null, 'verify')}
+                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Award className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Tra cứu chứng chỉ' : 'Verify Credential'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCmsOpen(true)}
+                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{ui.hero.cmsBtn}</span>
+                </button>
+              </div>
             </div>
+
+            {/* Active Term Promotion & 2-Week Refund Guarantee Strip */}
+            {cms.promotion.active && (
+              <div className="mb-10 p-5 sm:p-6 rounded-xl bg-[#F8FAFC] border border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <ShieldCheck className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-bold text-[#0B192C]">
+                      {lang === 'vi' ? cms.promotion.headlineVi : cms.promotion.headlineEn}
+                    </p>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                      {lang === 'vi' ? cms.promotion.detailVi : cms.promotion.detailEn}
+                    </p>
+                  </div>
+                </div>
+                <p className="font-mono text-xs text-slate-500 whitespace-nowrap shrink-0 tabular-nums">
+                  {lang === 'vi' ? 'Hiệu lực đến: ' : 'Valid until: '}
+                  <span className="font-semibold text-[#0B192C]">{cms.promotion.validUntil}</span>
+                </p>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
               {cms.courses.map((course) => {
@@ -416,7 +666,6 @@ export default function App() {
                     }`}
                   >
                     <div>
-                      {/* Clean unboxed inline metadata separated by · */}
                       <div
                         className={`flex flex-wrap items-center gap-2 text-xs font-mono ${
                           course.featured ? 'text-slate-300' : 'text-slate-500'
@@ -454,7 +703,6 @@ export default function App() {
                         {lang === 'vi' ? course.summaryVi : course.summaryEn}
                       </p>
 
-                      {/* Tabular Pricing */}
                       <div
                         className={`mt-6 pt-5 border-t flex items-baseline gap-2 ${
                           course.featured ? 'border-white/15' : 'border-slate-200'
@@ -470,7 +718,6 @@ export default function App() {
                         </span>
                       </div>
 
-                      {/* Concrete Outcomes */}
                       <ul className="mt-5 space-y-2.5">
                         {outcomes.map((item, i) => (
                           <li key={i} className="flex items-start gap-2.5 text-sm">
@@ -486,6 +733,70 @@ export default function App() {
                           </li>
                         ))}
                       </ul>
+
+                      {/* Course Completion Digital Badge / Certificate Strip */}
+                      {course.certificate && (
+                        <div
+                          className={`mt-6 pt-4 border-t ${
+                            course.featured ? 'border-white/15' : 'border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div
+                                className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${
+                                  course.featured
+                                    ? 'bg-white/10 border-white/20 text-[#FF6B81]'
+                                    : 'bg-white border-slate-200 text-[#C8102E]'
+                                }`}
+                                aria-hidden="true"
+                              >
+                                <Award className="w-4 h-4" strokeWidth={1.75} />
+                              </div>
+                              <div className="min-w-0">
+                                <p
+                                  className={`text-[11px] font-mono tabular-nums ${
+                                    course.featured ? 'text-slate-300' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {lang === 'vi' ? 'Chứng chỉ số (Digital Badge)' : 'Verified Digital Badge'} ·{' '}
+                                  {course.certificate.code}
+                                </p>
+                                <p
+                                  className={`text-xs font-semibold mt-0.5 leading-snug ${
+                                    course.featured ? 'text-white' : 'text-[#0B192C]'
+                                  }`}
+                                >
+                                  {lang === 'vi'
+                                    ? course.certificate.titleVi
+                                    : course.certificate.titleEn}
+                                </p>
+                                <p
+                                  className={`text-[11px] mt-1 leading-relaxed ${
+                                    course.featured ? 'text-slate-300' : 'text-slate-600'
+                                  }`}
+                                >
+                                  {lang === 'vi'
+                                    ? course.certificate.criteriaVi
+                                    : course.certificate.criteriaEn}
+                                </p>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => openCertificateModal(course, 'preview')}
+                              className={`text-[11px] font-semibold underline underline-offset-4 whitespace-nowrap shrink-0 mt-1 cursor-pointer transition-colors ${
+                                course.featured
+                                  ? 'text-slate-200 hover:text-white'
+                                  : 'text-[#0B192C] hover:text-[#C8102E]'
+                              }`}
+                            >
+                              {lang === 'vi' ? 'Xem mẫu' : 'Preview'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-8 pt-5 border-t border-current/10">
@@ -508,67 +819,575 @@ export default function App() {
                 );
               })}
             </div>
+
+            {/* INTERACTIVE TUITION & TRACK ESTIMATOR */}
+            <TuitionEstimator
+              lang={lang}
+              courses={cms.courses}
+              onApplyEstimate={handleApplyDiagnosticOrRoadmap}
+              onPreviewCertificate={(course) => openCertificateModal(course, 'preview')}
+            />
+
+            {/* WEEKLY ZALO PARENT PROGRESS REPORT PREVIEW */}
+            <div className="mt-12 rounded-xl border border-slate-200 bg-[#F8FAFC] p-6 sm:p-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                <div className="lg:col-span-5 space-y-3">
+                  <p className="text-xs font-medium text-slate-500">
+                    {lang === 'vi'
+                      ? 'Minh bạch tiến độ cho phụ huynh bận rộn'
+                      : 'Weekly Transparency for Busy Parents'}
+                  </p>
+                  <h3 className="text-xl sm:text-2xl font-bold text-[#0B192C]">
+                    {lang === 'vi'
+                      ? 'Bản xem trước Báo cáo tuần gửi tự động qua Zalo'
+                      : 'Preview: Automated Weekly Parent Zalo Progress Digest'}
+                  </h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    {lang === 'vi'
+                      ? 'Mỗi tối Chủ nhật, phụ huynh nhận đúng một bản tổng hợp gọn trong 1 màn hình điện thoại: con đã vững kỹ năng nào, còn vướng bước nào và bài tập nhẹ đã giao trên Gia sư AI 24/7.'
+                      : 'Every Sunday evening, parents receive a single-screen mobile digest covering mastered habits, friction points, and next week’s 24/7 AI practice queue.'}
+                  </p>
+                </div>
+
+                <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 pb-3.5 border-b border-slate-200">
+                    <p className="text-xs font-bold text-[#0B192C]">
+                      {lang === 'vi'
+                        ? ZALO_WEEKLY_REPORT_SAMPLE.studentLabelVi
+                        : ZALO_WEEKLY_REPORT_SAMPLE.studentLabelEn}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-500">
+                      {lang === 'vi'
+                        ? ZALO_WEEKLY_REPORT_SAMPLE.weekLabelVi
+                        : ZALO_WEEKLY_REPORT_SAMPLE.weekLabelEn}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    {ZALO_WEEKLY_REPORT_SAMPLE.metrics.map((metric) => (
+                      <div
+                        key={metric.value}
+                        className="p-3 bg-[#F8FAFC] border border-slate-200 rounded-lg"
+                      >
+                        <p className="text-[11px] text-slate-500">
+                          {lang === 'vi' ? metric.labelVi : metric.labelEn}
+                        </p>
+                        <p className="font-mono text-base font-bold text-[#0B192C] mt-1 tabular-nums">
+                          {metric.value}
+                        </p>
+                        <p className="font-mono text-[11px] text-[#C8102E] mt-0.5">{metric.delta}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 text-xs leading-relaxed">
+                    <div>
+                      <p className="font-semibold text-[#0B192C] mb-1">
+                        {lang === 'vi' ? 'Điểm sáng tuần này' : 'Weekly Breakthrough'}
+                      </p>
+                      <p className="text-slate-600">
+                        {lang === 'vi'
+                          ? ZALO_WEEKLY_REPORT_SAMPLE.strengthVi
+                          : ZALO_WEEKLY_REPORT_SAMPLE.strengthEn}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-semibold text-[#0B192C] mb-1">
+                        {lang === 'vi' ? 'Trọng tâm rèn tuần tới' : 'Next Week Focus'}
+                      </p>
+                      <p className="text-slate-600">
+                        {lang === 'vi'
+                          ? ZALO_WEEKLY_REPORT_SAMPLE.focusNextVi
+                          : ZALO_WEEKLY_REPORT_SAMPLE.focusNextEn}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* SECTION 5: ATTRIBUTABLE STUDENT & PARENT OUTCOMES (Claim-to-Proof Adjacency) */}
-        <section className="py-16 lg:py-24 bg-[#F8FAFC]">
+        {/* SECTION 5: KẾT QUẢ HỌC TẬP THỰC TẾ — INTERACTIVE OUTCOME STORIES GRID */}
+        <section
+          id="ket-qua-hoc-tap"
+          aria-labelledby="outcomes-heading"
+          className="py-16 lg:py-24 bg-[#F8FAFC]"
+        >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="max-w-2xl mb-12">
-              <p className="text-xs font-medium text-slate-500 mb-3">{ui.proof.kicker}</p>
-              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight">
-                {ui.proof.heading}
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-              {/* Editorial Student Photo (5 cols) */}
-              <div className="lg:col-span-5 flex">
-                <figure className="w-full bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
-                  <div className="flex-1 min-h-[280px] overflow-hidden bg-slate-100">
-                    <ResilientImage
-                      src={ASSET_IMAGES.studentFocus}
-                      alt={ui.proof.photoCaption}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <figcaption className="p-5 text-xs text-slate-600 border-t border-slate-200">
-                    <p className="font-semibold text-[#0B192C]">{ui.proof.photoCaption}</p>
-                    <p className="mt-1 text-slate-500">
-                      {lang === 'vi'
-                        ? 'Khảo sát nội bộ học kỳ gần nhất trên 180 học sinh đang theo học.'
-                        : 'Internal semester review across 180 active enrolled students.'}
-                    </p>
-                  </figcaption>
-                </figure>
+            <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-8">
+              <div className="max-w-2xl">
+                <p className="text-xs font-medium text-slate-500 mb-3">{ui.proof.kicker}</p>
+                <h2
+                  id="outcomes-heading"
+                  className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight"
+                >
+                  {ui.proof.heading}
+                </h2>
+                <p className="mt-4 text-slate-600 text-base leading-relaxed">{ui.proof.subhead}</p>
               </div>
 
-              {/* 3 Attributable Outcome Cards (7 cols) */}
-              <div className="lg:col-span-7 divide-y divide-slate-200 bg-white border border-slate-200 rounded-xl px-6 sm:px-8">
-                {OUTCOME_STORIES.map((story) => (
-                  <article key={story.id} className="py-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
-                      <div>
-                        <h3 className="text-sm font-bold text-[#0B192C]">{story.student}</h3>
-                        <p className="text-xs text-slate-500">
-                          {lang === 'vi' ? story.contextVi : story.contextEn}
-                        </p>
+              <p className="text-xs font-mono text-slate-500 tabular-nums shrink-0">
+                {lang === 'vi'
+                  ? 'Khảo sát nội bộ · 180 học sinh đang theo học'
+                  : 'Internal cohort audit · 180 active enrolled students'}
+              </p>
+            </div>
+
+            {/* Grade-Level Interactive Filter Controls */}
+            <div
+              className="mb-6 flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200"
+              role="group"
+              aria-label={lang === 'vi' ? 'Lọc kết quả theo cấp học' : 'Filter outcomes by grade level'}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    {
+                      id: 'all',
+                      labelVi: `Tất cả (${OUTCOME_STORIES.length})`,
+                      labelEn: `All Levels (${OUTCOME_STORIES.length})`,
+                    },
+                    { id: 'primary', labelVi: 'Tiểu học (Lớp 4–5)', labelEn: 'Primary (4–5)' },
+                    { id: 'secondary', labelVi: 'THCS (Lớp 6–9)', labelEn: 'Secondary (6–9)' },
+                    { id: 'highschool', labelVi: 'THPT (Lớp 10–12)', labelEn: 'High School (10–12)' },
+                  ] as Array<{ id: 'all' | OutcomeLevel; labelVi: string; labelEn: string }>
+                ).map((tab) => {
+                  const active = outcomeLevelFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => handleSelectOutcomeFilter(tab.id)}
+                      aria-pressed={active}
+                      className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#0B192C] text-white'
+                          : 'bg-white border border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
+                      }`}
+                    >
+                      {lang === 'vi' ? tab.labelVi : tab.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="font-mono text-xs text-slate-500 tabular-nums">
+                {lang === 'vi'
+                  ? `Hiển thị ${filteredOutcomes.length} / ${OUTCOME_STORIES.length} hồ sơ tiêu biểu`
+                  : `Showing ${filteredOutcomes.length} of ${OUTCOME_STORIES.length} stories`}
+              </p>
+            </div>
+
+            {/* Interactive Student Story Card Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {filteredOutcomes.map((story) => {
+                const isActive = story.id === activeStory.id;
+                return (
+                  <article
+                    key={story.id}
+                    onClick={() => setActiveStoryId(story.id)}
+                    className={`flex flex-col justify-between rounded-xl border p-6 transition-colors duration-200 cursor-pointer ${
+                      isActive
+                        ? 'bg-white border-[#0B192C] ring-1 ring-[#0B192C]/15'
+                        : 'bg-white border-slate-200 hover:border-slate-400'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-500 tabular-nums">
+                        <span className="font-semibold text-[#C8102E]">{story.index}.</span>
+                        <span>{story.grade}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{lang === 'vi' ? story.durationVi : story.durationEn}</span>
                       </div>
-                      <p className="font-mono text-xs font-semibold text-[#C8102E] tabular-nums">
+
+                      <p className="mt-3 font-mono text-base font-bold text-[#C8102E] tabular-nums leading-snug">
                         {lang === 'vi' ? story.metricVi : story.metricEn}
                       </p>
+
+                      <div className="mt-4 pt-4 border-t border-slate-200 flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-lg bg-[#0B192C] text-white font-mono text-xs font-semibold flex items-center justify-center shrink-0">
+                          {story.initials}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-bold text-[#0B192C] truncate">
+                            {story.student}
+                          </h3>
+                          <p className="text-xs text-slate-500 truncate">
+                            {lang === 'vi' ? story.contextVi : story.contextEn}
+                          </p>
+                        </div>
+                      </div>
+
+                      <p className="mt-4 text-sm text-slate-700 leading-relaxed">
+                        “{lang === 'vi' ? story.quoteVi : story.quoteEn}”
+                      </p>
+
+                      <div className="mt-5 pt-4 border-t border-slate-200 space-y-2 text-xs">
+                        <div className="flex items-start justify-between gap-3">
+                          <span className="text-slate-500 shrink-0">
+                            {lang === 'vi' ? 'Trước đó' : 'Before'}
+                          </span>
+                          <span className="text-right text-slate-600">
+                            {lang === 'vi' ? story.beforeVi : story.beforeEn}
+                          </span>
+                        </div>
+                        <div className="flex items-start justify-between gap-3">
+                          <span className="font-semibold text-[#0B192C] shrink-0">
+                            {lang === 'vi' ? 'Kết quả' : 'Outcome'}
+                          </span>
+                          <span className="text-right font-semibold text-[#0B192C]">
+                            {lang === 'vi' ? story.afterVi : story.afterEn}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <p className="text-sm text-slate-700 leading-relaxed">
-                      “{lang === 'vi' ? story.quoteVi : story.quoteEn}”
-                    </p>
+
+                    <div className="mt-6 pt-4 border-t border-slate-200 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveStoryId(story.id);
+                        }}
+                        aria-pressed={isActive}
+                        className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                          isActive
+                            ? 'bg-[#0B192C] text-white'
+                            : 'border border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
+                        }`}
+                      >
+                        {isActive && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                        <span>
+                          {isActive
+                            ? lang === 'vi'
+                              ? 'Đang xem hành trình'
+                              : 'Viewing journey'
+                            : lang === 'vi'
+                            ? 'Xem hành trình chi tiết'
+                            : 'Inspect journey'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectCourse(story.trackId);
+                        }}
+                        className="text-xs font-semibold text-[#C8102E] hover:text-[#A30D25] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {lang === 'vi' ? 'Chọn lộ trình' : 'Select track'}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Interactive Case-Study Breakdown Panel Linked to Selected Grid Card */}
+            {activeStory && (
+              <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                <div className="lg:col-span-5 flex">
+                  <figure className="w-full bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+                    <div className="flex-1 min-h-[240px] overflow-hidden bg-slate-100">
+                      <ResilientImage
+                        src={ASSET_IMAGES.studentFocus}
+                        alt={ui.proof.photoCaption}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <figcaption className="p-5 text-xs text-slate-600 border-t border-slate-200 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#0B192C]">{ui.proof.photoCaption}</p>
+                        <p className="mt-1 text-slate-500">
+                          {lang === 'vi' ? activeStory.trackTitleVi : activeStory.trackTitleEn}
+                        </p>
+                      </div>
+                      <span className="font-mono text-[11px] font-semibold text-[#0B192C] whitespace-nowrap shrink-0 tabular-nums">
+                        {activeStory.certificateCode}
+                      </span>
+                    </figcaption>
+                  </figure>
+                </div>
+
+                <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 sm:p-8 flex flex-col justify-between">
+                  <div>
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-5 border-b border-slate-200">
+                      <div>
+                        <p className="font-mono text-xs text-slate-500 tabular-nums">
+                          {lang === 'vi' ? 'Phân tích hồ sơ' : 'Case Study Breakdown'} · 0
+                          {activeStoryIndex + 1} / 0{filteredOutcomes.length}
+                        </p>
+                        <h3 className="text-lg sm:text-xl font-bold text-[#0B192C] mt-1">
+                          {activeStory.student} ·{' '}
+                          <span className="font-normal text-slate-600">
+                            {lang === 'vi' ? activeStory.contextVi : activeStory.contextEn}
+                          </span>
+                        </h3>
+                      </div>
+
+                      {filteredOutcomes.length > 1 && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const prev =
+                                (activeStoryIndex - 1 + filteredOutcomes.length) %
+                                filteredOutcomes.length;
+                              setActiveStoryId(filteredOutcomes[prev].id);
+                            }}
+                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 hover:border-[#0B192C] text-xs font-medium text-[#0B192C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            {lang === 'vi' ? 'Trước' : 'Prev'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = (activeStoryIndex + 1) % filteredOutcomes.length;
+                              setActiveStoryId(filteredOutcomes[next].id);
+                            }}
+                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 hover:border-[#0B192C] text-xs font-medium text-[#0B192C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            {lang === 'vi' ? 'Tiếp theo' : 'Next'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 py-5 border-b border-slate-200">
+                      <div className="pb-4 sm:pb-0 sm:pr-5">
+                        <p className="text-xs text-slate-500">
+                          {lang === 'vi' ? 'Điểm xuất phát' : 'Starting Baseline'}
+                        </p>
+                        <p className="text-sm font-semibold text-[#0B192C] mt-1 leading-snug">
+                          {lang === 'vi' ? activeStory.beforeVi : activeStory.beforeEn}
+                        </p>
+                      </div>
+                      <div className="py-4 sm:py-0 sm:px-5">
+                        <p className="text-xs text-slate-500">
+                          {lang === 'vi' ? 'Kết quả đạt được' : 'Verified Result'}
+                        </p>
+                        <p className="text-sm font-semibold text-[#C8102E] mt-1 leading-snug">
+                          {lang === 'vi' ? activeStory.afterVi : activeStory.afterEn}
+                        </p>
+                      </div>
+                      <div className="pt-4 sm:pt-0 sm:pl-5">
+                        <p className="text-xs text-slate-500">
+                          {lang === 'vi' ? 'Tần suất Gia sư AI 24/7' : '24/7 AI Tutor Cadence'}
+                        </p>
+                        <p className="font-mono text-sm font-semibold text-[#0B192C] mt-1 tabular-nums">
+                          {lang === 'vi' ? activeStory.aiSessionsVi : activeStory.aiSessionsEn}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="py-5 space-y-2">
+                      <p className="text-xs font-semibold text-[#0B192C]">
+                        {lang === 'vi'
+                          ? 'Phương pháp Socratic & lộ trình đã áp dụng'
+                          : 'Applied Socratic Routine & Track'}
+                      </p>
+                      <p className="text-sm text-slate-700 leading-relaxed">
+                        {lang === 'vi' ? activeStory.methodAppliedVi : activeStory.methodAppliedEn}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pt-5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div className="text-xs text-slate-600">
+                      <span className="text-slate-500">
+                        {lang === 'vi' ? 'Chương trình tương ứng: ' : 'Matched track: '}
+                      </span>
+                      <span className="font-semibold text-[#0B192C]">
+                        {lang === 'vi' ? activeStory.trackTitleVi : activeStory.trackTitleEn}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleApplyDiagnosticOrRoadmap(
+                          activeStory.trackId,
+                          activeStory.grade,
+                          lang === 'vi'
+                            ? `Quan tâm lộ trình tương tự hồ sơ ${activeStory.student} (${activeStory.metricVi}).`
+                            : `Interested in a similar learning track to ${activeStory.student} (${activeStory.metricEn}).`
+                        )
+                      }
+                      className="min-h-[44px] px-5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>
+                        {lang === 'vi'
+                          ? 'Đăng ký lộ trình tương tự'
+                          : 'Book a Similar Track'}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* SECTION 6: EDITORIAL ARTICLES LIBRARY (LIVE CMS + AI AUTO-PILOT) */}
+        <section id="bai-viet" className="py-16 lg:py-24 bg-white border-t border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-10">
+              <div className="max-w-2xl">
+                <p className="text-xs font-medium text-slate-500 mb-3">{ui.articles.kicker}</p>
+                <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight">
+                  {ui.articles.heading}
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setCmsOpen(true)}
+                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{ui.hero.cmsBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutopilotOpen(true)}
+                  className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{ui.articles.aiWriteCta}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Article Search & Topic Filter Toolbar */}
+            <div className="mb-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b border-slate-200">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setArticleCategoryFilter('all')}
+                  aria-pressed={articleCategoryFilter === 'all'}
+                  className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    articleCategoryFilter === 'all'
+                      ? 'bg-[#0B192C] text-white'
+                      : 'bg-[#F8FAFC] border border-slate-200 text-[#0B192C] hover:border-[#0B192C]'
+                  }`}
+                >
+                  {lang === 'vi'
+                    ? `Tất cả chủ đề (${cms.articles.length})`
+                    : `All Topics (${cms.articles.length})`}
+                </button>
+                {articleCategories.map((cat) => {
+                  const active = articleCategoryFilter === cat.key;
+                  return (
+                    <button
+                      key={cat.key}
+                      type="button"
+                      onClick={() => setArticleCategoryFilter(cat.key)}
+                      aria-pressed={active}
+                      className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#0B192C] text-white'
+                          : 'bg-[#F8FAFC] border border-slate-200 text-[#0B192C] hover:border-[#0B192C]'
+                      }`}
+                    >
+                      {lang === 'vi' ? cat.labelVi : cat.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full lg:w-72 shrink-0">
+                <Search
+                  className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <label htmlFor="article-search-input" className="sr-only">
+                  {lang === 'vi' ? 'Tìm kiếm bài viết' : 'Search articles'}
+                </label>
+                <input
+                  id="article-search-input"
+                  type="search"
+                  value={articleSearch}
+                  onChange={(e) => setArticleSearch(e.target.value)}
+                  placeholder={
+                    lang === 'vi'
+                      ? 'Tìm theo phương pháp, hình học, sơ đồ...'
+                      : 'Search geometry, bar models, Socratic...'
+                  }
+                  className="w-full min-h-[40px] pl-10 pr-4 rounded-lg bg-[#F8FAFC] border border-slate-300 text-xs text-[#0B192C] focus:outline-none focus:border-[#0B192C] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            {filteredArticles.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-10 text-center space-y-3">
+                <p className="text-sm font-semibold text-[#0B192C]">
+                  {lang === 'vi'
+                    ? 'Không tìm thấy bài viết khớp với từ khóa hiện tại.'
+                    : 'No articles matched your current search criteria.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setArticleSearch('');
+                    setArticleCategoryFilter('all');
+                  }}
+                  className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] text-white text-xs font-semibold cursor-pointer"
+                >
+                  {lang === 'vi' ? 'Đặt lại bộ lọc bài viết' : 'Reset article filters'}
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {filteredArticles.slice(0, 6).map((article) => (
+                  <article
+                    key={article.id}
+                    className="flex flex-col justify-between bg-[#F8FAFC] border border-slate-200 rounded-xl p-6 hover:border-slate-400 transition-colors"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span>{lang === 'vi' ? article.categoryVi : article.categoryEn}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          {article.readMinutes} {lang === 'vi' ? 'phút đọc' : 'min read'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">{article.publishedDate}</span>
+                      </div>
+
+                      <h3 className="mt-3 text-lg font-bold text-[#0B192C] leading-snug">
+                        {lang === 'vi' ? article.titleVi : article.titleEn}
+                      </h3>
+
+                      <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
+                        {lang === 'vi' ? article.excerptVi : article.excerptEn}
+                      </p>
+                    </div>
+
+                    <div className="mt-6 pt-4 border-t border-slate-200 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setReadingArticle(article)}
+                        className="text-xs font-semibold text-[#C8102E] hover:text-[#A30D25] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>{ui.articles.readMore}</span>
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      {article.source === 'ai-autopilot' && (
+                        <span className="font-mono text-[11px] text-slate-400">AI Auto-Pilot</span>
+                      )}
+                    </div>
                   </article>
                 ))}
               </div>
-            </div>
+            )}
           </div>
         </section>
 
-        {/* SECTION 6: INTERACTIVE BOOKING / INQUIRY WIDGET */}
+        {/* SECTION 7: INTERACTIVE BOOKING / INQUIRY WIDGET */}
         <BookingWidget
           lang={lang}
           courses={cms.courses}
@@ -578,7 +1397,7 @@ export default function App() {
           onSelectPackage={setSelectedPackageId}
         />
 
-        {/* SECTION 7: FAQ ACCORDION */}
+        {/* SECTION 8: FAQ ACCORDION */}
         <section
           id="hoi-dap"
           className="py-16 lg:py-24 bg-white border-t border-slate-200"
@@ -656,6 +1475,12 @@ export default function App() {
                 <a href="#chuong-trinh" className="hover:text-white transition-colors">
                   {ui.nav.programs}
                 </a>
+                <a href="#ket-qua-hoc-tap" className="hover:text-white transition-colors">
+                  {lang === 'vi' ? 'Kết quả học tập' : 'Outcomes'}
+                </a>
+                <a href="#bai-viet" className="hover:text-white transition-colors">
+                  {ui.nav.articles}
+                </a>
                 <a href="#dang-ky" className="hover:text-white transition-colors">
                   {ui.nav.booking}
                 </a>
@@ -664,7 +1489,7 @@ export default function App() {
 
             <div className="md:col-span-3 space-y-3">
               <p className="text-xs font-semibold text-white">
-                {lang === 'vi' ? 'Tiện ích & Ngôn ngữ' : 'Tools & Language'}
+                {lang === 'vi' ? 'Quản trị & Ngôn ngữ' : 'Operations & Language'}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -672,7 +1497,7 @@ export default function App() {
                   onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')}
                   className="px-3 py-1.5 rounded-md border border-white/15 hover:border-white/40 text-xs font-medium text-white transition-colors cursor-pointer"
                 >
-                  {lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+                  {lang === 'vi' ? 'English' : 'Tiếng Việt'}
                 </button>
                 <button
                   type="button"
@@ -680,6 +1505,13 @@ export default function App() {
                   className="px-3 py-1.5 rounded-md border border-white/15 hover:border-white/40 text-xs font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
                 >
                   {ui.footer.cmsLink}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutopilotOpen(true)}
+                  className="px-3 py-1.5 rounded-md bg-[#C8102E] hover:bg-[#A30D25] text-xs font-medium text-white transition-colors cursor-pointer"
+                >
+                  {ui.footer.autopilotLink}
                 </button>
               </div>
             </div>
@@ -692,6 +1524,75 @@ export default function App() {
         </div>
       </footer>
 
+      {/* ARTICLE READER MODAL */}
+      {readingArticle && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0B192C]/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="article-reader-title"
+        >
+          <div className="w-full max-w-2xl max-h-[85vh] bg-white rounded-xl border border-slate-200 flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs text-slate-500 font-mono">
+                  {lang === 'vi' ? readingArticle.categoryVi : readingArticle.categoryEn} ·{' '}
+                  {readingArticle.readMinutes} {lang === 'vi' ? 'phút đọc' : 'min read'} ·{' '}
+                  {readingArticle.publishedDate}
+                </p>
+                <h2
+                  id="article-reader-title"
+                  className="text-lg sm:text-xl font-bold text-[#0B192C] mt-1 leading-snug"
+                >
+                  {lang === 'vi' ? readingArticle.titleVi : readingArticle.titleEn}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReadingArticle(null)}
+                aria-label="Close article"
+                className="w-9 h-9 rounded-lg border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-[#0B192C] shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4 text-sm text-slate-700 leading-[1.8]">
+              {(lang === 'vi' ? readingArticle.bodyVi : readingArticle.bodyEn).map((para, idx) => (
+                <p key={idx}>{para}</p>
+              ))}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-3">
+              <p className="text-xs text-slate-500">
+                {lang === 'vi' ? 'Toán Học Khai Sáng · Học thuật & Sư phạm' : 'Toán Học Khai Sáng Editorial'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setReadingArticle(null);
+                  scrollToSection('dang-ky');
+                }}
+                className="min-h-[40px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold cursor-pointer"
+              >
+                {lang === 'vi' ? 'Đặt lịch đánh giá năng lực 1-1' : 'Book 1-on-1 Diagnostic'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DIGITAL CERTIFICATE PREVIEW, DOWNLOAD & VERIFICATION MODAL */}
+      <CertificateVerificationModal
+        open={certificateModalOpen}
+        initialTab={certificateModalTab}
+        course={previewCertificateCourse}
+        courses={cms.courses}
+        lang={lang}
+        onClose={() => setCertificateModalOpen(false)}
+        onSelectCourse={handleSelectCourse}
+      />
+
       {/* LIVE CMS EDITOR DRAWER */}
       <CmsDrawer
         open={cmsOpen}
@@ -699,10 +1600,24 @@ export default function App() {
         cms={cms}
         onClose={() => setCmsOpen(false)}
         onUpdated={(next) => setCms(next)}
+        onOpenAutopilot={() => setAutopilotOpen(true)}
+      />
+
+      {/* AI AUTO-PILOT 3-TASK DRAWER */}
+      <AiAutopilotDrawer
+        open={autopilotOpen}
+        lang={lang}
+        cms={cms}
+        onClose={() => setAutopilotOpen(false)}
+        onCmsUpdated={(next) => setCms(next)}
       />
 
       {/* COLLAPSIBLE STUDIO COMPANION DOCK + ZALO / MESSENGER QUICK CONNECT */}
-      <StudioCompanionDock lang={lang} onOpenCms={() => setCmsOpen(true)} />
+      <StudioCompanionDock
+        lang={lang}
+        onOpenCms={() => setCmsOpen(true)}
+        onOpenAutopilot={() => setAutopilotOpen(true)}
+      />
     </div>
   );
 }

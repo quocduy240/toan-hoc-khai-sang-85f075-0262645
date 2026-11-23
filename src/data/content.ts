@@ -42,6 +42,13 @@ export const FALLBACK_CMS: CmsData = {
         'Includes 24/7 Socratic AI Tutor tailored for upper primary',
       ],
       featured: false,
+      certificate: {
+        code: 'THKS-C01',
+        titleVi: 'Chứng chỉ Tư duy Số học & Mô hình Trực quan',
+        titleEn: 'Certificate in Number Sense & Visual Modeling',
+        criteriaVi: 'Hoàn thành 80% chuyên đề Sơ đồ đoạn thẳng & bài đánh giá tư duy cuối khóa',
+        criteriaEn: '80% bar-modeling mastery & end-of-term reasoning capstone',
+      },
     },
     {
       id: 'secondary-mastery',
@@ -68,6 +75,13 @@ export const FALLBACK_CMS: CmsData = {
         '24/7 AI error analysis plus weekly parent progress reports',
       ],
       featured: true,
+      certificate: {
+        code: 'THKS-C02',
+        titleVi: 'Chứng chỉ Chứng minh Hình học & Đại số Độc lập',
+        titleEn: 'Certificate in Independent Proof & Core Algebra',
+        criteriaVi: 'Tự lập dàn ý phân tích ngược 5 dạng Hình học phẳng & không mắc lỗi điều kiện',
+        criteriaEn: 'Mastery of 5 backward-chaining proof patterns & zero domain omissions',
+      },
     },
     {
       id: 'highschool-calculus',
@@ -94,6 +108,13 @@ export const FALLBACK_CMS: CmsData = {
         '24/7 AI + Mentor guidance on high-difficulty exam questions',
       ],
       featured: false,
+      certificate: {
+        code: 'THKS-C03',
+        titleVi: 'Chứng chỉ Tư duy Giải tích & Vận dụng Cao',
+        titleEn: 'Certificate in Visual Calculus & Advanced Solving',
+        criteriaVi: 'Đạt chuẩn tốc độ 90 phút & giải trình bản chất đồ thị Hàm số · Oxyz · Tích phân',
+        criteriaEn: '90-minute exam pacing & conceptual mastery across Calculus & 3D Geometry',
+      },
     },
     {
       id: 'mentoring-1on1',
@@ -120,6 +141,13 @@ export const FALLBACK_CMS: CmsData = {
         'Priority 24/7 deep-dive support and direct teacher-parent sync',
       ],
       featured: false,
+      certificate: {
+        code: 'THKS-C04',
+        titleVi: 'Chứng chỉ Danh dự Tư duy Toán học Chuyên sâu',
+        titleEn: 'Honors Credential in Advanced Mathematical Reasoning',
+        criteriaVi: 'Hoàn thành hồ sơ tự chứng minh chuyên đề & bảo vệ lập luận trước Hội đồng học thuật',
+        criteriaEn: 'Original proof portfolio defense with the Academic Mentoring Council',
+      },
     },
   ],
   faqs: [
@@ -128,9 +156,9 @@ export const FALLBACK_CMS: CmsData = {
       questionVi: 'Gia sư AI 24/7 có làm học sinh ỷ lại và chép sẵn lời giải không?',
       questionEn: 'Will the 24/7 AI Tutor make students lazy by giving away final answers?',
       answerVi:
-        'Hoàn toàn không. Gia sư AI của Toán Học Khai Sáng được thiết lập mặc định theo phương pháp Socratic: chỉ đặt câu hỏi gợi mở, tách bước trung gian và kiểm tra lập luận của học sinh thay vì đưa đáp án cuối ngay lập tức.',
+        'Hoàn toàn không. Gia sư AI của Toán Học Khai Sáng áp dụng thang gợi mở 3 nấc Socratic: Nấc 1 chỉ phân tích giả thiết, Nấc 2 gợi ý chiến lược hoặc đường phụ, và chỉ mở Nấc 3 kiểm chứng lời giải sau khi học sinh đã tự suy nghĩ.',
       answerEn:
-        'No. Our 24/7 AI Tutor defaults to Socratic guidance: it asks targeted probing questions, breaks problems into checkpoints, and checks the student’s own reasoning instead of handing over full solutions.',
+        'No. Our 24/7 AI Tutor enforces a 3-tier Socratic ladder: Tier 1 extracts givens, Tier 2 hints at strategy or auxiliary lines, and Tier 3 confirms the full proof only after the student engages.',
     },
     {
       id: 'faq-lost-basics',
@@ -160,6 +188,109 @@ export const FALLBACK_CMS: CmsData = {
         'Students receive a complimentary 1-on-1 diagnostic and 4-week study plan. Within the first 2 weeks of enrollment, families may request a 100% refund of remaining tuition with zero friction.',
     },
   ],
+  articles: [
+    {
+      id: 'art-backward-geometry',
+      slug: 'ky-thuat-phan-tich-nguoc-trong-chung-minh-hinh-hoc-thcs',
+      categoryVi: 'Phương pháp Hình học',
+      categoryEn: 'Geometry Pedagogy',
+      titleVi: 'Kỹ thuật phân tích ngược: Xóa bỏ nỗi sợ câu Hình học cuối đề',
+      titleEn: 'Backward Chaining: Removing Anxiety from Complex Geometry Proofs',
+      excerptVi:
+        'Vì sao học sinh thường bế tắc khi nhìn hình vẽ quá nhiều đường? Cách đặt câu hỏi ngược từ điều phải chứng minh giúp tự phát hiện tam giác đồng dạng và đường phụ.',
+      excerptEn:
+        'Why students stall when diagrams look crowded—and how reasoning backward from the target theorem reveals hidden similar triangles and auxiliary lines.',
+      bodyVi: [
+        'Phần lớn học sinh THCS tiếp cận bài chứng minh Hình học theo chiều xuôi: đọc giả thiết rồi cố thử mọi tính chất rời rạc hy vọng chạm đúng kết luận. Cách làm này nhanh chóng gây quá tải trí nhớ khi hình có từ 4 đường thẳng giao nhau trở lên.',
+        'Tại Toán Học Khai Sáng, học sinh rèn quy tắc phân tích ngược 3 tầng: (1) Viết rõ đích cần chứng minh ở đáy sơ đồ, (2) Liệt kê tối đa 2 tiêu chuẩn trực tiếp dẫn tới đích đó (ví dụ: hai góc bằng nhau hoặc tứ giác nội tiếp), (3) Đối chiếu ngược lên giả thiết để tìm mắt xích còn thiếu.',
+        'Khi thực hành đều đặn 10 phút mỗi tối cùng Gia sư AI Socratic, học sinh dần hình thành phản xạ nhìn cấu trúc thay vì học thuộc bài giải mẫu.',
+      ],
+      bodyEn: [
+        'Most secondary students attack geometry proofs forward from givens, trying unrelated facts and hoping to stumble onto the conclusion. That creates cognitive overload as soon as four or more lines intersect.',
+        'At Toán Học Khai Sáng, students practice 3-layer backward chaining: state the goal at the base, list at most two direct conditions that imply it, and trace upward to locate the missing bridge from givens.',
+        'Practicing 10 minutes nightly with our Socratic AI Tutor builds structural vision rather than rote memorization.',
+      ],
+      readMinutes: 4,
+      publishedDate: '2026-11-20',
+      source: 'editorial',
+    },
+    {
+      id: 'art-socratic-vs-copy',
+      slug: 'vi-sao-chep-loi-giai-mau-khien-hoc-sinh-mat-goc-toan',
+      categoryVi: 'Tư duy Học tập',
+      categoryEn: 'Learning Science',
+      titleVi: 'Bẫy "ảo giác hiểu bài" khi xem lời giải mẫu quá sớm',
+      titleEn: 'The Illusion of Competence: Why Peeking at Solutions Too Early Backfires',
+      excerptVi:
+        'Đọc lời giải sẵn mang lại cảm giác hiểu ngay lập tức, nhưng não bộ chưa từng thực hiện bước tự chọn hướng đi. Đây là nguyên nhân chính khiến con vào phòng thi bị trống rỗng.',
+      excerptEn:
+        'Reading a worked solution feels clear in the moment, yet the brain skips decision-making—explaining why students go blank during exams.',
+      bodyVi: [
+        'Trong khoa học nhận thức, hiện tượng đọc lời giải và gật gù "à, dễ mà" được gọi là ảo giác thành thạo (illusion of competence). Học sinh nhận diện được bước biến đổi đúng khi có sẵn trước mắt, nhưng không rèn được năng lực khởi tạo bước đầu tiên.',
+        'Một gợi ý tốt chỉ nên mở khóa đúng 15% nút thắt: ví dụ hỏi "biểu thức dưới dấu căn cần điều kiện gì trước khi bình phương hai vế?". Chính khoảng dừng suy nghĩ 30 giây ấy tạo nên kết nối thần kinh bền vững.',
+        'Đó là lý do Gia sư AI 24/7 của chúng tôi khóa tính năng đưa đáp án ngay ở lượt đầu, giữ nguyên niềm vui tự phát hiện của học sinh.',
+      ],
+      bodyEn: [
+        'Cognitive science calls nodding along to a worked solution the illusion of competence: students recognize valid algebra passively without training the executive decision of where to start.',
+        'An effective hint unlocks only the immediate bottleneck—such as asking what domain constraint must hold before squaring both sides. That 30-second struggle builds durable mastery.',
+        'For this reason, our 24/7 Socratic AI refuses to dump full answers on turn one, preserving the joy of discovery.',
+      ],
+      readMinutes: 5,
+      publishedDate: '2026-11-16',
+      source: 'editorial',
+    },
+    {
+      id: 'art-bar-model',
+      slug: 'so-do-doan-thang-cau-noi-tu-so-hoc-len-dai-so',
+      categoryVi: 'Toán Tiểu học & Chuyển cấp',
+      categoryEn: 'Primary to Secondary Bridge',
+      titleVi: 'Sơ đồ đoạn thẳng: Cầu nối trực quan từ Số học lớp 5 lên Đại số lớp 6',
+      titleEn: 'Bar Modeling: The Visual Bridge from Grade 5 Arithmetic to Algebra',
+      excerptVi:
+        'Trước khi làm quen với ẩn số x, học sinh lớp 4–5 cần thấy được quan hệ đại lượng qua độ dài đoạn thẳng để không bị sốc khi bước vào phương trình bậc nhất.',
+      excerptEn:
+        'Before introducing abstract variable x, upper-primary students internalize quantitative balance through bar lengths so algebra feels natural.',
+      bodyVi: [
+        'Nhiều học sinh học tốt tính nhẩm ở tiểu học nhưng lại hụt hơi khi lên lớp 6 vì chuyển đột ngột sang ký hiệu chữ cái x, y trừu tượng.',
+        'Sơ đồ đoạn thẳng biến những câu chữ phức tạp như "nhiều hơn 4 đơn vị sau khi chuyển 6 viên" thành các thanh dài ngắn có thể so sánh bằng mắt thường. Mỗi đoạn bằng nhau chính là tiền thân trực quan của ẩn số x trong Đại số.',
+        'Chỉ cần 4 tuần rèn thói quen vẽ sơ đồ trước khi đặt phép tính, học sinh tự tin xử lý cả bài toán chuyển động lẫn tỉ số phần trăm.',
+      ],
+      bodyEn: [
+        'Many strong primary mental-math students stumble in Grade 6 when abstract variables x and y appear abruptly.',
+        'Bar models turn dense word problems into visual proportional segments—each equal bar serves as a concrete prototype for algebraic variable x.',
+        'Four weeks of sketching bar models before calculating prepares students smoothly for equations, ratios, and rate problems.',
+      ],
+      readMinutes: 4,
+      publishedDate: '2026-11-12',
+      source: 'editorial',
+    },
+  ],
+  seo: {
+    metaTitle: 'Toán Học Khai Sáng — Dạy Toán Tư Duy & Gia Sư AI 24/7',
+    metaDescription:
+      'Toán Học Khai Sáng dạy Toán tư duy lớp 4–12, rèn kỹ năng tự giải quyết vấn đề và đồng hành cùng Gia sư AI Socratic hỗ trợ học tập 24/7.',
+    keywords: [
+      'dạy toán tư duy',
+      'toán học khai sáng',
+      'gia sư ai toán 24/7',
+      'chứng minh hình học thcs',
+      'luyện thi toán thpt bản chất',
+    ],
+    schemaType: 'EducationalOrganization',
+    schemaSummary:
+      'Structured JSON-LD cho tổ chức giáo dục Toán tư duy lớp 4–12 kèm dịch vụ Gia sư AI Socratic 24/7.',
+    lastOptimizedAt: '2026-11-23T08:30:00.000Z',
+  },
+  promotion: {
+    active: true,
+    headlineVi: 'Ưu đãi học kỳ mới: Tặng 100% buổi đánh giá tư duy 1-1 & 14 ngày trải nghiệm Gia sư AI 24/7',
+    headlineEn: 'New Term Offer: Complimentary 1-on-1 Thinking Diagnostic & 14-Day 24/7 AI Tutor Pass',
+    detailVi:
+      'Áp dụng cho học sinh lớp 4–12 đăng ký đánh giá đầu vào trong tháng này. Cam kết hoàn 100% học phí còn lại trong 2 tuần đầu nếu chưa phù hợp.',
+    detailEn:
+      'Available for grades 4–12 booking an entry diagnostic this month, backed by our 2-week full tuition refund guarantee.',
+    validUntil: '31/12/2026',
+  },
   updatedAt: new Date().toISOString(),
 };
 
@@ -183,8 +314,8 @@ export const VALUE_METRICS: ValueMetric[] = [
     value: '24/7',
     labelVi: 'Gia sư AI Socratic',
     labelEn: 'Socratic AI support',
-    contextVi: 'Gợi mở từng bước mọi khung giờ tự học tại nhà',
-    contextEn: 'Step-by-step hints during every home study hour',
+    contextVi: 'Đọc ảnh đề bài & gợi mở 3 nấc mọi khung giờ',
+    contextEn: 'Photo reading & 3-tier guided hints anytime',
   },
   {
     value: '94%',
@@ -197,8 +328,8 @@ export const VALUE_METRICS: ValueMetric[] = [
     value: '1 : 6',
     labelVi: 'Sĩ số lớp chuẩn',
     labelEn: 'Maximum cohort ratio',
-    contextVi: 'Đảm bảo giáo viên kèm sát từng dòng suy luận',
-    contextEn: 'Every line of student reasoning reviewed closely',
+    contextVi: 'Cam kết hoàn 100% học phí còn lại trong 2 tuần đầu',
+    contextEn: 'Backed by a 2-week full tuition refund guarantee',
   },
 ];
 
@@ -226,20 +357,168 @@ export const PILLARS = [
     titleVi: 'Đồng hành học tập 24/7 không đứt quãng',
     titleEn: 'Uninterrupted 24/7 home study accompaniment',
     descVi:
-      'Nút thắt thường xuất hiện lúc 9 giờ tối khi con tự làm bài tập. Gia sư AI Socratic phản hồi tức thì bằng câu hỏi gợi mở để con tự vỡ òa mà không chép lời giải.',
+      'Nút thắt thường xuất hiện lúc 9 giờ tối khi con tự làm bài tập. Gia sư AI Socratic đọc được ảnh chụp đề bài và gợi mở theo thang 3 nấc để con tự vỡ òa.',
     descEn:
-      'Roadblocks happen at 9 PM during homework. Our Socratic AI responds immediately with targeted hints so students experience genuine breakthroughs.',
+      'Roadblocks happen at 9 PM during homework. Our Socratic AI reads problem photos and guides via a 3-tier ladder so students achieve real breakthroughs.',
   },
 ];
 
-export const OUTCOME_STORIES = [
+export const COMPARISON_ROWS = [
+  {
+    dimensionVi: 'Khi gặp bài toán lạ trên phòng thi',
+    dimensionEn: 'When facing an unfamiliar exam problem',
+    roteVi: 'Hoảng sợ vì không khớp 1 trong 30 dạng bài mẫu đã học thuộc.',
+    roteEn: 'Freezes because it does not match memorized template patterns.',
+    enlightenedVi: 'Bình tĩnh tách giả thiết, đặt câu hỏi ngược từ đích và tự dựng lộ trình giải.',
+    enlightenedEn: 'Calmly isolates givens, backward-chains from the goal, and builds a proof.',
+  },
+  {
+    dimensionVi: 'Cách học công thức & định lý',
+    dimensionEn: 'How formulas and theorems are learned',
+    roteVi: 'Chép công thức đóng khung, thay số máy móc — quên sạch sau 2 tuần.',
+    roteEn: 'Copies boxed formulas mechanically—forgets them within two weeks.',
+    enlightenedVi: 'Trực quan hóa bằng đồ thị / hình vẽ để hiểu vì sao công thức đúng.',
+    enlightenedEn: 'Visualizes graphs and geometry to understand why every formula holds.',
+  },
+  {
+    dimensionVi: 'Lúc 9h tối bị vướng bài tập về nhà',
+    dimensionEn: 'Stuck on homework at 9 PM',
+    roteVi: 'Lên mạng tìm lời giải sẵn chép vào vở, tạo "ảo giác đã hiểu".',
+    roteEn: 'Copies online answer keys, reinforcing the illusion of understanding.',
+    enlightenedVi: 'Chụp ảnh bài gửi Gia sư AI 24/7 mở từng nấc gợi ý 1 → 2 → 3 để tự làm ra.',
+    enlightenedEn: 'Uploads photo to 24/7 AI Tutor and unlocks Tier 1 → 2 → 3 hints independently.',
+  },
+  {
+    dimensionVi: 'Phụ huynh theo sát sự tiến bộ của con',
+    dimensionEn: 'Parental visibility into weekly growth',
+    roteVi: 'Chỉ biết điểm số cuối kỳ khi lỗ hổng đã kéo dài nhiều tháng.',
+    roteEn: 'Learns about gaps only after poor end-of-term grades arrive.',
+    enlightenedVi: 'Nhận báo cáo tiến độ ngắn gọn mỗi tuần qua Zalo theo từng kỹ năng tư duy.',
+    enlightenedEn: 'Receives structured weekly Zalo progress snapshots by reasoning skill.',
+  },
+];
+
+export const FACULTY_PROFILES = [
+  {
+    id: 'mentor-1',
+    initials: 'MQ',
+    name: 'ThS. Trần Minh Quân',
+    roleVi: 'Giám đốc Học thuật · Chuyên gia Hình học & Sư phạm Socratic',
+    roleEn: 'Academic Director · Geometry & Socratic Pedagogy Lead',
+    credentialsVi: '12 năm bồi dưỡng HSG & luyện thi Chuyên Toán · Cựu giảng viên Toán ứng dụng',
+    credentialsEn: '12 years Olympiad & specialized Math mentoring · Applied Math Lecturer',
+    philosophyVi:
+      '“Một câu hỏi đặt đúng lúc có giá trị gấp mười lần một trang lời giải chép sẵn. Nhiệm vụ của người thầy là giữ cho học sinh khoảnh khắc tự vỡ òa.”',
+    philosophyEn:
+      '“One well-timed question is worth ten pages of copied solutions. A teacher’s role is to protect the student’s moment of discovery.”',
+  },
+  {
+    id: 'mentor-2',
+    initials: 'LH',
+    name: 'Cô Nguyễn Lan Hương',
+    roleVi: 'Trưởng nhóm Nền tảng Tiểu học & Chuyển cấp (Lớp 4–7)',
+    roleEn: 'Head of Primary & Transition Foundations (Grades 4–7)',
+    credentialsVi: '9 năm đào tạo Toán tư duy Singapore & phương pháp Sơ đồ đoạn thẳng',
+    credentialsEn: '9 years specializing in Visual Bar Modeling & Number Sense',
+    philosophyVi:
+      '“Không có học sinh nào dốt Toán bẩm sinh; các con chỉ bị đẩy vào ký hiệu trừu tượng trước khi được nhìn thấy Toán bằng hình ảnh trực quan.”',
+    philosophyEn:
+      '“No child is born bad at math—they are simply pushed into abstract symbols before seeing mathematics visually.”',
+  },
+  {
+    id: 'mentor-3',
+    initials: 'ĐN',
+    name: 'Thầy Phạm Đức Nghĩa',
+    roleVi: 'Chuyên gia Giải tích & Luyện thi THPT Quốc gia (Lớp 10–12)',
+    roleEn: 'Senior Calculus & National Exam Coach (Grades 10–12)',
+    credentialsVi: '10 năm huấn luyện Khối A00/A01 · Tác giả hệ thống bản đồ tư duy Hàm số & Oxyz',
+    credentialsEn: '10 years STEM exam coaching · Author of Visual Calculus & 3D Geometry maps',
+    philosophyVi:
+      '“Bấm máy tính giúp nhanh ở câu dễ, nhưng chỉ tư duy bản chất đồ thị và lập luận mới giúp học sinh chinh phục chắc chắn ngưỡng 9+.”',
+    philosophyEn:
+      '“Calculator shortcuts solve routine items, but only structural graph intuition wins top-tier 9+ problems.”',
+  },
+];
+
+export const ZALO_WEEKLY_REPORT_SAMPLE = {
+  weekLabelVi: 'Tuần 08 · Học kỳ I (Gửi tự động qua Zalo OA)',
+  weekLabelEn: 'Week 08 · Term I (Automated Zalo OA Parent Digest)',
+  studentLabelVi: 'Học sinh minh họa: Minh Khôi · Lớp 8A · Chương trình 02',
+  studentLabelEn: 'Sample Student: Minh Khoi · Grade 8A · Track 02',
+  metrics: [
+    { labelVi: 'Tự lập dàn ý', labelEn: 'Proof framing', value: '88%', delta: '+14%' },
+    { labelVi: 'Tự giải tại nhà (AI 24/7)', labelEn: 'Home AI practice', value: '14 bài', delta: 'Nấc 1–2' },
+    { labelVi: 'Kiểm soát điều kiện', labelEn: 'Domain checks', value: '9 / 10', delta: 'Ổn định' },
+  ],
+  strengthVi:
+    'Con đã chủ động vẽ ngược sơ đồ tìm tam giác đồng dạng trong 3/4 bài Hình học tuần này mà không cần thầy nhắc kẻ đường phụ.',
+  strengthEn:
+    'Independently sketched backward similarity diagrams on 3 out of 4 geometry proofs this week without prompting.',
+  focusNextVi:
+    'Cần rèn thêm bước kiểm tra điều kiện mẫu khác 0 trước khi khử mẫu ở phương trình chứa ẩn ở mẫu (đã giao 4 bài luyện nhẹ trên Gia sư AI).',
+  focusNextEn:
+    'Reinforce checking non-zero denominator constraints before clearing fractions (4 light drills queued in 24/7 AI Tutor).',
+};
+
+export type OutcomeLevel = 'primary' | 'secondary' | 'highschool';
+
+export interface OutcomeStory {
+  id: string;
+  index: string;
+  level: OutcomeLevel;
+  initials: string;
+  student: string;
+  grade: string;
+  contextVi: string;
+  contextEn: string;
+  metricVi: string;
+  metricEn: string;
+  durationVi: string;
+  durationEn: string;
+  beforeVi: string;
+  beforeEn: string;
+  afterVi: string;
+  afterEn: string;
+  methodAppliedVi: string;
+  methodAppliedEn: string;
+  aiSessionsVi: string;
+  aiSessionsEn: string;
+  trackId: string;
+  trackTitleVi: string;
+  trackTitleEn: string;
+  certificateCode: string;
+  quoteVi: string;
+  quoteEn: string;
+}
+
+export const OUTCOME_STORIES: OutcomeStory[] = [
   {
     id: 'story-1',
+    index: '01',
+    level: 'secondary',
+    initials: 'MK',
     student: 'Nguyễn Minh Khôi',
+    grade: 'Lớp 9',
     contextVi: 'Học sinh lớp 9 · Trường THCS Lê Quý Đôn',
     contextEn: 'Grade 9 Student · Le Quy Don Secondary School',
     metricVi: 'Từ 6.2 lên 9.0 Toán trong 1 học kỳ',
     metricEn: '6.2 to 9.0 Math score in 1 semester',
+    durationVi: '12 tuần theo lộ trình',
+    durationEn: '12-week guided track',
+    beforeVi: '6.2 điểm · Bỏ trắng câu Hình học cuối đề',
+    beforeEn: '6.2 avg · Left final geometry proofs blank',
+    afterVi: '9.0 điểm · Tự lập dàn ý phân tích ngược trọn vẹn',
+    afterEn: '9.0 avg · Independent backward-chaining proofs',
+    methodAppliedVi:
+      'Luyện 7 kỹ thuật vẽ đường phụ trong lớp 1:6 kết hợp 10 phút gợi mở Nấc 1–2 mỗi tối cùng Gia sư AI 24/7.',
+    methodAppliedEn:
+      'Mastered 7 auxiliary-line techniques in 1:6 mentoring plus 10 nightly minutes on Tier 1–2 Socratic AI hints.',
+    aiSessionsVi: '5 buổi / tuần',
+    aiSessionsEn: '5 sessions / wk',
+    trackId: 'secondary-mastery',
+    trackTitleVi: 'Đại số Bản chất & Chứng minh Hình học',
+    trackTitleEn: 'Core Algebra & Geometric Proof Mastery',
+    certificateCode: 'THKS-C02',
     quoteVi:
       'Trước đây cứ gặp bài Hình học câu c là em bỏ trắng vì không biết kẻ thêm đường nào. Sau 10 tuần học kỹ thuật phân tích ngược và hỏi Gia sư AI mỗi tối, em đã tự chứng minh trọn vẹn đề thi thử vào lớp 10.',
     quoteEn:
@@ -247,11 +526,31 @@ export const OUTCOME_STORIES = [
   },
   {
     id: 'story-2',
+    index: '02',
+    level: 'secondary',
+    initials: 'TH',
     student: 'Chị Trần Thu Hà',
+    grade: 'Lớp 6',
     contextVi: 'Phụ huynh bé Gia Hân (Lớp 6)',
     contextEn: 'Parent of Gia Han (Grade 6)',
     metricVi: 'Chủ động tự học 45 phút mỗi tối',
     metricEn: '45 minutes of self-directed study nightly',
+    durationVi: '8 tuần chuyển cấp',
+    durationEn: '8-week transition',
+    beforeVi: 'Sợ bài lời văn lạ · Dễ nản khi không có bài mẫu',
+    beforeEn: 'Anxious on new word problems · Needed templates',
+    afterVi: 'Tự học 45 phút/tối · Tự vẽ sơ đồ đoạn thẳng',
+    afterEn: '45 min/night self-study · Independent bar models',
+    methodAppliedVi:
+      'Biểu diễn quan hệ đại lượng bằng sơ đồ trực quan và theo dõi tiến độ mỗi Chủ nhật qua báo cáo Zalo tự động.',
+    methodAppliedEn:
+      'Visualized word problems through bar modeling paired with automated Sunday parent progress digests via Zalo.',
+    aiSessionsVi: '4 buổi / tuần',
+    aiSessionsEn: '4 sessions / wk',
+    trackId: 'foundation-number',
+    trackTitleVi: 'Nền tảng Tư duy Số học & Logic',
+    trackTitleEn: 'Number Sense & Logical Foundations',
+    certificateCode: 'THKS-C01',
     quoteVi:
       'Điều tôi hài lòng nhất không chỉ là điểm kiểm tra tăng, mà là con không còn khóc mỗi khi gặp bài lạ. Gia sư AI không cho đáp án sẵn nên con rèn được tính kiên nhẫn và rất tự hào khi tự tìm ra lời giải.',
     quoteEn:
@@ -259,15 +558,67 @@ export const OUTCOME_STORIES = [
   },
   {
     id: 'story-3',
+    index: '03',
+    level: 'highschool',
+    initials: 'HB',
     student: 'Lê Hoàng Bách',
+    grade: 'Lớp 12',
     contextVi: 'Học sinh lớp 12 · Mục tiêu Khối A00',
     contextEn: 'Grade 12 Student · STEM University Track',
     metricVi: 'Đạt 9.2 điểm thi thử THPT Quốc gia',
     metricEn: 'Scored 9.2 on National Mock Exam',
+    durationVi: '14 tuần luyện bản chất',
+    durationEn: '14-week conceptual sprint',
+    beforeVi: '7.4 điểm · Phụ thuộc mẹo bấm máy, thiếu thời gian',
+    beforeEn: '7.4 avg · Relied on calculator tricks, ran out of time',
+    afterVi: '9.2 điểm thi thử · Rút ngắn 20 phút làm bài',
+    afterEn: '9.2 mock score · Cut 20 minutes off exam pacing',
+    methodAppliedVi:
+      'Hệ thống hóa bản chất đồ thị Hàm số và Oxyz, kết hợp phân tích nguyên nhân sai lầm tư duy ngay sau từng đề thi thử.',
+    methodAppliedEn:
+      'Systematized visual Functions & 3D Geometry intuition with root-cause error analysis after every mock exam.',
+    aiSessionsVi: '6 buổi / tuần',
+    aiSessionsEn: '6 sessions / wk',
+    trackId: 'highschool-calculus',
+    trackTitleVi: 'Tư duy Giải tích & Luyện thi THPT Quốc gia',
+    trackTitleEn: 'Calculus Thinking & National Exam Mastery',
+    certificateCode: 'THKS-C03',
     quoteVi:
       'Nhờ hiểu rõ bản chất biến thiên hàm số và hình học không gian thay vì học thuộc 50 dạng bấm máy, em rút ngắn được 20 phút làm bài và đủ thời gian xử lý chắc chắn các câu vận dụng cao.',
     quoteEn:
       'Understanding calculus behavior visually instead of memorizing 50 calculator tricks cut 20 minutes off my exam time and gave me clarity for top-tier problems.',
+  },
+  {
+    id: 'story-4',
+    index: '04',
+    level: 'primary',
+    initials: 'BA',
+    student: 'Phạm Bảo An',
+    grade: 'Lớp 5',
+    contextVi: 'Học sinh lớp 5 · Chuẩn bị chuyển cấp THCS',
+    contextEn: 'Grade 5 Student · Secondary Transition Cohort',
+    metricVi: 'Đạt 9.5 điểm Toán cuối kỳ · Hết sợ toán lời văn',
+    metricEn: '9.5 term score · Confident on word problems',
+    durationVi: '10 tuần nền tảng',
+    durationEn: '10-week foundation track',
+    beforeVi: '6.8 điểm · Hay nhầm phép tính ở bài toán tỉ số',
+    beforeEn: '6.8 avg · Frequently confused ratio word problems',
+    afterVi: '9.5 điểm · Tự tóm tắt đề bằng sơ đồ đoạn thẳng',
+    afterEn: '9.5 avg · Independently models ratios with bars',
+    methodAppliedVi:
+      'Thực hành mô hình hóa trực quan Sơ đồ đoạn thẳng trước khi tính toán và luyện kiểm tra ngược đáp số cùng Gia sư AI.',
+    methodAppliedEn:
+      'Practiced visual Bar Modeling prior to arithmetic operations with nightly AI-guided answer verification.',
+    aiSessionsVi: '4 buổi / tuần',
+    aiSessionsEn: '4 sessions / wk',
+    trackId: 'foundation-number',
+    trackTitleVi: 'Nền tảng Tư duy Số học & Logic',
+    trackTitleEn: 'Number Sense & Logical Foundations',
+    certificateCode: 'THKS-C01',
+    quoteVi:
+      'Trước kia nhìn bài toán có hai đoạn văn là con rối không biết cộng hay trừ. Từ khi cô dạy vẽ thanh đoạn thẳng, con thấy rõ ngay phần bằng nhau và tự giải được cả bài chuyển động khó.',
+    quoteEn:
+      'I used to get lost reading two-paragraph word problems. Once my teacher showed me how to draw bar segments, the equal parts jumped right out and even motion problems became clear.',
   },
 ];
 
@@ -278,7 +629,7 @@ export const STUDIO_COMPANION_DATA = {
       titleVi: 'Thẩm mỹ Tối giản Chuẩn Học thuật',
       titleEn: 'Academic Minimalist Authority',
       bodyVi:
-        'Bảng màu Xanh Navy (#0B192C) kết hợp điểm nhấn Đỏ Son (#C8102E) và nền sáng sạch tạo cảm giác tin cậy ngay trong 3 giây đầu cho phụ huynh, loại bỏ hoàn toàn yếu tố gây nhiễu.',
+        'Bảng màu Xanh Navy (#0B192C) kết hợp điểm nhấn Đỏ Thẫm (#C8102E) và nền sáng sạch tạo cảm giác tin cậy ngay trong 3 giây đầu cho phụ huynh, loại bỏ hoàn toàn yếu tố gây nhiễu.',
       bodyEn:
         'Deep Navy (#0B192C) anchored on crisp alabaster with disciplined Crimson (#C8102E) CTAs builds immediate parental trust with zero visual clutter.',
     },
@@ -287,75 +638,88 @@ export const STUDIO_COMPANION_DATA = {
       titleVi: 'Tối ưu Tốc độ cho Zalo In-App Browser',
       titleEn: 'Zalo In-App Browser Speed & Legibility',
       bodyVi:
-        'Typography Be Vietnam Pro chuẩn dấu tiếng Việt cỡ chữ 16px, bố cục một cột mượt trên di động và không phụ thuộc thư viện nặng, đảm bảo tải nhanh khi phụ huynh bấm link từ Zalo.',
+        'Typography Be Vietnam Pro chuẩn dấu tiếng Việt cỡ chữ 16px, bố cục tối ưu di động và không phụ thuộc thư viện nặng, đảm bảo tải nhanh khi phụ huynh bấm link từ Zalo.',
       bodyEn:
         'Vietnamese-native Be Vietnam Pro typography at 16px base with lightweight modular bundle ensures instant loading inside Zalo and Messenger mobile browsers.',
     },
     {
       index: '03',
-      titleVi: 'Chuyển đổi Thực qua Trải nghiệm AI 24/7',
-      titleEn: 'Conversion Through Live 24/7 AI Utility',
+      titleVi: 'Chuyển đổi Thực qua Trải nghiệm Sư phạm',
+      titleEn: 'Conversion Through Live Pedagogical Proof',
       bodyVi:
-        'Thay vì chỉ đọc giới thiệu tĩnh, phụ huynh và học sinh trải nghiệm trực tiếp Gia sư AI Socratic và nhận lộ trình học 4 tuần tự động trước khi đặt lịch đánh giá 1-1.',
+        'Thay vì chỉ quảng cáo tĩnh, phụ huynh và học sinh thử ngay Test tư duy 3 câu, tải ảnh đề bài cho Gia sư AI 24/7 và kéo mô phỏng đồ thị trước khi đặt lịch đánh giá 1-1.',
       bodyEn:
-        'Rather than static claims, families test the live Socratic AI Tutor and automated 4-week roadmap firsthand before booking a 1-on-1 diagnostic.',
+        'Instead of static claims, families try the 3-question diagnostic, photo-based 24/7 AI Tutor, and visual math simulator before booking a 1-on-1 assessment.',
     },
   ],
   roadmap: [
     {
       step: '01',
-      phaseVi: 'Chốt nội dung & Thương hiệu',
-      phaseEn: 'Content & Brand Sign-off',
-      durationVi: 'Ngày 1 – 2',
-      durationEn: 'Day 1 – 2',
-      detailVi: 'Cập nhật học phí, hình ảnh lớp học thực tế và danh sách câu hỏi qua trình quản trị CMS tích hợp.',
-      detailEn: 'Finalize tuition tiers, authentic classroom photography, and FAQ via the built-in CMS.',
+      phaseVi: 'Tuần 1 · Khóa nội dung & Thương hiệu',
+      phaseEn: 'Week 1 · Content & Brand Lock',
+      durationVi: 'Ngày 1 – 7',
+      durationEn: 'Days 1 – 7',
+      detailVi: 'Chốt học phí, hồ sơ giảng viên, hình ảnh lớp học thật và tư vấn đăng ký tên miền riêng (`.vn` / `.com`).',
+      detailEn: 'Finalize tuition tiers, faculty bios, real classroom photography, and domain registration.',
     },
     {
       step: '02',
-      phaseVi: 'Kết nối Zalo OA & Quy trình Lead',
-      phaseEn: 'Zalo OA & Lead Routing',
-      durationVi: 'Ngày 3 – 4',
-      durationEn: 'Day 3 – 4',
-      detailVi: 'Gắn kênh nhận thông báo đăng ký tự động về Zalo / Google Sheet của đội ngũ tư vấn.',
-      detailEn: 'Connect booking submissions directly to Zalo OA notifications and admissions spreadsheets.',
+      phaseVi: 'Tuần 2 · Kết nối CMS, Zalo OA & Lead',
+      phaseEn: 'Week 2 · CMS, Zalo OA & Lead Routing',
+      durationVi: 'Ngày 8 – 14',
+      durationEn: 'Days 8 – 14',
+      detailVi: 'Đồng bộ đăng ký đặt lịch 1-1 tự động báo về Zalo OA / Google Sheet và hoàn thiện kho bài viết SEO nền tảng.',
+      detailEn: 'Wire 1-on-1 booking notifications to Zalo OA / CRM sheets and publish foundational SEO articles.',
     },
     {
       step: '03',
-      phaseVi: 'Tinh chỉnh Giáo án Gia sư AI 24/7',
-      phaseEn: '24/7 AI Tutor Pedagogy Tuning',
-      durationVi: 'Ngày 5',
-      durationEn: 'Day 5',
-      detailVi: 'Nạp bộ ví dụ đặc thù theo khối lớp và quy tắc gợi mở Socratic riêng của Toán Học Khai Sáng.',
-      detailEn: 'Tune grade-specific Socratic prompts and curriculum guardrails for Toán Học Khai Sáng.',
+      phaseVi: 'Tuần 3 · Tinh chỉnh Gia sư AI 24/7 & Auto-Pilot',
+      phaseEn: 'Week 3 · 24/7 AI Tutor & Auto-Pilot Tuning',
+      durationVi: 'Ngày 15 – 21',
+      durationEn: 'Days 15 – 21',
+      detailVi: 'Nạp quy tắc gợi mở Socratic 3 nấc, lịch tự viết bài ngành giáo dục và kiểm thử đọc ảnh đề bài Toán.',
+      detailEn: 'Calibrate 3-tier Socratic guardrails, photo-problem recognition, and automated editorial publishing.',
     },
     {
       step: '04',
-      phaseVi: 'Bàn giao Tên miền & Mã nguồn',
-      phaseEn: 'Domain Launch & Handover',
-      durationVi: 'Ngày 6 – 7',
-      durationEn: 'Day 6 – 7',
-      detailVi: 'Kiểm thử tốc độ di động, gắn tên miền chính thức và bàn giao toàn quyền sở hữu.',
-      detailEn: 'Verify mobile speed, bind production domain, and hand over full repository ownership.',
+      phaseVi: 'Tuần 4 · Kiểm thử Zalo Mobile & Bàn giao',
+      phaseEn: 'Week 4 · Zalo Mobile QA & Full Handover',
+      durationVi: 'Ngày 22 – 28',
+      durationEn: 'Days 22 – 28',
+      detailVi: 'Kiểm thử tốc độ trên Zalo in-app browser, cấu hình Cloudflare tối ưu chi phí và bàn giao 100% mã nguồn.',
+      detailEn: 'Audit Zalo mobile load speed, deploy on cost-efficient Cloudflare infrastructure, and transfer full ownership.',
     },
   ],
+  budgetAndDomain: {
+    budgetTierVi: 'Gói triển khai tiêu chuẩn: 5.000.000₫ – 10.000.000₫ (3–4 tuần)',
+    budgetTierEn: 'Standard Build Tier: 5M – 10M VND (3–4 Weeks)',
+    suggestedDomains: [
+      { domain: 'toanhockhaisang.vn', noteVi: 'Độ uy tín cao nhất tại Việt Nam (~650k–850k/năm)', noteEn: 'Highest local trust (~650k–850k VND/yr)' },
+      { domain: 'toanhockhaisang.edu.vn', noteVi: 'Chuẩn thương hiệu giáo dục chính quy', noteEn: 'Official education namespace' },
+      { domain: 'toanhockhaisang.com', noteVi: 'Ngắn gọn, tiết kiệm (~280k–350k/năm)', noteEn: 'Compact, budget-friendly (~280k–350k VND/yr)' },
+    ],
+    annualOpsVi:
+      'Chi phí duy trì hằng năm đề xuất: ~1.200.000₫ – 2.200.000₫/năm (Tên miền + Hạ tầng Cloudflare Workers/Pages miễn phí mức cơ bản + Hạn mức API AI theo lượt học sinh thực tế).',
+    annualOpsEn:
+      'Estimated annual maintenance: ~1.2M – 2.2M VND/year (Domain + Cloudflare free/starter tier + metered AI API usage).',
+  },
   guarantees: [
     {
       titleVi: '100% Quyền sở hữu Mã nguồn & Dữ liệu',
       titleEn: '100% Source Code & Data Ownership',
-      detailVi: 'Toàn bộ mã nguồn trên nhánh Git độc lập thuộc quyền sở hữu của khách hàng, không khóa nền tảng.',
+      detailVi: 'Toàn bộ mã nguồn và dữ liệu khách hàng thuộc quyền sở hữu của Toán Học Khai Sáng, không khóa nền tảng.',
       detailEn: 'Complete source repository and lead data belong solely to your organization with zero lock-in.',
     },
     {
       titleVi: 'Bảo mật Khóa API & Dữ liệu Phụ huynh',
       titleEn: 'Server-Side Security & Zero PII Leakage',
-      detailVi: 'Khóa AI chạy hoàn toàn ở máy chủ, kiểm tra đầu vào chặt chẽ và không nhúng thông tin cá nhân vào mã nguồn giao diện.',
-      detailEn: 'API credentials execute strictly server-side with validated inputs and zero raw PII in client bundles.',
+      detailVi: 'Khóa AI chạy hoàn toàn ở máy chủ, kiểm tra định dạng ảnh/SĐT chặt chẽ và báo cáo tổng hợp ẩn danh 100%.',
+      detailEn: 'API keys execute strictly server-side with validated inputs and anonymized executive lead summaries.',
     },
     {
-      titleVi: 'Báo giá Minh bạch · Không ép thời gian',
+      titleVi: 'Triển khai Minh bạch · Không ép thời gian',
       titleEn: 'Transparent Scope · Calm Decision Process',
-      detailVi: 'Không sử dụng đồng hồ đếm ngược giả tạo. Bạn có thể gửi yêu cầu chỉnh sửa hoặc đề xuất triển khai bất kỳ lúc nào.',
+      detailVi: 'Không đồng hồ đếm ngược giả tạo. Bạn có thể gửi yêu cầu chỉnh sửa hoặc nhận đề xuất chi tiết bất kỳ lúc nào.',
       detailEn: 'No artificial urgency timers. Request revisions or a formal implementation proposal on your own timeline.',
     },
   ],
@@ -365,9 +729,9 @@ export function getUiText(lang: Lang) {
   return {
     nav: {
       method: lang === 'vi' ? 'Phương pháp' : 'Method',
-      tutor: lang === 'vi' ? 'Gia sư AI 24/7' : '24/7 AI Tutor',
+      tutor: lang === 'vi' ? 'Phòng học AI 24/7' : '24/7 AI Studio',
       programs: lang === 'vi' ? 'Chương trình' : 'Programs',
-      faq: lang === 'vi' ? 'Hỏi đáp' : 'FAQ',
+      articles: lang === 'vi' ? 'Bài viết' : 'Articles',
       booking: lang === 'vi' ? 'Đăng ký' : 'Book',
       cta: lang === 'vi' ? 'Đặt lịch đánh giá' : 'Book Assessment',
     },
@@ -377,20 +741,21 @@ export function getUiText(lang: Lang) {
           ? 'Toán Tư Duy Lớp 4–12 · Đồng hành AI 24/7'
           : 'Grades 4–12 Mathematical Thinking · 24/7 AI Support',
       primaryCta: lang === 'vi' ? 'Đặt lịch đánh giá năng lực 1-1' : 'Book 1-on-1 Diagnostic',
-      secondaryCta: lang === 'vi' ? 'Thử Gia sư AI 24/7 ngay' : 'Try 24/7 AI Tutor',
+      secondaryCta: lang === 'vi' ? 'Thử Phòng học AI 24/7' : 'Try 24/7 AI Studio',
       imageCaptionTitle:
         lang === 'vi'
           ? 'Từ trực giác hình học đến chứng minh chặt chẽ'
           : 'From geometric intuition to rigorous proof',
       imageCaptionMeta:
         lang === 'vi'
-          ? 'Phương pháp Socratic · Đánh giá tư duy cá nhân hóa'
-          : 'Socratic Pedagogy · Personalized Thinking Diagnostic',
-      cmsBtn: lang === 'vi' ? 'Chỉnh sửa nội dung (CMS)' : 'Edit Content (CMS)',
+          ? 'Phương pháp Socratic · Đọc ảnh đề bài & Gợi mở 3 nấc'
+          : 'Socratic Pedagogy · Photo Reading & 3-Tier Hints',
+      cmsBtn: lang === 'vi' ? 'Quản trị CMS' : 'CMS Manager',
+      autopilotBtn: lang === 'vi' ? 'AI Auto-Pilot' : 'AI Auto-Pilot',
       langLabel: lang === 'vi' ? 'Ngôn ngữ' : 'Language',
     },
     method: {
-      kicker: lang === 'vi' ? 'Triết lý đào tạo' : 'Pedagogical Foundation',
+      kicker: lang === 'vi' ? 'Triết lý đào tạo & So sánh trực quan' : 'Pedagogical Foundation & Comparison',
       heading:
         lang === 'vi'
           ? 'Giải Toán không phải để thuộc dạng bài, mà để rèn trí tuệ sắc bén'
@@ -408,6 +773,13 @@ export function getUiText(lang: Lang) {
           ? 'Trực quan hóa mô hình hình học và đại số'
           : 'Visualizing geometric and algebraic structure',
     },
+    faculty: {
+      kicker: lang === 'vi' ? 'Đội ngũ giảng viên & Triết lý sư phạm' : 'Faculty & Teaching Philosophy',
+      heading:
+        lang === 'vi'
+          ? 'Người dẫn đường kiên nhẫn, đặt câu hỏi đúng lúc'
+          : 'Patient mentors who ask the right question at the right moment',
+    },
     programs: {
       kicker: lang === 'vi' ? 'Chương trình & Học phí minh bạch' : 'Programs & Transparent Tuition',
       heading:
@@ -416,17 +788,27 @@ export function getUiText(lang: Lang) {
           : 'Structured tracks for every stage of mathematical growth',
       subhead:
         lang === 'vi'
-          ? 'Mọi chương trình đều bao gồm tài khoản Gia sư AI 24/7, báo cáo tiến độ tuần gửi Zalo phụ huynh và cam kết hoàn học phí trong 2 tuần đầu.'
-          : 'Every track includes 24/7 AI Tutor access, weekly Zalo parent progress summaries, and a 2-week full tuition guarantee.',
+          ? 'Mọi chương trình đều bao gồm tài khoản Gia sư AI 24/7, báo cáo tiến độ tuần gửi Zalo phụ huynh và cam kết hoàn 100% học phí còn lại trong 2 tuần đầu.'
+          : 'Every track includes 24/7 AI Tutor access, weekly Zalo parent progress summaries, and a 2-week full tuition refund guarantee.',
       selectBtn: lang === 'vi' ? 'Chọn chương trình này' : 'Select this track',
       recommendedLabel: lang === 'vi' ? 'Phổ biến nhất' : 'Most selected',
     },
-    proof: {
-      kicker: lang === 'vi' ? 'Kết quả thực tế từ học sinh & phụ huynh' : 'Verified Student & Parent Outcomes',
+    articles: {
+      kicker: lang === 'vi' ? 'Thư viện Bài viết · Quản trị CMS & AI Auto-Pilot' : 'Knowledge Library · CMS & AI Auto-Pilot',
       heading:
         lang === 'vi'
-          ? 'Thay đổi rõ ràng từ cách đọc đề đến điểm số kiểm tra'
-          : 'Measurable progress from problem framing to exam results',
+          ? 'Góc nhìn chuyên sâu về phương pháp học Toán tư duy'
+          : 'Deep perspectives on mathematical thinking and pedagogy',
+      readMore: lang === 'vi' ? 'Đọc bài viết' : 'Read article',
+      aiWriteCta: lang === 'vi' ? 'AI Tự viết bài mới' : 'AI Auto-Write Article',
+    },
+    proof: {
+      kicker: lang === 'vi' ? 'Câu chuyện học sinh & phụ huynh tiêu biểu' : 'Verified Student & Parent Stories',
+      heading: lang === 'vi' ? 'Kết quả học tập thực tế' : 'Verified Learning Outcomes',
+      subhead:
+        lang === 'vi'
+          ? 'Chọn từng hồ sơ học sinh bên dưới để xem chi tiết điểm xuất phát, phương pháp Socratic áp dụng và mức tiến bộ đo lường được sau một học kỳ.'
+          : 'Select any student profile below to inspect their starting bottleneck, Socratic routine, and measurable progress over one term.',
       photoCaption:
         lang === 'vi'
           ? 'Thói quen tự học độc lập mỗi tối cùng Gia sư AI gợi mở'
@@ -449,7 +831,8 @@ export function getUiText(lang: Lang) {
           ? 'Cam kết bảo mật thông tin phụ huynh & học sinh · Không hiển thị dữ liệu cá nhân công khai.'
           : 'Family privacy protected · Zero raw personal data exposed in client code.',
       subdomainLabel: lang === 'vi' ? 'Cổng triển khai:' : 'Live deployment:',
-      cmsLink: lang === 'vi' ? 'Mở trình quản trị CMS' : 'Open CMS Editor',
+      cmsLink: lang === 'vi' ? 'Quản trị CMS' : 'CMS Manager',
+      autopilotLink: lang === 'vi' ? 'Mở AI Auto-Pilot' : 'Open AI Auto-Pilot',
     },
   };
 }

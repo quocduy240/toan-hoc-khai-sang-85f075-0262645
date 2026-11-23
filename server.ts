@@ -29,13 +29,34 @@ function getAiClient(): GoogleGenAI | null {
   });
 }
 
-// Helper for clean text sanitization (strip control characters, bound length)
 function cleanText(input: unknown, maxLen: number): string {
   if (typeof input !== 'string') return '';
-  return input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+  return input
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, maxLen);
 }
 
-// Default CMS payload (bilingual support with Vietnamese primary)
+function slugify(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64) || `bai-viet-${Date.now()}`;
+}
+
+interface CourseCertificate {
+  code: string;
+  titleVi: string;
+  titleEn: string;
+  criteriaVi: string;
+  criteriaEn: string;
+}
+
 interface CmsCourse {
   id: string;
   index: string;
@@ -51,6 +72,7 @@ interface CmsCourse {
   outcomesVi: string[];
   outcomesEn: string[];
   featured: boolean;
+  certificate: CourseCertificate;
 }
 
 interface CmsFaq {
@@ -59,6 +81,40 @@ interface CmsFaq {
   questionEn: string;
   answerVi: string;
   answerEn: string;
+}
+
+interface CmsArticle {
+  id: string;
+  slug: string;
+  categoryVi: string;
+  categoryEn: string;
+  titleVi: string;
+  titleEn: string;
+  excerptVi: string;
+  excerptEn: string;
+  bodyVi: string[];
+  bodyEn: string[];
+  readMinutes: number;
+  publishedDate: string;
+  source: 'editorial' | 'ai-autopilot';
+}
+
+interface CmsSeo {
+  metaTitle: string;
+  metaDescription: string;
+  keywords: string[];
+  schemaType: string;
+  schemaSummary: string;
+  lastOptimizedAt: string;
+}
+
+interface CmsPromotion {
+  active: boolean;
+  headlineVi: string;
+  headlineEn: string;
+  detailVi: string;
+  detailEn: string;
+  validUntil: string;
 }
 
 interface CmsData {
@@ -70,6 +126,9 @@ interface CmsData {
   heroSubheadEn: string;
   courses: CmsCourse[];
   faqs: CmsFaq[];
+  articles: CmsArticle[];
+  seo: CmsSeo;
+  promotion: CmsPromotion;
   updatedAt: string;
 }
 
@@ -109,6 +168,13 @@ function createDefaultCms(): CmsData {
           'Includes 24/7 Socratic AI Tutor tailored for upper primary',
         ],
         featured: false,
+        certificate: {
+          code: 'THKS-C01',
+          titleVi: 'Chứng chỉ Tư duy Số học & Mô hình Trực quan',
+          titleEn: 'Certificate in Number Sense & Visual Modeling',
+          criteriaVi: 'Hoàn thành 80% chuyên đề Sơ đồ đoạn thẳng & bài đánh giá tư duy cuối khóa',
+          criteriaEn: '80% bar-modeling mastery & end-of-term reasoning capstone',
+        },
       },
       {
         id: 'secondary-mastery',
@@ -135,6 +201,13 @@ function createDefaultCms(): CmsData {
           '24/7 AI error analysis plus weekly parent progress reports',
         ],
         featured: true,
+        certificate: {
+          code: 'THKS-C02',
+          titleVi: 'Chứng chỉ Chứng minh Hình học & Đại số Độc lập',
+          titleEn: 'Certificate in Independent Proof & Core Algebra',
+          criteriaVi: 'Tự lập dàn ý phân tích ngược 5 dạng Hình học phẳng & không mắc lỗi điều kiện',
+          criteriaEn: 'Mastery of 5 backward-chaining proof patterns & zero domain omissions',
+        },
       },
       {
         id: 'highschool-calculus',
@@ -161,6 +234,13 @@ function createDefaultCms(): CmsData {
           '24/7 AI + Mentor guidance on high-difficulty exam questions',
         ],
         featured: false,
+        certificate: {
+          code: 'THKS-C03',
+          titleVi: 'Chứng chỉ Tư duy Giải tích & Vận dụng Cao',
+          titleEn: 'Certificate in Visual Calculus & Advanced Solving',
+          criteriaVi: 'Đạt chuẩn tốc độ 90 phút & giải trình bản chất đồ thị Hàm số · Oxyz · Tích phân',
+          criteriaEn: '90-minute exam pacing & conceptual mastery across Calculus & 3D Geometry',
+        },
       },
       {
         id: 'mentoring-1on1',
@@ -187,6 +267,13 @@ function createDefaultCms(): CmsData {
           'Priority 24/7 deep-dive support and direct teacher-parent sync',
         ],
         featured: false,
+        certificate: {
+          code: 'THKS-C04',
+          titleVi: 'Chứng chỉ Danh dự Tư duy Toán học Chuyên sâu',
+          titleEn: 'Honors Credential in Advanced Mathematical Reasoning',
+          criteriaVi: 'Hoàn thành hồ sơ tự chứng minh chuyên đề & bảo vệ lập luận trước Hội đồng học thuật',
+          criteriaEn: 'Original proof portfolio defense with the Academic Mentoring Council',
+        },
       },
     ],
     faqs: [
@@ -227,6 +314,109 @@ function createDefaultCms(): CmsData {
           'Students receive a complimentary 1-on-1 diagnostic and 4-week study plan. Within the first 2 weeks of enrollment, families may request a 100% refund of remaining tuition with zero friction.',
       },
     ],
+    articles: [
+      {
+        id: 'art-backward-geometry',
+        slug: 'ky-thuat-phan-tich-nguoc-trong-chung-minh-hinh-hoc-thcs',
+        categoryVi: 'Phương pháp Hình học',
+        categoryEn: 'Geometry Pedagogy',
+        titleVi: 'Kỹ thuật phân tích ngược: Xóa bỏ nỗi sợ câu Hình học cuối đề',
+        titleEn: 'Backward Chaining: Removing Anxiety from Complex Geometry Proofs',
+        excerptVi:
+          'Vì sao học sinh thường bế tắc khi nhìn hình vẽ quá nhiều đường? Cách đặt câu hỏi ngược từ điều phải chứng minh giúp tự phát hiện tam giác đồng dạng và đường phụ.',
+        excerptEn:
+          'Why students stall when diagrams look crowded—and how reasoning backward from the target theorem reveals hidden similar triangles and auxiliary lines.',
+        bodyVi: [
+          'Phần lớn học sinh THCS tiếp cận bài chứng minh Hình học theo chiều xuôi: đọc giả thiết rồi cố thử mọi tính chất rời rạc hy vọng chạm đúng kết luận. Cách làm này nhanh chóng gây quá tải trí nhớ khi hình có từ 4 đường thẳng giao nhau trở lên.',
+          'Tại Toán Học Khai Sáng, học sinh rèn quy tắc phân tích ngược 3 tầng: (1) Viết rõ đích cần chứng minh ở đáy sơ đồ, (2) Liệt kê tối đa 2 tiêu chuẩn trực tiếp dẫn tới đích đó (ví dụ: hai góc bằng nhau hoặc tứ giác nội tiếp), (3) Đối chiếu ngược lên giả thiết để tìm mắt xích còn thiếu.',
+          'Khi thực hành đều đặn 10 phút mỗi tối cùng Gia sư AI Socratic, học sinh dần hình thành phản xạ nhìn cấu trúc thay vì học thuộc bài giải mẫu.',
+        ],
+        bodyEn: [
+          'Most secondary students attack geometry proofs forward from givens, trying unrelated facts and hoping to stumble onto the conclusion. That creates cognitive overload as soon as four or more lines intersect.',
+          'At Toán Học Khai Sáng, students practice 3-layer backward chaining: state the goal at the base, list at most two direct conditions that imply it, and trace upward to locate the missing bridge from givens.',
+          'Practicing 10 minutes nightly with our Socratic AI Tutor builds structural vision rather than rote memorization.',
+        ],
+        readMinutes: 4,
+        publishedDate: '2026-11-20',
+        source: 'editorial',
+      },
+      {
+        id: 'art-socratic-vs-copy',
+        slug: 'vi-sao-chep-loi-giai-mau-khien-hoc-sinh-mat-goc-toan',
+        categoryVi: 'Tư duy Học tập',
+        categoryEn: 'Learning Science',
+        titleVi: 'Bẫy "ảo giác hiểu bài" khi xem lời giải mẫu quá sớm',
+        titleEn: 'The Illusion of Competence: Why Peeking at Solutions Too Early Backfires',
+        excerptVi:
+          'Đọc lời giải sẵn mang lại cảm giác hiểu ngay lập tức, nhưng não bộ chưa từng thực hiện bước tự chọn hướng đi. Đây là nguyên nhân chính khiến con vào phòng thi bị trống rỗng.',
+        excerptEn:
+          'Reading a worked solution feels clear in the moment, yet the brain skips decision-making—explaining why students go blank during exams.',
+        bodyVi: [
+          'Trong khoa học nhận thức, hiện tượng đọc lời giải và gật gù "à, dễ mà" được gọi là ảo giác thành thạo (illusion of competence). Học sinh nhận diện được bước biến đổi đúng khi có sẵn trước mắt, nhưng không rèn được năng lực khởi tạo bước đầu tiên.',
+          'Một gợi ý tốt chỉ nên mở khóa đúng 15% nút thắt: ví dụ hỏi "biểu thức dưới dấu căn cần điều kiện gì trước khi bình phương hai vế?". Chính khoảng dừng suy nghĩ 30 giây ấy tạo nên kết nối thần kinh bền vững.',
+          'Đó là lý do Gia sư AI 24/7 của chúng tôi khóa tính năng đưa đáp án ngay ở lượt đầu, giữ nguyên niềm vui tự phát hiện của học sinh.',
+        ],
+        bodyEn: [
+          'Cognitive science calls nodding along to a worked solution the illusion of competence: students recognize valid algebra passively without training the executive decision of where to start.',
+          'An effective hint unlocks only the immediate bottleneck—such as asking what domain constraint must hold before squaring both sides. That 30-second struggle builds durable mastery.',
+          'For this reason, our 24/7 Socratic AI refuses to dump full answers on turn one, preserving the joy of discovery.',
+        ],
+        readMinutes: 5,
+        publishedDate: '2026-11-16',
+        source: 'editorial',
+      },
+      {
+        id: 'art-bar-model',
+        slug: 'so-do-doan-thang-cau-noi-tu-so-hoc-len-dai-so',
+        categoryVi: 'Toán Tiểu học & Chuyển cấp',
+        categoryEn: 'Primary to Secondary Bridge',
+        titleVi: 'Sơ đồ đoạn thẳng: Cầu nối trực quan từ Số học lớp 5 lên Đại số lớp 6',
+        titleEn: 'Bar Modeling: The Visual Bridge from Grade 5 Arithmetic to Algebra',
+        excerptVi:
+          'Trước khi làm quen với ẩn số x, học sinh lớp 4–5 cần thấy được quan hệ đại lượng qua độ dài đoạn thẳng để không bị sốc khi bước vào phương trình bậc nhất.',
+        excerptEn:
+          'Before introducing abstract variable x, upper-primary students internalize quantitative balance through bar lengths so algebra feels natural.',
+        bodyVi: [
+          'Nhiều học sinh học tốt tính nhẩm ở tiểu học nhưng lại hụt hơi khi lên lớp 6 vì chuyển đột ngột sang ký hiệu chữ cái x, y trừu tượng.',
+          'Sơ đồ đoạn thẳng biến những câu chữ phức tạp như "nhiều hơn 4 đơn vị sau khi chuyển 6 viên" thành các thanh dài ngắn có thể so sánh bằng mắt thường. Mỗi đoạn bằng nhau chính là tiền thân trực quan của ẩn số x trong Đại số.',
+          'Chỉ cần 4 tuần rèn thói quen vẽ sơ đồ trước khi đặt phép tính, học sinh tự tin xử lý cả bài toán chuyển động lẫn tỉ số phần trăm.',
+        ],
+        bodyEn: [
+          'Many strong primary mental-math students stumble in Grade 6 when abstract variables x and y appear abruptly.',
+          'Bar models turn dense word problems into visual proportional segments—each equal bar serves as a concrete prototype for algebraic variable x.',
+          'Four weeks of sketching bar models before calculating prepares students smoothly for equations, ratios, and rate problems.',
+        ],
+        readMinutes: 4,
+        publishedDate: '2026-11-12',
+        source: 'editorial',
+      },
+    ],
+    seo: {
+      metaTitle: 'Toán Học Khai Sáng — Dạy Toán Tư Duy & Gia Sư AI 24/7',
+      metaDescription:
+        'Toán Học Khai Sáng dạy Toán tư duy lớp 4–12, rèn kỹ năng tự giải quyết vấn đề và đồng hành cùng Gia sư AI Socratic hỗ trợ học tập 24/7.',
+      keywords: [
+        'dạy toán tư duy',
+        'toán học khai sáng',
+        'gia sư ai toán 24/7',
+        'chứng minh hình học thcs',
+        'luyện thi toán thpt bản chất',
+      ],
+      schemaType: 'EducationalOrganization',
+      schemaSummary:
+        'Structured JSON-LD cho tổ chức giáo dục Toán tư duy lớp 4–12 kèm dịch vụ Gia sư AI Socratic 24/7.',
+      lastOptimizedAt: '2026-11-23T08:30:00.000Z',
+    },
+    promotion: {
+      active: true,
+      headlineVi: 'Ưu đãi học kỳ mới: Tặng 100% buổi đánh giá tư duy 1-1 & 14 ngày trải nghiệm Gia sư AI 24/7',
+      headlineEn: 'New Term Offer: Complimentary 1-on-1 Thinking Diagnostic & 14-Day 24/7 AI Tutor Pass',
+      detailVi:
+        'Áp dụng cho học sinh lớp 4–12 đăng ký đánh giá đầu vào trong tháng này. Cam kết hoàn 100% học phí còn lại trong 2 tuần đầu nếu chưa phù hợp.',
+      detailEn:
+        'Available for grades 4–12 booking an entry diagnostic this month, backed by our 2-week full tuition refund guarantee.',
+      validUntil: '31/12/2026',
+    },
     updatedAt: new Date().toISOString(),
   };
 }
@@ -243,8 +433,83 @@ interface BookingRecord {
   createdAt: string;
 }
 
-const bookingStore: BookingRecord[] = [];
+// Pre-seed strictly anonymized aggregate baseline metrics in memory for realistic executive summary demos
+const bookingStore: BookingRecord[] = [
+  {
+    ticketCode: 'KS-2026-1042',
+    fullName: 'Phụ huynh mẫu 01',
+    phoneMasked: '090****128',
+    grade: 'Lớp 8',
+    packageId: 'secondary-mastery',
+    scheduleSlot: 'Tối 19:00 – 21:00 (Linh hoạt qua Zoom / Tại lớp)',
+    createdAt: '2026-11-21T12:15:00.000Z',
+  },
+  {
+    ticketCode: 'KS-2026-1049',
+    fullName: 'Phụ huynh mẫu 02',
+    phoneMasked: '091****834',
+    grade: 'Lớp 9',
+    packageId: 'secondary-mastery',
+    scheduleSlot: 'Tối 19:00 – 21:00 (Linh hoạt qua Zoom / Tại lớp)',
+    createdAt: '2026-11-22T09:40:00.000Z',
+  },
+  {
+    ticketCode: 'KS-2026-1055',
+    fullName: 'Phụ huynh mẫu 03',
+    phoneMasked: '098****412',
+    grade: 'Lớp 12',
+    packageId: 'highschool-calculus',
+    scheduleSlot: 'Sáng 08:30 – 11:00 (Thứ 7 / CN)',
+    createdAt: '2026-11-22T14:20:00.000Z',
+  },
+  {
+    ticketCode: 'KS-2026-1061',
+    fullName: 'Phụ huynh mẫu 04',
+    phoneMasked: '035****907',
+    grade: 'Lớp 5',
+    packageId: 'foundation-number',
+    scheduleSlot: 'Chiều 15:00 – 17:30 (Trong tuần)',
+    createdAt: '2026-11-23T02:10:00.000Z',
+  },
+];
+
 const studioRequestStore: Array<{ ticketCode: string; requestType: string; createdAt: string }> = [];
+
+function getAnonymizedLeadSummary() {
+  const gradeCounts = new Map<string, number>();
+  const packageCounts = new Map<string, number>();
+  const slotCounts = new Map<string, number>();
+
+  for (const b of bookingStore) {
+    gradeCounts.set(b.grade, (gradeCounts.get(b.grade) ?? 0) + 1);
+    packageCounts.set(b.packageId, (packageCounts.get(b.packageId) ?? 0) + 1);
+    slotCounts.set(b.scheduleSlot, (slotCounts.get(b.scheduleSlot) ?? 0) + 1);
+  }
+
+  let peakSlot = 'Tối 19:00 – 21:00';
+  let maxSlotCount = 0;
+  for (const [slot, count] of slotCounts.entries()) {
+    if (count > maxSlotCount) {
+      maxSlotCount = count;
+      peakSlot = slot;
+    }
+  }
+
+  return {
+    totalBookings: bookingStore.length,
+    byGrade: Array.from(gradeCounts.entries())
+      .map(([grade, count]) => ({ grade, count }))
+      .sort((a, b) => b.count - a.count),
+    byPackage: Array.from(packageCounts.entries())
+      .map(([packageId, count]) => ({
+        packageId,
+        title: cmsState.courses.find((c) => c.id === packageId)?.titleVi ?? packageId,
+        count,
+      }))
+      .sort((a, b) => b.count - a.count),
+    peakSlot,
+  };
+}
 
 async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
   let lastError: unknown;
@@ -262,9 +527,17 @@ async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Pr
 }
 
 const app = express();
-app.use(express.json({ limit: '64kb' }));
+const defaultJsonParser = express.json({ limit: '128kb' });
+const multimodalJsonParser = express.json({ limit: '6mb' });
 
-// Security headers suitable for AI Studio iframe preview
+app.use((req, res, next) => {
+  if (req.path === '/api/tutor') {
+    multimodalJsonParser(req, res, next);
+  } else {
+    defaultJsonParser(req, res, next);
+  }
+});
+
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -276,7 +549,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'toan-hoc-khai-sang' });
 });
 
-// 2. CMS Content API
+// 2. CMS Content API (Hero, Courses, FAQs, Articles, SEO, Promotion)
 app.get('/api/cms', (_req: Request, res: Response) => {
   res.json(cmsState);
 });
@@ -290,8 +563,8 @@ app.put('/api/cms', (req: Request, res: Response) => {
 
   const nextState: CmsData = {
     ...cmsState,
-    announcementVi: cleanText(body.announcementVi, 180) || cmsState.announcementVi,
-    announcementEn: cleanText(body.announcementEn, 180) || cmsState.announcementEn,
+    announcementVi: cleanText(body.announcementVi, 220) || cmsState.announcementVi,
+    announcementEn: cleanText(body.announcementEn, 220) || cmsState.announcementEn,
     heroHeadlineVi: cleanText(body.heroHeadlineVi, 120) || cmsState.heroHeadlineVi,
     heroHeadlineEn: cleanText(body.heroHeadlineEn, 120) || cmsState.heroHeadlineEn,
     heroSubheadVi: cleanText(body.heroSubheadVi, 360) || cmsState.heroSubheadVi,
@@ -322,6 +595,7 @@ app.put('/api/cms', (req: Request, res: Response) => {
           ? c.outcomesEn.slice(0, 5).map((o) => cleanText(o, 140)).filter(Boolean)
           : fallback.outcomesEn,
         featured: Boolean(c.featured),
+        certificate: fallback.certificate,
       };
     });
   }
@@ -340,6 +614,64 @@ app.put('/api/cms', (req: Request, res: Response) => {
     });
   }
 
+  if (Array.isArray(body.articles) && body.articles.length <= 12) {
+    nextState.articles = body.articles
+      .map((raw, idx) => {
+        const a = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const titleVi = cleanText(a.titleVi, 140);
+        if (!titleVi) return null;
+        const titleEn = cleanText(a.titleEn, 140) || titleVi;
+        const bodyViArr = Array.isArray(a.bodyVi)
+          ? a.bodyVi.slice(0, 8).map((p) => cleanText(p, 700)).filter(Boolean)
+          : [];
+        const bodyEnArr = Array.isArray(a.bodyEn)
+          ? a.bodyEn.slice(0, 8).map((p) => cleanText(p, 700)).filter(Boolean)
+          : bodyViArr;
+        return {
+          id: cleanText(a.id, 48) || `art-${Date.now()}-${idx}`,
+          slug: cleanText(a.slug, 80) || slugify(titleVi),
+          categoryVi: cleanText(a.categoryVi, 48) || 'Toán Tư Duy',
+          categoryEn: cleanText(a.categoryEn, 48) || 'Mathematical Thinking',
+          titleVi,
+          titleEn,
+          excerptVi: cleanText(a.excerptVi, 260) || bodyViArr[0]?.slice(0, 200) || '',
+          excerptEn: cleanText(a.excerptEn, 260) || bodyEnArr[0]?.slice(0, 200) || '',
+          bodyVi: bodyViArr.length > 0 ? bodyViArr : [cleanText(a.excerptVi, 500)],
+          bodyEn: bodyEnArr.length > 0 ? bodyEnArr : [cleanText(a.excerptEn, 500)],
+          readMinutes: Math.min(15, Math.max(2, Number(a.readMinutes) || 4)),
+          publishedDate: cleanText(a.publishedDate, 20) || new Date().toISOString().slice(0, 10),
+          source: a.source === 'ai-autopilot' ? 'ai-autopilot' : 'editorial',
+        } satisfies CmsArticle;
+      })
+      .filter((x): x is CmsArticle => x !== null);
+  }
+
+  if (body.seo && typeof body.seo === 'object') {
+    const s = body.seo as Record<string, unknown>;
+    nextState.seo = {
+      metaTitle: cleanText(s.metaTitle, 90) || cmsState.seo.metaTitle,
+      metaDescription: cleanText(s.metaDescription, 200) || cmsState.seo.metaDescription,
+      keywords: Array.isArray(s.keywords)
+        ? s.keywords.slice(0, 10).map((k) => cleanText(k, 48)).filter(Boolean)
+        : cmsState.seo.keywords,
+      schemaType: cleanText(s.schemaType, 48) || cmsState.seo.schemaType,
+      schemaSummary: cleanText(s.schemaSummary, 240) || cmsState.seo.schemaSummary,
+      lastOptimizedAt: new Date().toISOString(),
+    };
+  }
+
+  if (body.promotion && typeof body.promotion === 'object') {
+    const p = body.promotion as Record<string, unknown>;
+    nextState.promotion = {
+      active: Boolean(p.active),
+      headlineVi: cleanText(p.headlineVi, 180) || cmsState.promotion.headlineVi,
+      headlineEn: cleanText(p.headlineEn, 180) || cmsState.promotion.headlineEn,
+      detailVi: cleanText(p.detailVi, 320) || cmsState.promotion.detailVi,
+      detailEn: cleanText(p.detailEn, 320) || cmsState.promotion.detailEn,
+      validUntil: cleanText(p.validUntil, 32) || cmsState.promotion.validUntil,
+    };
+  }
+
   cmsState = nextState;
   res.json(cmsState);
 });
@@ -349,7 +681,12 @@ app.post('/api/cms/reset', (_req: Request, res: Response) => {
   res.json(cmsState);
 });
 
-// 3. 24/7 Socratic AI Math Tutor (Server-side Gemini 4 Hydrogen)
+// 3. Anonymized Lead Aggregate Summary (strictly zero PII)
+app.get('/api/leads/summary', (_req: Request, res: Response) => {
+  res.json(getAnonymizedLeadSummary());
+});
+
+// 4. 24/7 Socratic AI Math Tutor (Server-side Gemini 4 Hydrogen)
 app.post('/api/tutor', async (req: Request, res: Response) => {
   const ai = getAiClient();
   if (!ai) {
@@ -365,6 +702,26 @@ app.post('/api/tutor', async (req: Request, res: Response) => {
   const mode = body?.mode === 'verify' || body?.mode === 'concept' ? body.mode : 'socratic';
   const grade = cleanText(body?.grade, 30) || 'Lớp 8';
   const lang = body?.lang === 'en' ? 'en' : 'vi';
+  const hintStepRaw = Number(body?.hintStep);
+  const hintStep = hintStepRaw === 2 || hintStepRaw === 3 ? hintStepRaw : 1;
+
+  // Optional multimodal photo of math problem (strict MIME & size validation)
+  const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+  let validatedImage: { mimeType: string; data: string } | null = null;
+  if (body?.image && typeof body.image === 'object') {
+    const imgObj = body.image as Record<string, unknown>;
+    const mimeType = typeof imgObj.mimeType === 'string' ? imgObj.mimeType.trim() : '';
+    const base64Data = typeof imgObj.base64 === 'string' ? imgObj.base64.trim() : '';
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+      res.status(400).json({ error: 'Chỉ hỗ trợ ảnh đề bài định dạng PNG, JPG hoặc WebP.' });
+      return;
+    }
+    if (!/^[A-Za-z0-9+/=]+$/.test(base64Data) || base64Data.length > 5_600_000) {
+      res.status(400).json({ error: 'Ảnh đề bài không hợp lệ hoặc vượt quá giới hạn 4MB.' });
+      return;
+    }
+    validatedImage = { mimeType, data: base64Data };
+  }
 
   if (rawMessages.length === 0 || rawMessages.length > 20) {
     res.status(400).json({ error: 'Vui lòng nhập đề bài hoặc câu hỏi Toán học hợp lệ.' });
@@ -380,20 +737,34 @@ app.post('/api/tutor', async (req: Request, res: Response) => {
     })
     .filter((m) => m.text.length > 0);
 
-  if (sanitizedHistory.length === 0) {
-    res.status(400).json({ error: 'Nội dung câu hỏi không được để trống.' });
+  if (sanitizedHistory.length === 0 && !validatedImage) {
+    res.status(400).json({ error: 'Nội dung câu hỏi hoặc ảnh đề bài không được để trống.' });
     return;
   }
+
+  const hintStepDirectiveVi =
+    hintStep === 1
+      ? 'NẤC GỢI Ý 1/3 (Phân tích giả thiết & mục tiêu): Chỉ đọc lại chính xác dữ kiện cốt lõi (từ chữ hoặc ảnh đề bài), chỉ ra điều kiện ràng buộc quan trọng và đặt 1 câu hỏi mở để học sinh tự khởi đầu. TUYỆT ĐỐI chưa giải tiếp hay tiết lộ kết quả.'
+      : hintStep === 2
+      ? 'NẤC GỢI Ý 2/3 (Chiến lược & Đường phụ): Nêu rõ phương pháp/định lý hoặc đường phụ then chốt cần dùng và biến đổi mở đầu 1 bước trung gian, sau đó mời học sinh tự hoàn tất phép tính/chứng minh cuối.'
+      : 'NẤC GỢI Ý 3/3 (Kiểm chứng & Chốt lời giải chuẩn): Trình bày mạch lạc từng bước chứng minh/biến đổi hoàn chỉnh, kiểm tra lại điều kiện nghiệm và rút ra 1 bài học tư duy tổng quát để lần sau gặp dạng tương tự học sinh tự làm được.';
+
+  const hintStepDirectiveEn =
+    hintStep === 1
+      ? 'SCAFFOLDING STEP 1/3 (Extract Givens & Goal): Identify key facts from text/image, point out critical domain constraints, and ask 1 probing opening question. Do NOT reveal the solution.'
+      : hintStep === 2
+      ? 'SCAFFOLDING STEP 2/3 (Strategy & Auxiliary Step): Explain the core theorem or auxiliary construction and show one intermediate setup step, prompting the student to finish.'
+      : 'SCAFFOLDING STEP 3/3 (Verify & Final Proof): Present a clean step-by-step verification, check edge conditions, and summarize one transferable problem-solving insight.';
 
   const modeDirective =
     mode === 'socratic'
       ? lang === 'vi'
-        ? 'Chế độ GỢI MỞ SOCRATIC: Tuyệt đối KHÔNG giải trọn vẹn ra đáp án cuối ngay ở lượt đầu. Hãy: (1) Xác nhận dữ kiện chính & mục tiêu bài toán, (2) Gợi ý 1 bước tư duy đầu tiên thật rõ ràng, (3) Đặt 1 câu hỏi nhỏ để học sinh tự thử trả lời tiếp. Chỉ xác nhận đáp án đầy đủ khi học sinh đã tự làm các bước trung gian.'
-        : 'SOCRATIC MODE: Do NOT hand over the full final answer immediately. (1) Clarify given facts and goal, (2) Offer one clear conceptual hint for the first step, (3) Ask one short guiding question for the student to try next.'
+        ? `Chế độ GỢI MỞ SOCRATIC — ${hintStepDirectiveVi}`
+        : `SOCRATIC MODE — ${hintStepDirectiveEn}`
       : mode === 'verify'
       ? lang === 'vi'
-        ? 'Chế độ PHÂN TÍCH LỖI SAI: Kiểm tra kỹ từng dòng biến đổi học sinh đưa ra, khen ngợi phần làm đúng, chỉ rõ dòng bắt đầu sai (nếu có) cùng nguyên nhân bản chất, rồi hướng dẫn cách tự sửa.'
-        : 'ERROR ANALYSIS MODE: Inspect each line of the student work, validate correct steps, pinpoint the exact logical error if any, explain why it breaks, and guide the correction.'
+        ? 'Chế độ PHÂN TÍCH LỖI SAI: Kiểm tra kỹ từng dòng biến đổi học sinh đưa ra (kể cả trong ảnh bài làm nếu có), khen ngợi phần làm đúng, chỉ rõ dòng bắt đầu sai cùng nguyên nhân bản chất, rồi hướng dẫn cách tự sửa.'
+        : 'ERROR ANALYSIS MODE: Inspect each line of student work (including uploaded photo if attached), validate correct steps, pinpoint the exact logical flaw, and guide self-correction.'
       : lang === 'vi'
       ? 'Chế độ KHAI SÁNG BẢN CHẤT: Giải thích trực quan ý nghĩa sâu xa của định lý/công thức, đưa 1 ví dụ ngắn gần gũi đời thực và 1 bài tập nhỏ để tự kiểm tra.'
       : 'CONCEPT CLARITY MODE: Explain the intuitive meaning behind the theorem or formula, give one concrete example, and end with one quick self-check exercise.';
@@ -404,21 +775,41 @@ app.post('/api/tutor', async (req: Request, res: Response) => {
 Triết lý: "Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán".
 ${modeDirective}
 Quy tắc trình bày:
+- Nếu học sinh đính kèm ảnh đề bài hoặc ảnh bài làm, hãy đọc chính xác đề trong ảnh trước khi hướng dẫn.
 - Ngôn ngữ tiếng Việt chuẩn mực, ấm áp, khuyến khích tư duy độc lập.
-- Viết công thức rõ ràng bằng ký hiệu toán học dễ đọc (ví dụ: x², √x, Δ = b² - 4ac, ∠ABC, =>), KHÔNG dùng cú pháp LaTeX phức tạp có dấu $$ rối mắt.
-- Ngắn gọn, chia mục 1, 2, 3 rành mạch (tối đa khoảng 180–240 từ mỗi lượt để học sinh đọc nhanh trên điện thoại).`
+- Viết công thức rõ ràng bằng ký hiệu toán học dễ đọc (ví dụ: x², √x, Δ = b² - 4ac, ∠ABC, =>), KHÔNG dùng cú pháp LaTeX có dấu $$ rối mắt.
+- Ngắn gọn, chia mục 1, 2, 3 rành mạch (tối đa khoảng 200–260 từ mỗi lượt để đọc tốt trên điện thoại).`
       : `You are the 24/7 Mathematics Tutor for "Toán Học Khai Sáng" supporting a ${grade} student.
 Philosophy: Teach mathematical thinking, problem-solving skills, and intellectual clarity.
 ${modeDirective}
 Formatting rules:
-- Warm, concise, structured numbered steps (160–220 words max for easy mobile reading).
+- If an image of a math problem is attached, read it carefully before guiding.
+- Warm, concise, structured numbered steps (180–240 words max).
 - Use clean Unicode math notation (x², √x, Δ = b² - 4ac, ∠ABC, =>) instead of raw LaTeX dollar signs.`;
 
   try {
-    const contents = sanitizedHistory.map((m) => ({
-      role: m.role,
-      parts: [{ text: m.text }],
-    }));
+    const contents = sanitizedHistory.map((m, idx) => {
+      const isLastUser = idx === sanitizedHistory.length - 1 && m.role === 'user';
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      if (isLastUser && validatedImage) {
+        parts.push({ inlineData: validatedImage });
+      }
+      parts.push({ text: m.text });
+      return {
+        role: m.role,
+        parts,
+      };
+    });
+
+    if (validatedImage && (contents.length === 0 || contents[contents.length - 1].role !== 'user')) {
+      contents.push({
+        role: 'user',
+        parts: [
+          { inlineData: validatedImage },
+          { text: lang === 'vi' ? 'Hãy đọc đề bài trong ảnh này và hướng dẫn em theo nấc gợi ý hiện tại.' : 'Read the math problem in this image and guide me at the current hint step.' },
+        ],
+      });
+    }
 
     const response = await callGeminiWithRetry(() =>
       ai.models.generateContent({
@@ -436,7 +827,7 @@ Formatting rules:
       return;
     }
 
-    res.json({ reply, mode, grade });
+    res.json({ reply, mode, grade, hintStep });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Lỗi kết nối dịch vụ AI.';
     console.error('Gemini tutor error:', message);
@@ -447,13 +838,12 @@ Formatting rules:
   }
 });
 
-// 4. AI Web Automation: Personalized 4-Week Study Roadmap Generator
+// 5. AI Web Automation: Personalized 4-Week Study Roadmap Generator
 app.post('/api/diagnostic', async (req: Request, res: Response) => {
   const ai = getAiClient();
   if (!ai) {
     res.status(503).json({
-      error:
-        'Tính năng lập lộ trình AI tự động cần GEMINI_API_KEY trong phần Settings > Secrets.',
+      error: 'Tính năng lập lộ trình AI tự động cần GEMINI_API_KEY trong phần Settings > Secrets.',
     });
     return;
   }
@@ -489,18 +879,9 @@ Recommend one packageId from: "foundation-number", "secondary-mastery", "highsch
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              summary: {
-                type: Type.STRING,
-                description: '2-sentence diagnostic assessment of the student starting point and strategy.',
-              },
-              recommendedPackageId: {
-                type: Type.STRING,
-                description: 'One of foundation-number, secondary-mastery, highschool-calculus, mentoring-1on1.',
-              },
-              expectedOutcome: {
-                type: Type.STRING,
-                description: 'Concrete measurable milestone after 4 weeks.',
-              },
+              summary: { type: Type.STRING },
+              recommendedPackageId: { type: Type.STRING },
+              expectedOutcome: { type: Type.STRING },
               weeks: {
                 type: Type.ARRAY,
                 items: {
@@ -521,8 +902,7 @@ Recommend one packageId from: "foundation-number", "secondary-mastery", "highsch
       })
     );
 
-    const jsonText = (response.text ?? '').trim();
-    const parsed = JSON.parse(jsonText);
+    const parsed = JSON.parse((response.text ?? '{}').trim());
     res.json(parsed);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Lỗi tạo lộ trình.';
@@ -533,7 +913,277 @@ Recommend one packageId from: "foundation-number", "secondary-mastery", "highsch
   }
 });
 
-// 5. Contact & Assessment Booking API (strict validation, zero PII exposure)
+// 6. AI Auto-Pilot Task 1: Tự viết & đăng bài mới theo lịch ngành
+app.post('/api/autopilot/article', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'AI Auto-Pilot cần GEMINI_API_KEY trong Settings > Secrets để tự viết bài.',
+    });
+    return;
+  }
+
+  const body = req.body as Record<string, unknown>;
+  const topic =
+    cleanText(body?.topic, 140) || 'Cách rèn tư duy đọc hiểu giả thiết và lập dàn ý chứng minh Toán THCS';
+  const audience = cleanText(body?.audience, 60) || 'Phụ huynh & học sinh lớp 6–9';
+  const autoPublish = body?.autoPublish !== false;
+
+  const prompt = `Bạn là biên tập viên học thuật cao cấp của trung tâm giáo dục "Toán Học Khai Sáng" (triết lý: Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán).
+Hãy viết 1 bài viết chuyên sâu, súc tích, chuẩn học thuật (song ngữ Việt và Anh) về chủ đề: "${topic}", hướng tới đối tượng: ${audience}.
+Mỗi ngôn ngữ gồm đúng 3 đoạn văn chất lượng cao, có ví dụ toán học thực tế, không dùng từ sáo rỗng quảng cáo. Trả về JSON đúng schema.`;
+
+  try {
+    const response = await callGeminiWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              categoryVi: { type: Type.STRING },
+              categoryEn: { type: Type.STRING },
+              titleVi: { type: Type.STRING },
+              titleEn: { type: Type.STRING },
+              excerptVi: { type: Type.STRING },
+              excerptEn: { type: Type.STRING },
+              bodyVi: { type: Type.ARRAY, items: { type: Type.STRING } },
+              bodyEn: { type: Type.ARRAY, items: { type: Type.STRING } },
+              readMinutes: { type: Type.INTEGER },
+            },
+            required: [
+              'categoryVi',
+              'categoryEn',
+              'titleVi',
+              'titleEn',
+              'excerptVi',
+              'excerptEn',
+              'bodyVi',
+              'bodyEn',
+              'readMinutes',
+            ],
+          },
+        },
+      })
+    );
+
+    const raw = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    const titleVi = cleanText(raw.titleVi, 140) || topic;
+    const newArticle: CmsArticle = {
+      id: `art-ai-${Date.now()}`,
+      slug: slugify(titleVi),
+      categoryVi: cleanText(raw.categoryVi, 48) || 'Toán Tư Duy',
+      categoryEn: cleanText(raw.categoryEn, 48) || 'Math Pedagogy',
+      titleVi,
+      titleEn: cleanText(raw.titleEn, 140) || titleVi,
+      excerptVi: cleanText(raw.excerptVi, 260),
+      excerptEn: cleanText(raw.excerptEn, 260),
+      bodyVi: Array.isArray(raw.bodyVi)
+        ? raw.bodyVi.slice(0, 6).map((p) => cleanText(p, 700)).filter(Boolean)
+        : [],
+      bodyEn: Array.isArray(raw.bodyEn)
+        ? raw.bodyEn.slice(0, 6).map((p) => cleanText(p, 700)).filter(Boolean)
+        : [],
+      readMinutes: Math.min(10, Math.max(3, Number(raw.readMinutes) || 4)),
+      publishedDate: new Date().toISOString().slice(0, 10),
+      source: 'ai-autopilot',
+    };
+
+    if (autoPublish) {
+      cmsState = {
+        ...cmsState,
+        articles: [newArticle, ...cmsState.articles].slice(0, 10),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    res.json({ article: newArticle, published: autoPublish, cms: cmsState });
+  } catch (err: unknown) {
+    console.error('Auto-Pilot article error:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'Không thể khởi tạo bài viết AI Auto-Pilot lúc này.' });
+  }
+});
+
+// 7. AI Auto-Pilot Task 2: Tự tối ưu hóa SEO On-page, Meta & Schema
+app.post('/api/autopilot/seo', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'AI Auto-Pilot SEO cần GEMINI_API_KEY trong Settings > Secrets.',
+    });
+    return;
+  }
+
+  const body = req.body as Record<string, unknown>;
+  const focusKeyword = cleanText(body?.focusKeyword, 80) || 'dạy toán tư duy & gia sư AI 24/7';
+  const applyLive = body?.applyLive !== false;
+
+  const courseTitles = cmsState.courses.map((c) => `${c.titleVi} (${c.gradeRange})`).join(', ');
+  const articleTitles = cmsState.articles.slice(0, 4).map((a) => a.titleVi).join('; ');
+
+  const prompt = `Tối ưu hóa SEO On-page, Meta tags và cấu trúc Schema.org cho website giáo dục "Toán Học Khai Sáng".
+Từ khóa trọng tâm: "${focusKeyword}".
+Các khóa học hiện tại: ${courseTitles}.
+Bài viết gần đây: ${articleTitles}.
+Yêu cầu:
+- metaTitle: dài 45–60 ký tự, có thương hiệu "Toán Học Khai Sáng" và từ khóa chính.
+- metaDescription: dài 130–158 ký tự, rõ giá trị, có lời kêu gọi hành động đánh giá năng lực 1-1.
+- keywords: mảng 5 từ khóa tự nhiên tiếng Việt chuẩn tìm kiếm phụ huynh.
+- schemaType: "EducationalOrganization".
+- schemaSummary: 1 câu giải thích giá trị structured data JSON-LD cho Google Search.
+Trả về JSON chính xác theo schema.`;
+
+  try {
+    const response = await callGeminiWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              metaTitle: { type: Type.STRING },
+              metaDescription: { type: Type.STRING },
+              keywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+              schemaType: { type: Type.STRING },
+              schemaSummary: { type: Type.STRING },
+            },
+            required: ['metaTitle', 'metaDescription', 'keywords', 'schemaType', 'schemaSummary'],
+          },
+        },
+      })
+    );
+
+    const raw = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    const nextSeo: CmsSeo = {
+      metaTitle: cleanText(raw.metaTitle, 90) || cmsState.seo.metaTitle,
+      metaDescription: cleanText(raw.metaDescription, 190) || cmsState.seo.metaDescription,
+      keywords: Array.isArray(raw.keywords)
+        ? raw.keywords.slice(0, 8).map((k) => cleanText(k, 48)).filter(Boolean)
+        : cmsState.seo.keywords,
+      schemaType: cleanText(raw.schemaType, 48) || 'EducationalOrganization',
+      schemaSummary: cleanText(raw.schemaSummary, 240) || cmsState.seo.schemaSummary,
+      lastOptimizedAt: new Date().toISOString(),
+    };
+
+    if (applyLive) {
+      cmsState = {
+        ...cmsState,
+        seo: nextSeo,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    res.json({ seo: nextSeo, applied: applyLive, cms: cmsState });
+  } catch (err: unknown) {
+    console.error('Auto-Pilot SEO error:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'Không thể chạy tối ưu hóa SEO lúc này.' });
+  }
+});
+
+// 8. AI Auto-Pilot Task 3: Tự cập nhật khuyến mãi & tóm tắt báo cáo khách
+app.post('/api/autopilot/promo-report', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'AI Auto-Pilot cần GEMINI_API_KEY trong Settings > Secrets để lập báo cáo & ưu đãi.',
+    });
+    return;
+  }
+
+  const body = req.body as Record<string, unknown>;
+  const campaignGoal =
+    cleanText(body?.campaignGoal, 120) || 'Tăng tỷ lệ phụ huynh đặt lịch đánh giá năng lực 1-1 cuối học kỳ';
+  const applyPromoLive = body?.applyPromoLive === true;
+  const summary = getAnonymizedLeadSummary();
+
+  const prompt = `Bạn là trợ lý điều hành tăng trưởng (AI Auto-Pilot) cho trung tâm "Toán Học Khai Sáng".
+Dữ liệu tổng hợp ẩn danh từ biểu mẫu đặt lịch hiện tại:
+- Tổng số lượt đăng ký: ${summary.totalBookings}
+- Phân bổ theo khối lớp: ${summary.byGrade.map((g) => `${g.grade}: ${g.count}`).join(', ')}
+- Phân bổ theo chương trình: ${summary.byPackage.map((p) => `${p.title}: ${p.count}`).join(', ')}
+- Khung giờ phụ huynh chọn nhiều nhất: ${summary.peakSlot}
+Mục tiêu chiến dịch: "${campaignGoal}".
+Hãy đề xuất:
+1) Một thông điệp ưu đãi giáo dục tinh tế, không giật gân (song ngữ VI/EN) kèm hạn áp dụng hợp lý.
+2) Tóm tắt báo cáo khách hàng ngắn gọn (executiveSummary), nhận định nhu cầu nổi bật (topDemandInsight), và đúng 3 hành động ưu tiên (actionItems) cho đội ngũ tư vấn.
+Trả về JSON đúng schema.`;
+
+  try {
+    const response = await callGeminiWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headlineVi: { type: Type.STRING },
+              headlineEn: { type: Type.STRING },
+              detailVi: { type: Type.STRING },
+              detailEn: { type: Type.STRING },
+              validUntil: { type: Type.STRING },
+              executiveSummary: { type: Type.STRING },
+              topDemandInsight: { type: Type.STRING },
+              actionItems: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: [
+              'headlineVi',
+              'headlineEn',
+              'detailVi',
+              'detailEn',
+              'validUntil',
+              'executiveSummary',
+              'topDemandInsight',
+              'actionItems',
+            ],
+          },
+        },
+      })
+    );
+
+    const raw = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    const promotion: CmsPromotion = {
+      active: true,
+      headlineVi: cleanText(raw.headlineVi, 180) || cmsState.promotion.headlineVi,
+      headlineEn: cleanText(raw.headlineEn, 180) || cmsState.promotion.headlineEn,
+      detailVi: cleanText(raw.detailVi, 300) || cmsState.promotion.detailVi,
+      detailEn: cleanText(raw.detailEn, 300) || cmsState.promotion.detailEn,
+      validUntil: cleanText(raw.validUntil, 32) || '31/12/2026',
+    };
+
+    if (applyPromoLive) {
+      cmsState = {
+        ...cmsState,
+        announcementVi: promotion.headlineVi,
+        announcementEn: promotion.headlineEn,
+        promotion,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    res.json({
+      promotion,
+      executiveSummary: cleanText(raw.executiveSummary, 400),
+      topDemandInsight: cleanText(raw.topDemandInsight, 260),
+      actionItems: Array.isArray(raw.actionItems)
+        ? raw.actionItems.slice(0, 4).map((a) => cleanText(a, 180)).filter(Boolean)
+        : [],
+      leadStats: summary,
+      appliedPromo: applyPromoLive,
+      cms: cmsState,
+    });
+  } catch (err: unknown) {
+    console.error('Auto-Pilot promo-report error:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'Không thể tạo báo cáo & khuyến mãi tự động lúc này.' });
+  }
+});
+
+// 9. Contact & Assessment Booking API (strict validation, zero PII exposure)
 app.post('/api/booking', (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>;
   const fullName = cleanText(body?.fullName, 80);
@@ -571,7 +1221,7 @@ app.post('/api/booking', (req: Request, res: Response) => {
     phoneMasked,
     grade,
     packageId: packageId || 'secondary-mastery',
-    scheduleSlot: scheduleSlot || 'Tối 19:00 – 21:00',
+    scheduleSlot: scheduleSlot || 'Tối 19:00 – 21:00 (Linh hoạt qua Zoom / Tại lớp)',
     createdAt: new Date().toISOString(),
   };
 
@@ -594,7 +1244,7 @@ app.post('/api/booking', (req: Request, res: Response) => {
   });
 });
 
-// 6. Studio Companion Dock — Calm Proposal / Revision Request API
+// 10. Studio Companion Dock — Calm Proposal / Revision Request API
 app.post('/api/studio-request', (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>;
   const requestType = body?.requestType === 'revision' ? 'revision' : 'proposal';

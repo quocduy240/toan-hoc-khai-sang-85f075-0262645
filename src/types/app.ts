@@ -2,6 +2,14 @@ export type Lang = 'vi' | 'en';
 
 export type TutorMode = 'socratic' | 'verify' | 'concept';
 
+export interface CourseCertificate {
+  code: string;
+  titleVi: string;
+  titleEn: string;
+  criteriaVi: string;
+  criteriaEn: string;
+}
+
 export interface CmsCourse {
   id: string;
   index: string;
@@ -17,6 +25,7 @@ export interface CmsCourse {
   outcomesVi: string[];
   outcomesEn: string[];
   featured: boolean;
+  certificate?: CourseCertificate;
 }
 
 export interface CmsFaq {
@@ -25,6 +34,40 @@ export interface CmsFaq {
   questionEn: string;
   answerVi: string;
   answerEn: string;
+}
+
+export interface CmsArticle {
+  id: string;
+  slug: string;
+  categoryVi: string;
+  categoryEn: string;
+  titleVi: string;
+  titleEn: string;
+  excerptVi: string;
+  excerptEn: string;
+  bodyVi: string[];
+  bodyEn: string[];
+  readMinutes: number;
+  publishedDate: string;
+  source: 'editorial' | 'ai-autopilot';
+}
+
+export interface CmsSeo {
+  metaTitle: string;
+  metaDescription: string;
+  keywords: string[];
+  schemaType: string;
+  schemaSummary: string;
+  lastOptimizedAt: string;
+}
+
+export interface CmsPromotion {
+  active: boolean;
+  headlineVi: string;
+  headlineEn: string;
+  detailVi: string;
+  detailEn: string;
+  validUntil: string;
 }
 
 export interface CmsData {
@@ -36,6 +79,9 @@ export interface CmsData {
   heroSubheadEn: string;
   courses: CmsCourse[];
   faqs: CmsFaq[];
+  articles: CmsArticle[];
+  seo: CmsSeo;
+  promotion: CmsPromotion;
   updatedAt: string;
 }
 
@@ -69,4 +115,18 @@ export interface BookingReceipt {
   scheduleSlot: string;
   notePreview: string;
   createdAt: string;
+}
+
+export interface LeadAggregateSummary {
+  totalBookings: number;
+  byGrade: Array<{ grade: string; count: number }>;
+  byPackage: Array<{ packageId: string; title: string; count: number }>;
+  peakSlot: string;
+}
+
+export interface AutopilotPromoReport {
+  promotion: CmsPromotion;
+  executiveSummary: string;
+  topDemandInsight: string;
+  actionItems: string[];
 }
