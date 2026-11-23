@@ -26,7 +26,7 @@ import {
   getUiText,
   type OutcomeLevel,
 } from './data/content';
-import type { CmsArticle, CmsCourse, CmsData, Lang } from './types/app';
+import type { BookingReceipt, CmsArticle, CmsCourse, CmsData, Lang } from './types/app';
 import { ResilientImage } from './components/ResilientImage';
 import { MathTutorWorkspace } from './components/MathTutorWorkspace';
 import { BookingWidget } from './components/BookingWidget';
@@ -35,9 +35,14 @@ import { AiAutopilotDrawer } from './components/AiAutopilotDrawer';
 import { StudioCompanionDock } from './components/StudioCompanionDock';
 import { TuitionEstimator } from './components/TuitionEstimator';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
+import { OperationsPortal } from './components/OperationsPortal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
+import { auth } from './firebase';
+import { createEnrollmentAndAudit, ensureUserProfile } from './services/operationsService';
 
 export default function App() {
+  const [activeView, setActiveView] = useState<'public' | 'operations'>('public');
   const [lang, setLang] = useState<Lang>('vi');
   const [cms, setCms] = useState<CmsData>(FALLBACK_CMS);
   const [cmsOpen, setCmsOpen] = useState(false);
@@ -221,8 +226,44 @@ export default function App() {
     scrollToSection('dang-ky');
   }
 
+  function handleBookingMirrorToOps(receipt: BookingReceipt, rawNote: string) {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified) return;
+    void ensureUserProfile(user)
+      .then((profile) =>
+        createEnrollmentAndAudit({
+          actor: profile,
+          ticketCode: receipt.ticketCode,
+          studentName: receipt.fullName,
+          grade: receipt.grade,
+          packageId: selectedPackageId,
+          packageTitle: receipt.packageTitle,
+          scheduleSlot: receipt.scheduleSlot,
+          phoneMasked: receipt.phoneMasked,
+          note: rawNote || receipt.notePreview || '',
+        })
+      )
+      .catch(() => {
+        // Non-blocking mirror: public booking receipt already confirmed via /api/booking
+      });
+  }
+
+  if (activeView === 'operations') {
+    return (
+      <ErrorBoundary>
+        <OperationsPortal
+          lang={lang}
+          courses={cms.courses}
+          onToggleLang={setLang}
+          onBackToHome={() => setActiveView('public')}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0B192C] flex flex-col">
+    <ErrorBoundary>
+      <div className="min-h-screen bg-[#F8FAFC] text-[#0B192C] flex flex-col">
       {/* STRICT 3-ZONE TOP BAR CONTRACT */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
@@ -263,12 +304,13 @@ export default function App() {
             >
               {ui.nav.articles}
             </a>
-            <a
-              href="#dang-ky"
-              className="hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              onClick={() => setActiveView('operations')}
+              className="hover:text-[#C8102E] text-[#0B192C] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {ui.nav.booking}
-            </a>
+              {lang === 'vi' ? 'Cổng Vận Hành' : 'Operations Portal'}
+            </button>
           </nav>
 
           {/* Zone 3: 1 primary action CTA (plus mobile menu button on <md) */}
@@ -300,7 +342,6 @@ export default function App() {
               { id: 'gia-su-ai', label: ui.nav.tutor },
               { id: 'chuong-trinh', label: ui.nav.programs },
               { id: 'bai-viet', label: ui.nav.articles },
-              { id: 'dang-ky', label: ui.nav.booking },
             ].map((item) => (
               <button
                 key={item.id}
@@ -311,6 +352,16 @@ export default function App() {
                 {item.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setActiveView('operations');
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#C8102E] hover:bg-slate-100 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Cổng Vận Hành (5 Vai Trò)' : 'Operations Portal (5 Roles)'}
+            </button>
             <button
               type="button"
               onClick={() => scrollToSection('dang-ky')}
@@ -1470,6 +1521,7 @@ export default function App() {
           prefilledGrade={prefilledGrade}
           prefilledNote={prefilledNote}
           onSelectPackage={setSelectedPackageId}
+          onBookingSuccess={handleBookingMirrorToOps}
         />
 
         {/* SECTION 8: FAQ ACCORDION */}
@@ -1632,6 +1684,13 @@ export default function App() {
                 <a href="#dang-ky" className="hover:text-white transition-colors">
                   {ui.nav.booking}
                 </a>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('operations')}
+                  className="text-left text-white font-semibold hover:text-[#FF6B81] transition-colors cursor-pointer"
+                >
+                  {lang === 'vi' ? 'Cổng Vận Hành 5 Vai Trò' : '5-Role Operations Portal'}
+                </button>
               </div>
             </div>
 
@@ -1767,6 +1826,7 @@ export default function App() {
         onOpenAutopilot={() => setAutopilotOpen(true)}
         onJumpToBooking={() => scrollToSection('dang-ky')}
       />
-    </div>
+      </div>
+    </ErrorBoundary>
   );
 }

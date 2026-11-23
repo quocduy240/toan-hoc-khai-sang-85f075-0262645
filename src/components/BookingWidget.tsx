@@ -9,6 +9,7 @@ interface BookingWidgetProps {
   prefilledGrade: string;
   prefilledNote: string;
   onSelectPackage: (id: string) => void;
+  onBookingSuccess?: (receipt: BookingReceipt, rawNote: string) => void;
 }
 
 const SCHEDULE_SLOTS_VI = [
@@ -32,6 +33,7 @@ export function BookingWidget({
   prefilledGrade,
   prefilledNote,
   onSelectPackage,
+  onBookingSuccess,
 }: BookingWidgetProps) {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -106,6 +108,9 @@ export function BookingWidget({
         );
       }
       setReceipt(data);
+      if (onBookingSuccess) {
+        onBookingSuccess(data, note.trim());
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Lỗi kết nối.');
     } finally {

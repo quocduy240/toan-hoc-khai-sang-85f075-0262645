@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Layers,
   MessageSquare,
+  Phone,
   X,
   CheckCircle2,
   ShieldCheck,
@@ -11,7 +12,7 @@ import {
 } from 'lucide-react';
 import { STUDIO_COMPANION_DATA } from '../data/content';
 import type { Lang } from '../types/app';
-import { SupportChatWidget } from './SupportChatWidget';
+import { SupportChatWidget, type SupportChannel } from './SupportChatWidget';
 
 interface StudioCompanionDockProps {
   lang: Lang;
@@ -29,6 +30,7 @@ export function StudioCompanionDock({
   onJumpToBooking,
 }: StudioCompanionDockProps) {
   const [openPanel, setOpenPanel] = useState<'none' | 'companion' | 'messenger'>('none');
+  const [supportChannel, setSupportChannel] = useState<SupportChannel>('zalo');
   const [activeTab, setActiveTab] = useState<CompanionTab>('rationales');
 
   // Calm Proposal / Revision Request form
@@ -85,23 +87,54 @@ export function StudioCompanionDock({
           type="button"
           onClick={() => setOpenPanel(openPanel === 'companion' ? 'none' : 'companion')}
           aria-expanded={openPanel === 'companion'}
-          className="h-11 px-3.5 rounded-lg bg-white hover:border-[#0B192C] text-[#0B192C] border border-slate-300 shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label={lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}
+          className="h-11 px-3 sm:px-3.5 rounded-lg bg-white hover:border-[#0B192C] text-[#0B192C] border border-slate-300 shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Layers className="w-4 h-4 text-[#0B192C]" aria-hidden="true" />
-          <span>{lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}</span>
+          <span className="hidden sm:inline">
+            {lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}
+          </span>
         </button>
 
         <button
           type="button"
-          onClick={() => setOpenPanel(openPanel === 'messenger' ? 'none' : 'messenger')}
+          onClick={() => {
+            if (openPanel === 'messenger' && supportChannel === 'whatsapp') {
+              setOpenPanel('none');
+            } else {
+              setSupportChannel('whatsapp');
+              setOpenPanel('messenger');
+            }
+          }}
+          aria-expanded={openPanel === 'messenger' && supportChannel === 'whatsapp'}
+          className={`h-11 px-3 rounded-lg shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+            openPanel === 'messenger' && supportChannel === 'whatsapp'
+              ? 'bg-[#15803D] text-white border border-[#15803D]'
+              : 'bg-white hover:border-[#15803D] text-[#15803D] border border-[#15803D]/40'
+          }`}
+        >
+          <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>WhatsApp</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (openPanel === 'messenger' && supportChannel !== 'whatsapp') {
+              setOpenPanel('none');
+            } else {
+              setSupportChannel('zalo');
+              setOpenPanel('messenger');
+            }
+          }}
           aria-expanded={openPanel === 'messenger'}
-          className={`h-11 px-4 rounded-lg shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-            openPanel === 'messenger'
+          className={`h-11 px-3.5 sm:px-4 rounded-lg shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+            openPanel === 'messenger' && supportChannel !== 'whatsapp'
               ? 'bg-[#0B192C] text-white border border-[#0B192C]'
               : 'bg-[#C8102E] hover:bg-[#A30D25] text-white border border-[#C8102E]'
           }`}
         >
-          {openPanel === 'messenger' ? (
+          {openPanel === 'messenger' && supportChannel !== 'whatsapp' ? (
             <X className="w-4 h-4" aria-hidden="true" />
           ) : (
             <MessageSquare className="w-4 h-4" aria-hidden="true" />
@@ -110,10 +143,12 @@ export function StudioCompanionDock({
         </button>
       </div>
 
-      {/* Interactive Live Support Chat Window (Zalo OA & Messenger On-Duty Advisors) */}
+      {/* Interactive Live Support Chat Window (Zalo OA, Messenger & International WhatsApp Advisors) */}
       <SupportChatWidget
         open={openPanel === 'messenger'}
         lang={lang}
+        initialChannel={supportChannel}
+        onChannelChange={setSupportChannel}
         onClose={() => setOpenPanel('none')}
         onJumpToBooking={onJumpToBooking}
       />
@@ -360,7 +395,9 @@ export function StudioCompanionDock({
 
                     <div>
                       <label htmlFor="st-channel" className="block text-xs font-semibold text-[#0B192C] mb-1">
-                        {lang === 'vi' ? 'Zalo hoặc Email nhận phản hồi *' : 'Zalo or Email *'}
+                        {lang === 'vi'
+                          ? 'Zalo, WhatsApp hoặc Email nhận phản hồi *'
+                          : 'Zalo, WhatsApp or Email *'}
                       </label>
                       <input
                         id="st-channel"
@@ -368,7 +405,11 @@ export function StudioCompanionDock({
                         maxLength={80}
                         value={contactChannel}
                         onChange={(e) => setContactChannel(e.target.value)}
-                        placeholder={lang === 'vi' ? 'Số Zalo hoặc địa chỉ email' : 'Zalo number or email'}
+                        placeholder={
+                          lang === 'vi'
+                            ? 'Số Zalo / WhatsApp (+84...) hoặc email'
+                            : 'WhatsApp (+...), Zalo or email'
+                        }
                         className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0B192C]"
                       />
                     </div>

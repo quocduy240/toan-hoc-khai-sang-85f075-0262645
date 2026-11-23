@@ -1564,6 +1564,214 @@ app.post('/api/studio-request', (req: Request, res: Response) => {
   });
 });
 
+// 11. Operations Hub — AI Proposal Triage & Priority Routing (gemini-4-hydrogen)
+app.post('/api/ops/triage-proposal', async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const title = cleanText(body.title, 140);
+  const description = cleanText(body.description, 1000);
+  const submitterRole = cleanText(body.submitterRole, 32) || 'parent';
+  const requestedCategory = cleanText(body.category, 32);
+
+  if (title.length < 4 || description.length < 6) {
+    res.status(400).json({
+      error: 'Vui lòng nhập tiêu đề (tối thiểu 4 ký tự) và nội dung đề xuất chi tiết hơn.',
+    });
+    return;
+  }
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'Phân loại tự động bằng AI cần GEMINI_API_KEY trong Settings > Secrets.',
+    });
+    return;
+  }
+
+  const prompt = `Bạn là Bộ máy Điều phối Chất lượng & Kho Thông tin của hệ thống giáo dục "Toán Học Khai Sáng".
+Một người dùng có vai trò "${submitterRole}" vừa gửi đề xuất/phản ánh vào Kho Thông tin chung:
+- Tiêu đề: "${title}"
+- Nội dung: "${description}"
+- Nhóm người gửi chọn ban đầu (nếu có): "${requestedCategory || 'chưa chọn'}"
+
+Hãy phân loại chính xác và định tuyến đến đúng nơi chịu trách nhiệm xử lý:
+1) category: chọn đúng 1 giá trị trong ["webapp", "pedagogy", "schedule_tuition", "care_ops"]
+   - webapp: lỗi kỹ thuật, trải nghiệm giao diện, tính năng Gia sư AI, xuất PDF, đăng nhập, tốc độ tải.
+   - pedagogy: phương pháp giảng dạy, giáo án, bài tập, mức độ khó dễ, nhận xét chuyên môn của giáo viên.
+   - schedule_tuition: lịch học, đổi ca, đánh giá 1-1, học phí, chính sách hoàn trả, xếp lớp.
+   - care_ops: tương tác với phụ huynh, báo cáo tuần Zalo, chăm sóc khách hàng, kỷ luật quy trình.
+2) priority: chọn đúng 1 giá trị trong ["P1", "P2", "P3"]
+   - P1 (Khẩn cấp, SLA 4 giờ): lỗi chặn sử dụng, sai lịch học sát giờ, khiếu nại ảnh hưởng trực tiếp buổi học.
+   - P2 (Quan trọng, SLA 24 giờ): điều chỉnh lộ trình học, cải tiến bài tập, phản hồi chất lượng giảng dạy.
+   - P3 (Cải tiến dài hạn, SLA 72 giờ): ý tưởng tính năng mới, góp ý tối ưu giao diện hoặc tài liệu.
+3) ownerRole: chọn đúng 1 giá trị trong ["admin", "teacher", "coordinator"]
+   - webapp -> "admin"
+   - pedagogy -> "teacher"
+   - schedule_tuition hoặc care_ops -> "coordinator"
+4) slaHours: số nguyên (4 cho P1, 24 cho P2, 72 cho P3).
+5) aiRationale: 1-2 câu súc tích tiếng Việt giải thích vì sao chọn phân loại, độ ưu tiên và bộ phận phụ trách này.
+6) recommendedNextStep: 1 hành động cụ thể đầu tiên mà người phụ trách cần thực hiện.
+Trả về đúng JSON schema.`;
+
+  try {
+    const response = await callGeminiWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              category: { type: Type.STRING },
+              priority: { type: Type.STRING },
+              ownerRole: { type: Type.STRING },
+              slaHours: { type: Type.INTEGER },
+              aiRationale: { type: Type.STRING },
+              recommendedNextStep: { type: Type.STRING },
+            },
+            required: [
+              'category',
+              'priority',
+              'ownerRole',
+              'slaHours',
+              'aiRationale',
+              'recommendedNextStep',
+            ],
+          },
+        },
+      })
+    );
+
+    const raw = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    const validCategories = ['webapp', 'pedagogy', 'schedule_tuition', 'care_ops'];
+    const validPriorities = ['P1', 'P2', 'P3'];
+    const validOwners = ['admin', 'teacher', 'coordinator'];
+
+    const category = validCategories.includes(String(raw.category))
+      ? String(raw.category)
+      : validCategories.includes(requestedCategory)
+      ? requestedCategory
+      : 'care_ops';
+    const priority = validPriorities.includes(String(raw.priority)) ? String(raw.priority) : 'P2';
+    const ownerRole = validOwners.includes(String(raw.ownerRole))
+      ? String(raw.ownerRole)
+      : category === 'webapp'
+      ? 'admin'
+      : category === 'pedagogy'
+      ? 'teacher'
+      : 'coordinator';
+    const slaHours =
+      priority === 'P1' ? 4 : priority === 'P3' ? 72 : Math.min(72, Math.max(4, Number(raw.slaHours) || 24));
+
+    res.json({
+      category,
+      priority,
+      ownerRole,
+      slaHours,
+      aiRationale: cleanText(raw.aiRationale, 380) || 'Đã phân luồng theo nội dung đề xuất.',
+      recommendedNextStep:
+        cleanText(raw.recommendedNextStep, 220) || 'Xác nhận tiếp nhận và phản hồi người gửi trong hạn SLA.',
+    });
+  } catch (err: unknown) {
+    console.error('Ops AI triage error:', err instanceof Error ? err.message : err);
+    res.status(502).json({
+      error: 'Không thể chạy phân loại AI lúc này. Vui lòng thử lại hoặc chọn phân luồng thủ công.',
+    });
+  }
+});
+
+// 12. Operations Hub — AI Process Bottleneck & Quality Improvement Synthesis
+app.post('/api/ops/process-insights', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'Phân tích quy trình bằng AI cần GEMINI_API_KEY trong Settings > Secrets.',
+    });
+    return;
+  }
+
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const metricsSummary = cleanText(body.metricsSummary, 1600);
+  const proposalTitles = Array.isArray(body.proposalTitles)
+    ? body.proposalTitles.slice(0, 15).map((t) => cleanText(t, 140)).filter(Boolean)
+    : [];
+
+  const prompt = `Bạn là chuyên gia kiểm toán quy trình và cải tiến chất lượng giáo dục cho "Toán Học Khai Sáng".
+Dữ liệu vận hành ẩn danh hiện tại:
+${metricsSummary || 'Chưa có đủ dữ liệu chi tiết.'}
+
+Danh sách các đề xuất/phản ánh gần đây trong Kho Thông tin:
+${proposalTitles.length > 0 ? proposalTitles.map((t, i) => `${i + 1}. ${t}`).join('\n') : '(Chưa có đề xuất nào)'}
+
+Hãy phân tích khách quan, thực tế bằng tiếng Việt và trả về JSON theo schema:
+- executiveSummary: 2 câu tóm tắt sức khỏe quy trình, mức độ tuân thủ SLA và chất lượng phối hợp 5 vai trò.
+- bottlenecks: đúng 3 điểm nghẽn nổi bật nhất (mỗi mục gồm area, severity trong ["high","medium","low"], evidence, recommendedAction).
+- webappImprovements: 2-3 cải tiến cụ thể cho webapp để giảm thao tác thừa và tăng minh bạch.
+- teachingImprovements: 2-3 cải tiến cụ thể cho quy trình dạy học và chăm sóc phụ huynh.`;
+
+  try {
+    const response = await callGeminiWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              executiveSummary: { type: Type.STRING },
+              bottlenecks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    area: { type: Type.STRING },
+                    severity: { type: Type.STRING },
+                    evidence: { type: Type.STRING },
+                    recommendedAction: { type: Type.STRING },
+                  },
+                  required: ['area', 'severity', 'evidence', 'recommendedAction'],
+                },
+              },
+              webappImprovements: { type: Type.ARRAY, items: { type: Type.STRING } },
+              teachingImprovements: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: ['executiveSummary', 'bottlenecks', 'webappImprovements', 'teachingImprovements'],
+          },
+        },
+      })
+    );
+
+    const raw = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    const rawBottlenecks = Array.isArray(raw.bottlenecks) ? raw.bottlenecks : [];
+
+    res.json({
+      executiveSummary: cleanText(raw.executiveSummary, 450),
+      bottlenecks: rawBottlenecks.slice(0, 4).map((b) => {
+        const item = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
+        const sev = String(item.severity);
+        return {
+          area: cleanText(item.area, 100),
+          severity: sev === 'high' || sev === 'low' ? sev : 'medium',
+          evidence: cleanText(item.evidence, 220),
+          recommendedAction: cleanText(item.recommendedAction, 260),
+        };
+      }),
+      webappImprovements: Array.isArray(raw.webappImprovements)
+        ? raw.webappImprovements.slice(0, 4).map((s) => cleanText(s, 220)).filter(Boolean)
+        : [],
+      teachingImprovements: Array.isArray(raw.teachingImprovements)
+        ? raw.teachingImprovements.slice(0, 4).map((s) => cleanText(s, 220)).filter(Boolean)
+        : [],
+    });
+  } catch (err: unknown) {
+    console.error('Ops process insights error:', err instanceof Error ? err.message : err);
+    res.status(502).json({
+      error: 'Không thể tổng hợp phân tích quy trình lúc này. Vui lòng thử lại sau.',
+    });
+  }
+});
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

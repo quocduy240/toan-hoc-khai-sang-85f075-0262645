@@ -1,0 +1,441 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'duyvothucduong@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRole(role) {
+      return role in ['applicant', 'student', 'parent', 'teacher', 'admin'];
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBoundedMapList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    // 3. Entity Validation Blueprints (Anti-Update-Gap)
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidString(data.email, 5, 160) &&
+        isValidString(data.grantedBy, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'role', 'linkedStudentIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'role', 'linkedStudentIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidString(data.displayName, 1, 80) &&
+        isValidString(data.email, 5, 160) &&
+        isValidRole(data.role) &&
+        isBoundedStringList(data.linkedStudentIds, 10) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEnrollment(data) {
+      return data.keys().hasAll([
+          'ticketCode', 'applicantUid', 'studentName', 'grade', 'packageId', 'packageTitle',
+          'scheduleSlot', 'phoneMasked', 'note', 'status', 'assignedTeacherUid',
+          'assignedTeacherName', 'slaDueAtIso', 'roadmapId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ticketCode', 'applicantUid', 'studentName', 'grade', 'packageId', 'packageTitle',
+          'scheduleSlot', 'phoneMasked', 'note', 'status', 'assignedTeacherUid',
+          'assignedTeacherName', 'slaDueAtIso', 'roadmapId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.ticketCode, 4, 32) &&
+        data.ticketCode.matches('^[A-Z0-9\\-]+$') &&
+        isValidId(data.applicantUid) &&
+        isValidString(data.studentName, 2, 80) &&
+        isValidString(data.grade, 2, 40) &&
+        isValidString(data.packageId, 2, 60) &&
+        isValidString(data.packageTitle, 2, 120) &&
+        isValidString(data.scheduleSlot, 2, 100) &&
+        isValidString(data.phoneMasked, 4, 32) &&
+        isValidString(data.note, 0, 400) &&
+        data.status in ['new', 'confirmed', 'assessing', 'enrolled'] &&
+        isValidString(data.assignedTeacherUid, 0, 128) &&
+        isValidString(data.assignedTeacherName, 0, 80) &&
+        isValidString(data.slaDueAtIso, 8, 40) &&
+        isValidString(data.roadmapId, 0, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoadmap(data) {
+      return data.keys().hasAll([
+          'studentUid', 'studentName', 'parentUid', 'parentName', 'teacherUid', 'teacherName',
+          'grade', 'courseTitle', 'enrollmentId', 'currentWeek', 'masteryScore', 'completionRate',
+          'milestones', 'checkins', 'parentAckAtIso', 'slaDueAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentUid', 'studentName', 'parentUid', 'parentName', 'teacherUid', 'teacherName',
+          'grade', 'courseTitle', 'enrollmentId', 'currentWeek', 'masteryScore', 'completionRate',
+          'milestones', 'checkins', 'parentAckAtIso', 'slaDueAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.studentUid) &&
+        isValidString(data.studentName, 2, 80) &&
+        isValidId(data.parentUid) &&
+        isValidString(data.parentName, 2, 80) &&
+        isValidId(data.teacherUid) &&
+        isValidString(data.teacherName, 2, 80) &&
+        isValidString(data.grade, 2, 40) &&
+        isValidString(data.courseTitle, 2, 120) &&
+        isValidString(data.enrollmentId, 0, 128) &&
+        data.currentWeek is int && data.currentWeek >= 1 && data.currentWeek <= 52 &&
+        data.masteryScore is int && data.masteryScore >= 0 && data.masteryScore <= 100 &&
+        data.completionRate is int && data.completionRate >= 0 && data.completionRate <= 100 &&
+        isBoundedMapList(data.milestones, 12) &&
+        isBoundedMapList(data.checkins, 25) &&
+        isValidString(data.parentAckAtIso, 0, 40) &&
+        isValidString(data.slaDueAtIso, 8, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidKnowledgeProposal(data) {
+      return data.keys().hasAll([
+          'proposalCode', 'submitterUid', 'submitterName', 'submitterRole', 'category',
+          'title', 'description', 'priority', 'ownerRole', 'assigneeUid', 'assigneeName',
+          'aiRationale', 'slaDueAtIso', 'status', 'resolutionNote', 'satisfactionRating',
+          'comments', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'proposalCode', 'submitterUid', 'submitterName', 'submitterRole', 'category',
+          'title', 'description', 'priority', 'ownerRole', 'assigneeUid', 'assigneeName',
+          'aiRationale', 'slaDueAtIso', 'status', 'resolutionNote', 'satisfactionRating',
+          'comments', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.proposalCode, 4, 32) &&
+        data.proposalCode.matches('^[A-Z0-9\\-]+$') &&
+        isValidId(data.submitterUid) &&
+        isValidString(data.submitterName, 1, 80) &&
+        isValidRole(data.submitterRole) &&
+        data.category in ['webapp', 'pedagogy', 'schedule_tuition', 'care_ops'] &&
+        isValidString(data.title, 4, 140) &&
+        isValidString(data.description, 6, 1000) &&
+        data.priority in ['P1', 'P2', 'P3'] &&
+        data.ownerRole in ['admin', 'teacher', 'coordinator'] &&
+        isValidId(data.assigneeUid) &&
+        isValidString(data.assigneeName, 2, 80) &&
+        isValidString(data.aiRationale, 0, 400) &&
+        isValidString(data.slaDueAtIso, 8, 40) &&
+        data.status in ['new', 'triaged', 'in_progress', 'resolved', 'verified'] &&
+        isValidString(data.resolutionNote, 0, 600) &&
+        data.satisfactionRating is int && data.satisfactionRating >= 0 && data.satisfactionRating <= 5 &&
+        isBoundedMapList(data.comments, 20) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorName', 'actorRole', 'actionType', 'targetCollection',
+          'targetId', 'summary', 'previousState', 'nextState', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'actorUid', 'actorName', 'actorRole', 'actionType', 'targetCollection',
+          'targetId', 'summary', 'previousState', 'nextState', 'createdAt'
+        ]) &&
+        isValidId(data.actorUid) &&
+        isValidString(data.actorName, 1, 80) &&
+        isValidRole(data.actorRole) &&
+        isValidString(data.actionType, 2, 60) &&
+        data.targetCollection in ['users', 'enrollments', 'roadmaps', 'knowledge_proposals'] &&
+        isValidId(data.targetId) &&
+        isValidString(data.summary, 3, 260) &&
+        isValidString(data.previousState, 0, 80) &&
+        isValidString(data.nextState, 1, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Startup Connection Check Document (Non-sensitive probe)
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // 5. Admins Registry
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(adminUid) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == adminUid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update, delete: if isValidId(adminUid) && isBootstrappedAdmin();
+    }
+
+    // 6. User Profiles (Strict PII Isolation: owner or admin only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().role in ['applicant', 'parent'] && incoming().linkedStudentIds.size() == 0) ||
+          isAdmin()
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().linkedStudentIds == existing().linkedStudentIds &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isBootstrappedAdmin();
+    }
+
+    // 7. Admissions & Enrollment Pipeline
+    match /enrollments/{enrollmentId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(enrollmentId) &&
+        (
+          existing().applicantUid == request.auth.uid ||
+          existing().assignedTeacherUid == request.auth.uid ||
+          isAdmin()
+        );
+      allow list: if isVerifiedUser() && (
+        resource.data.applicantUid == request.auth.uid ||
+        resource.data.assignedTeacherUid == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(enrollmentId) &&
+        isValidEnrollment(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().applicantUid == request.auth.uid && incoming().status == 'new') ||
+          isAdmin()
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(enrollmentId) &&
+        isValidEnrollment(incoming()) &&
+        incoming().ticketCode == existing().ticketCode &&
+        incoming().applicantUid == existing().applicantUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'enrolled' &&
+            existing().applicantUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['scheduleSlot', 'note', 'updatedAt'])
+          ) ||
+          (
+            existing().status != 'enrolled' &&
+            existing().assignedTeacherUid == request.auth.uid &&
+            incoming().status in ['confirmed', 'assessing'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(enrollmentId) && isAdmin();
+    }
+
+    // 8. 2-Way Transparent Learning Roadmaps
+    match /roadmaps/{roadmapId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(roadmapId) &&
+        (
+          existing().studentUid == request.auth.uid ||
+          existing().parentUid == request.auth.uid ||
+          existing().teacherUid == request.auth.uid ||
+          isAdmin()
+        );
+      allow list: if isVerifiedUser() && (
+        resource.data.studentUid == request.auth.uid ||
+        resource.data.parentUid == request.auth.uid ||
+        resource.data.teacherUid == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(roadmapId) &&
+        isValidRoadmap(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().teacherUid == request.auth.uid);
+      allow update: if isVerifiedUser() &&
+        isValidId(roadmapId) &&
+        isValidRoadmap(incoming()) &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().parentUid == existing().parentUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().teacherUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentWeek', 'masteryScore', 'completionRate', 'milestones', 'checkins', 'slaDueAtIso', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().studentUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'completionRate', 'milestones', 'checkins', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().parentUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'checkins', 'parentAckAtIso', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(roadmapId) && isAdmin();
+    }
+
+    // 9. Central Knowledge & AI Routing Hub Proposals
+    match /knowledge_proposals/{proposalId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(proposalId) &&
+        (
+          existing().submitterUid == request.auth.uid ||
+          existing().assigneeUid == request.auth.uid ||
+          isAdmin()
+        );
+      allow list: if isVerifiedUser() && (
+        resource.data.submitterUid == request.auth.uid ||
+        resource.data.assigneeUid == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(proposalId) &&
+        isValidKnowledgeProposal(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().submitterUid == request.auth.uid &&
+            incoming().status in ['new', 'triaged'] &&
+            incoming().satisfactionRating == 0
+          ) ||
+          isAdmin()
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(proposalId) &&
+        isValidKnowledgeProposal(incoming()) &&
+        incoming().proposalCode == existing().proposalCode &&
+        incoming().submitterUid == existing().submitterUid &&
+        incoming().submitterRole == existing().submitterRole &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'verified' &&
+            existing().assigneeUid == request.auth.uid &&
+            incoming().status in ['triaged', 'in_progress', 'resolved'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'resolutionNote', 'comments', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().status != 'verified' &&
+            existing().submitterUid == request.auth.uid &&
+            (
+              (
+                existing().status == 'resolved' &&
+                incoming().status == 'verified' &&
+                incoming().satisfactionRating >= 1 &&
+                incoming().satisfactionRating <= 5 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'satisfactionRating', 'comments', 'updatedAt'
+                ])
+              ) ||
+              (
+                incoming().status == existing().status &&
+                incoming().satisfactionRating == existing().satisfactionRating &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['comments', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(proposalId) && isAdmin();
+    }
+
+    // 10. Immutable Append-Only Audit Logs (Zero Update / Delete)
+    match /audit_logs/{logId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(logId) &&
+        (existing().actorUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (
+        resource.data.actorUid == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

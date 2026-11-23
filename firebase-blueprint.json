@@ -1,0 +1,485 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin registry entry granting elevated operational oversight.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated stakeholder profile across the 5 operational roles.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["applicant", "student", "parent", "teacher", "admin"]
+        },
+        "linkedStudentIds": {
+          "type": "array",
+          "description": "Bounded list of up to 10 linked roadmap/student IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "linkedStudentIds", "createdAt", "updatedAt"]
+    },
+    "EnrollmentRecord": {
+      "title": "EnrollmentRecord",
+      "description": "Admissions ticket linking applicant booking to teacher assessment and enrolled roadmap.",
+      "type": "object",
+      "properties": {
+        "ticketCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "applicantUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "grade": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "packageId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "packageTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "scheduleSlot": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phoneMasked": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "confirmed", "assessing", "enrolled"]
+        },
+        "assignedTeacherUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "assignedTeacherName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "slaDueAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "roadmapId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ticketCode",
+        "applicantUid",
+        "studentName",
+        "grade",
+        "packageId",
+        "packageTitle",
+        "scheduleSlot",
+        "phoneMasked",
+        "note",
+        "status",
+        "assignedTeacherUid",
+        "assignedTeacherName",
+        "slaDueAtIso",
+        "roadmapId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LearningRoadmap": {
+      "title": "LearningRoadmap",
+      "description": "Shared 2-way student learning roadmap synced between teacher, student, parent, and admin.",
+      "type": "object",
+      "properties": {
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "grade": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "enrollmentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "currentWeek": {
+          "type": "integer"
+        },
+        "masteryScore": {
+          "type": "integer"
+        },
+        "completionRate": {
+          "type": "integer"
+        },
+        "milestones": {
+          "type": "array",
+          "description": "Bounded list of up to 12 weekly milestones."
+        },
+        "checkins": {
+          "type": "array",
+          "description": "Bounded list of up to 25 2-way check-in notes."
+        },
+        "parentAckAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "slaDueAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentUid",
+        "studentName",
+        "parentUid",
+        "parentName",
+        "teacherUid",
+        "teacherName",
+        "grade",
+        "courseTitle",
+        "enrollmentId",
+        "currentWeek",
+        "masteryScore",
+        "completionRate",
+        "milestones",
+        "checkins",
+        "parentAckAtIso",
+        "slaDueAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KnowledgeProposal": {
+      "title": "KnowledgeProposal",
+      "description": "Central Knowledge Hub proposal submitted by any of the 5 roles and AI-routed to the responsible owner with SLA tracking.",
+      "type": "object",
+      "properties": {
+        "proposalCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "submitterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "submitterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "submitterRole": {
+          "type": "string",
+          "enum": ["applicant", "student", "parent", "teacher", "admin"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["webapp", "pedagogy", "schedule_tuition", "care_ops"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 1000
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["P1", "P2", "P3"]
+        },
+        "ownerRole": {
+          "type": "string",
+          "enum": ["admin", "teacher", "coordinator"]
+        },
+        "assigneeUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assigneeName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "aiRationale": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "slaDueAtIso": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "triaged", "in_progress", "resolved", "verified"]
+        },
+        "resolutionNote": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "satisfactionRating": {
+          "type": "integer"
+        },
+        "comments": {
+          "type": "array",
+          "description": "Bounded list of up to 20 2-way resolution notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "proposalCode",
+        "submitterUid",
+        "submitterName",
+        "submitterRole",
+        "category",
+        "title",
+        "description",
+        "priority",
+        "ownerRole",
+        "assigneeUid",
+        "assigneeName",
+        "aiRationale",
+        "slaDueAtIso",
+        "status",
+        "resolutionNote",
+        "satisfactionRating",
+        "comments",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only operational audit record capturing who did what and when.",
+      "type": "object",
+      "properties": {
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["applicant", "student", "parent", "teacher", "admin"]
+        },
+        "actionType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "targetCollection": {
+          "type": "string",
+          "enum": ["users", "enrollments", "roadmaps", "knowledge_proposals"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260
+        },
+        "previousState": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "nextState": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "actionType",
+        "targetCollection",
+        "targetId",
+        "summary",
+        "previousState",
+        "nextState",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin registry for RBAC lookups."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles containing role assignment and linked student IDs."
+    },
+    "/enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/EnrollmentRecord" },
+      "description": "Admissions and assessment pipeline tickets linking applicants to teachers and roadmaps."
+    },
+    "/roadmaps/{roadmapId}": {
+      "schema": { "$ref": "#/entities/LearningRoadmap" },
+      "description": "Shared 2-way student learning roadmaps visible to student, parent, assigned teacher, and admin."
+    },
+    "/knowledge_proposals/{proposalId}": {
+      "schema": { "$ref": "#/entities/KnowledgeProposal" },
+      "description": "Central Knowledge Hub proposals from all 5 roles with AI routing, SLA deadlines, and closed-loop verification."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only operational audit trail."
+    }
+  }
+}
