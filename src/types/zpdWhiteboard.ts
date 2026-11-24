@@ -2,7 +2,18 @@ import type { StudentZpdState, ZpdClassroomStudent, ZpdZone } from '../data/zpdC
 
 export type ClassroomRole = 'teacher' | 'student' | 'parent' | 'principal';
 
-export type WhiteboardTool = 'pen' | 'highlighter' | 'arrow';
+export type WhiteboardTool =
+  | 'pen'
+  | 'highlighter'
+  | 'line'
+  | 'arrow'
+  | 'rect'
+  | 'circle'
+  | 'triangle'
+  | 'angle'
+  | 'eraser';
+
+export type WhiteboardGridStyle = 'dots' | 'grid' | 'axes' | 'blank';
 
 export interface WhiteboardPoint {
   x: number; // Normalized 0..1
@@ -14,6 +25,7 @@ export interface WhiteboardStroke {
   tool: WhiteboardTool;
   color: string;
   width: number;
+  dashed?: boolean;
   points: WhiteboardPoint[];
   authorRole: 'teacher' | 'student';
   authorName: string;
@@ -26,14 +38,28 @@ export interface WhiteboardNote {
   y: number; // Normalized 0..1
   text: string;
   color: string;
+  fontSize?: number;
   authorRole: 'teacher' | 'student';
   authorName: string;
   createdAt: number;
 }
 
+export interface WhiteboardPage {
+  id: string;
+  title: string;
+  backgroundImageUrl?: string;
+  gridStyle: WhiteboardGridStyle;
+  strokes: WhiteboardStroke[];
+  notes: WhiteboardNote[];
+}
+
 export interface BoardWhiteboardData {
   strokes: WhiteboardStroke[];
   notes: WhiteboardNote[];
+  activePageIndex?: number;
+  gridStyle?: WhiteboardGridStyle;
+  backgroundImageUrl?: string;
+  pages?: WhiteboardPage[];
 }
 
 export type DistributionTargetBoardId =
@@ -85,6 +111,7 @@ export interface MediaQuestionItem {
   imageDataUrl?: string;
   audioDataUrl?: string;
   status: 'pending' | 'presenting_private' | 'presenting_class' | 'presenting_shared' | 'resolved';
+  readByTeacher?: boolean;
   teacherFeedback?: string;
   createdAt: string;
   resolvedAt?: string;
@@ -93,6 +120,7 @@ export interface MediaQuestionItem {
 export interface ClassEnrollmentRequest {
   id: string;
   studentName: string;
+  studentEmail?: string;
   grade: string;
   preferredTeacher: string;
   topicStuck: string;
@@ -115,6 +143,8 @@ export interface StudentSessionReport {
   computeEnginePassed: boolean;
   teacherWarmNote: string;
   nextPracticeSuggestion: string;
+  boardSnapshotUrl?: string;
+  boardSnapshotTitle?: string;
   updatedAt: string;
 }
 
@@ -274,13 +304,30 @@ export function createInitialParentReports(
   return reports;
 }
 
-export function createEmptyWhiteboards(): Record<string, BoardWhiteboardData> {
+export function createEmptyPage(index = 1, title?: string): WhiteboardPage {
   return {
-    'board-1': { strokes: [], notes: [] },
-    'board-2': { strokes: [], notes: [] },
-    'board-3': { strokes: [], notes: [] },
-    'board-4': { strokes: [], notes: [] },
-    bridge: { strokes: [], notes: [] },
+    id: `pg-${index}-${Math.random().toString(36).slice(2, 6)}`,
+    title: title || `Trang ${index}`,
+    gridStyle: 'dots',
+    strokes: [],
+    notes: [],
+  };
+}
+
+export function createEmptyWhiteboards(): Record<string, BoardWhiteboardData> {
+  const mk = (): BoardWhiteboardData => ({
+    strokes: [],
+    notes: [],
+    activePageIndex: 0,
+    gridStyle: 'dots',
+    pages: [{ id: 'pg-1', title: 'Trang 1 · Bảng chính', gridStyle: 'dots', strokes: [], notes: [] }],
+  });
+  return {
+    'board-1': mk(),
+    'board-2': mk(),
+    'board-3': mk(),
+    'board-4': mk(),
+    bridge: mk(),
   };
 }
 
@@ -378,6 +425,21 @@ export type ClientWsEvent =
         studentId: string;
         teacherWarmNote: string;
         nextPracticeSuggestion: string;
+        boardSnapshotUrl?: string;
+        boardSnapshotTitle?: string;
+      };
+    }
+  | {
+      type: 'question:mark_read';
+      payload: {
+        questionId: string;
+      };
+    }
+  | {
+      type: 'whiteboard:replace_board';
+      payload: {
+        boardId: string;
+        board: BoardWhiteboardData;
       };
     }
   | {

@@ -415,7 +415,19 @@
         },
         "targetCollection": {
           "type": "string",
-          "enum": ["users", "enrollments", "roadmaps", "knowledge_proposals", "site_cms", "zpd_sessions", "zpd_class_requests"]
+          "enum": [
+            "users",
+            "enrollments",
+            "roadmaps",
+            "knowledge_proposals",
+            "site_cms",
+            "zpd_sessions",
+            "zpd_class_requests",
+            "teachers_roster",
+            "students_roster",
+            "study_groups",
+            "class_schedules"
+          ]
         },
         "targetId": {
           "type": "string",
@@ -597,6 +609,136 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TeacherRoster": {
+      "title": "TeacherRoster",
+      "description": "Verified TKS teacher profile linked by Gmail for class scheduling and ZPD live classroom hosting.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phoneMasked": { "type": "string", "maxLength": 32 },
+        "specialties": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "gradesTaught": { "type": "array", "description": "Up to 10 grades taught by this teacher." },
+        "bio": { "type": "string", "maxLength": 320 },
+        "status": { "type": "string", "enum": ["active", "paused"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fullName",
+        "email",
+        "phoneMasked",
+        "specialties",
+        "gradesTaught",
+        "bio",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentRoster": {
+      "title": "StudentRoster",
+      "description": "Enrolled TKS student profile authenticated via personal or parent-guardian Gmail.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "studentEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "emailOwnerType": { "type": "string", "enum": ["student", "parent_guardian"] },
+        "grade": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "parentName": { "type": "string", "maxLength": 80 },
+        "phoneMasked": { "type": "string", "maxLength": 32 },
+        "zpdLevel": { "type": "string", "enum": ["independent", "in_zpd", "stuck"] },
+        "groupIds": { "type": "array", "description": "Up to 10 assigned study group IDs." },
+        "status": { "type": "string", "enum": ["active", "trial", "paused"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fullName",
+        "studentEmail",
+        "emailOwnerType",
+        "grade",
+        "parentName",
+        "phoneMasked",
+        "zpdLevel",
+        "groupIds",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudyGroup": {
+      "title": "StudyGroup",
+      "description": "Multi-grade ZPD or grade-cohort study group assigning a lead teacher, enrolled students, and a ZPD classroom room ID.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["multi_grade_zpd", "grade_cohort", "coaching_1on1"] },
+        "grades": { "type": "array", "description": "Up to 10 grade labels in this group." },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "teacherEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "studentIds": { "type": "array", "description": "Up to 30 student roster IDs." },
+        "studentEmails": { "type": "array", "description": "Up to 30 normalized student/guardian Gmail addresses." },
+        "roomId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "weeklyPattern": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "mode",
+        "grades",
+        "teacherId",
+        "teacherName",
+        "teacherEmail",
+        "studentIds",
+        "studentEmails",
+        "roomId",
+        "weeklyPattern",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassSchedule": {
+      "title": "ClassSchedule",
+      "description": "Scheduled live class session with automated 10-minute advance reminder tracking for teacher and students.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "roomId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "teacherEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "participantEmails": { "type": "array", "description": "Up to 35 Gmail addresses for teacher and students." },
+        "startAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "endAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["scheduled", "live", "completed", "cancelled"] },
+        "reminder10mSent": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupId",
+        "groupName",
+        "title",
+        "roomId",
+        "teacherName",
+        "teacherEmail",
+        "participantEmails",
+        "startAtIso",
+        "endAtIso",
+        "status",
+        "reminder10mSent",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -635,6 +777,22 @@
     "/zpd_class_requests/{requestId}": {
       "schema": { "$ref": "#/entities/ZpdClassRequest" },
       "description": "Live ZPD classroom registration proposals managed by students, teachers, and the principal."
+    },
+    "/teachers_roster/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherRoster" },
+      "description": "Managed teacher directory with Gmail accounts and subject specialties."
+    },
+    "/students_roster/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentRoster" },
+      "description": "Managed student directory authenticated via personal or parent-guardian Gmail."
+    },
+    "/study_groups/{groupId}": {
+      "schema": { "$ref": "#/entities/StudyGroup" },
+      "description": "Multi-grade ZPD and grade-cohort study groups."
+    },
+    "/class_schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/ClassSchedule" },
+      "description": "Scheduled live online sessions with automated 10-minute reminder tracking."
     }
   }
 }

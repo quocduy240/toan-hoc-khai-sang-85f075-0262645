@@ -201,7 +201,19 @@ service cloud.firestore {
         isValidString(data.actorName, 1, 80) &&
         isValidRole(data.actorRole) &&
         isValidString(data.actionType, 2, 60) &&
-        data.targetCollection in ['users', 'enrollments', 'roadmaps', 'knowledge_proposals', 'site_cms', 'zpd_sessions', 'zpd_class_requests'] &&
+        data.targetCollection in [
+          'users',
+          'enrollments',
+          'roadmaps',
+          'knowledge_proposals',
+          'site_cms',
+          'zpd_sessions',
+          'zpd_class_requests',
+          'teachers_roster',
+          'students_roster',
+          'study_groups',
+          'class_schedules'
+        ] &&
         isValidId(data.targetId) &&
         isValidString(data.summary, 3, 260) &&
         isValidString(data.previousState, 0, 80) &&
@@ -296,6 +308,105 @@ service cloud.firestore {
         data.assignedBoardId in ['board-1', 'board-2', 'board-3', 'board-4'] &&
         data.status in ['pending', 'approved', 'assigned_room'] &&
         isValidString(data.principalNote, 0, 240) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherRoster(data) {
+      return data.keys().hasAll([
+          'fullName', 'email', 'phoneMasked', 'specialties', 'gradesTaught',
+          'bio', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'fullName', 'email', 'phoneMasked', 'specialties', 'gradesTaught',
+          'bio', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.fullName, 2, 80) &&
+        isValidString(data.email, 5, 160) &&
+        isValidString(data.phoneMasked, 0, 32) &&
+        isValidString(data.specialties, 2, 160) &&
+        isBoundedStringList(data.gradesTaught, 10) &&
+        isValidString(data.bio, 0, 320) &&
+        data.status in ['active', 'paused'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentRoster(data) {
+      return data.keys().hasAll([
+          'fullName', 'studentEmail', 'emailOwnerType', 'grade', 'parentName',
+          'phoneMasked', 'zpdLevel', 'groupIds', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'fullName', 'studentEmail', 'emailOwnerType', 'grade', 'parentName',
+          'phoneMasked', 'zpdLevel', 'groupIds', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.fullName, 2, 80) &&
+        isValidString(data.studentEmail, 5, 160) &&
+        data.emailOwnerType in ['student', 'parent_guardian'] &&
+        isValidString(data.grade, 2, 32) &&
+        isValidString(data.parentName, 0, 80) &&
+        isValidString(data.phoneMasked, 0, 32) &&
+        data.zpdLevel in ['independent', 'in_zpd', 'stuck'] &&
+        isBoundedStringList(data.groupIds, 10) &&
+        data.status in ['active', 'trial', 'paused'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudyGroup(data) {
+      return data.keys().hasAll([
+          'name', 'mode', 'grades', 'teacherId', 'teacherName', 'teacherEmail',
+          'studentIds', 'studentEmails', 'roomId', 'weeklyPattern', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'mode', 'grades', 'teacherId', 'teacherName', 'teacherEmail',
+          'studentIds', 'studentEmails', 'roomId', 'weeklyPattern', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 2, 120) &&
+        data.mode in ['multi_grade_zpd', 'grade_cohort', 'coaching_1on1'] &&
+        isBoundedStringList(data.grades, 10) &&
+        isValidId(data.teacherId) &&
+        isValidString(data.teacherName, 2, 80) &&
+        isValidString(data.teacherEmail, 5, 160) &&
+        isBoundedStringList(data.studentIds, 30) &&
+        isBoundedStringList(data.studentEmails, 30) &&
+        isValidId(data.roomId) &&
+        data.roomId.size() >= 2 &&
+        data.roomId.size() <= 64 &&
+        isValidString(data.weeklyPattern, 2, 120) &&
+        data.status in ['active', 'archived'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClassSchedule(data) {
+      return data.keys().hasAll([
+          'groupId', 'groupName', 'title', 'roomId', 'teacherName', 'teacherEmail',
+          'participantEmails', 'startAtIso', 'endAtIso', 'status', 'reminder10mSent',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'groupId', 'groupName', 'title', 'roomId', 'teacherName', 'teacherEmail',
+          'participantEmails', 'startAtIso', 'endAtIso', 'status', 'reminder10mSent',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.groupId) &&
+        isValidString(data.groupName, 2, 120) &&
+        isValidString(data.title, 2, 160) &&
+        isValidId(data.roomId) &&
+        data.roomId.size() >= 2 &&
+        data.roomId.size() <= 64 &&
+        isValidString(data.teacherName, 2, 80) &&
+        isValidString(data.teacherEmail, 5, 160) &&
+        isBoundedStringList(data.participantEmails, 35) &&
+        isValidString(data.startAtIso, 10, 40) &&
+        isValidString(data.endAtIso, 10, 40) &&
+        data.status in ['scheduled', 'live', 'completed', 'cancelled'] &&
+        data.reminder10mSent is bool &&
+        isValidString(data.notes, 0, 300) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -596,6 +707,117 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
       allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // 14. Managed Teachers Roster (Gmail-linked faculty)
+    match /teachers_roster/{teacherId} {
+      allow get: if isVerifiedUser() && isValidId(teacherId) && (
+        existing().email == request.auth.token.email || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.email == request.auth.token.email || isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(teacherId) &&
+        isValidTeacherRoster(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(teacherId) &&
+        isValidTeacherRoster(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(teacherId) && isAdmin();
+    }
+
+    // 15. Managed Students Roster (Strict Gmail PII Isolation)
+    match /students_roster/{studentId} {
+      allow get: if isVerifiedUser() && isValidId(studentId) && (
+        existing().studentEmail == request.auth.token.email || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.studentEmail == request.auth.token.email || isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(studentId) &&
+        isValidStudentRoster(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (incoming().studentEmail == request.auth.token.email && incoming().status in ['active', 'trial'])
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(studentId) &&
+        isValidStudentRoster(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // 16. Study Groups (Multi-grade ZPD & Grade Cohorts)
+    match /study_groups/{groupId} {
+      allow get: if isVerifiedUser() && isValidId(groupId) && (
+        existing().teacherEmail == request.auth.token.email ||
+        request.auth.token.email in existing().studentEmails ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.teacherEmail == request.auth.token.email ||
+        request.auth.token.email in resource.data.studentEmails ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(groupId) &&
+        isValidStudyGroup(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(groupId) &&
+        isValidStudyGroup(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(groupId) && isAdmin();
+    }
+
+    // 17. Class Schedules & 10-Minute Advance Reminders
+    match /class_schedules/{scheduleId} {
+      allow get: if isVerifiedUser() && isValidId(scheduleId) && (
+        existing().teacherEmail == request.auth.token.email ||
+        request.auth.token.email in existing().participantEmails ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.teacherEmail == request.auth.token.email ||
+        request.auth.token.email in resource.data.participantEmails ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(scheduleId) &&
+        isValidClassSchedule(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(scheduleId) &&
+        isValidClassSchedule(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().teacherEmail == request.auth.token.email &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'reminder10mSent', 'notes', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(scheduleId) && isAdmin();
     }
   }
 }

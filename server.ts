@@ -25,11 +25,19 @@ import {
   type ServerWsEvent,
   type SharedClassroomState,
   type TeacherAudioTargetScope,
+  type WhiteboardGridStyle,
   type WhiteboardNote,
+  type WhiteboardPage,
   type WhiteboardStroke,
+  type WhiteboardTool,
   type ZpdDistributionMap,
   type ZpdDistributionRule,
 } from './src/types/zpdWhiteboard.ts';
+import {
+  createInitialAcademySnapshot,
+  type AcademySnapshot,
+  type ClassScheduleItem,
+} from './src/types/academy.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2332,6 +2340,19 @@ function sanitizeDistributionRule(
   };
 }
 
+const ALLOWED_WB_TOOLS = new Set<WhiteboardTool>([
+  'pen',
+  'highlighter',
+  'line',
+  'arrow',
+  'rect',
+  'circle',
+  'triangle',
+  'angle',
+  'eraser',
+]);
+const ALLOWED_GRID_STYLES = new Set<WhiteboardGridStyle>(['dots', 'grid', 'axes', 'blank']);
+
 function sanitizeStroke(
   raw: unknown,
   authorRole: 'teacher' | 'student',
@@ -2340,14 +2361,18 @@ function sanitizeStroke(
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as Record<string, unknown>;
   const id = cleanText(s.id, 64) || `stk-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const tool = s.tool === 'highlighter' || s.tool === 'arrow' ? s.tool : 'pen';
+  const tool: WhiteboardTool =
+    typeof s.tool === 'string' && ALLOWED_WB_TOOLS.has(s.tool as WhiteboardTool)
+      ? (s.tool as WhiteboardTool)
+      : 'pen';
   const color = /^#[0-9A-Fa-f]{6}$/.test(String(s.color || '')) ? String(s.color) : '#0F2D52';
   const widthNum = Number(s.width);
-  const width = Number.isFinite(widthNum) ? Math.min(18, Math.max(1.5, widthNum)) : 2.5;
+  const width = Number.isFinite(widthNum) ? Math.min(20, Math.max(1.5, widthNum)) : 2.5;
+  const dashed = Boolean(s.dashed);
   if (!Array.isArray(s.points) || s.points.length < 2) return null;
 
   const points = s.points
-    .slice(0, 220)
+    .slice(0, 260)
     .map((pt) => {
       const p = (pt && typeof pt === 'object' ? pt : {}) as Record<string, unknown>;
       const x = Number(p.x);
@@ -2366,6 +2391,7 @@ function sanitizeStroke(
     tool,
     color,
     width,
+    dashed,
     points,
     authorRole,
     authorName: cleanText(authorName, 60) || (authorRole === 'teacher' ? 'Giáo viên' : 'Học sinh'),
@@ -2380,21 +2406,105 @@ function sanitizeNote(
 ): WhiteboardNote | null {
   if (!raw || typeof raw !== 'object') return null;
   const n = raw as Record<string, unknown>;
-  const text = cleanText(n.text, 120);
+  const text = cleanText(n.text, 180);
   if (!text) return null;
   const id = cleanText(n.id, 64) || `note-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const color = /^#[0-9A-Fa-f]{6}$/.test(String(n.color || '')) ? String(n.color) : '#0F2D52';
   const x = Number(n.x);
   const y = Number(n.y);
+  const fsRaw = Number(n.fontSize);
+  const fontSize = Number.isFinite(fsRaw) ? Math.max(11, Math.min(28, Math.round(fsRaw))) : 13;
   return {
     id,
-    x: Number.isFinite(x) ? Math.max(0.03, Math.min(0.92, Math.round(x * 10000) / 10000)) : 0.1,
-    y: Number.isFinite(y) ? Math.max(0.06, Math.min(0.9, Math.round(y * 10000) / 10000)) : 0.15,
+    x: Number.isFinite(x) ? Math.max(0.02, Math.min(0.94, Math.round(x * 10000) / 10000)) : 0.1,
+    y: Number.isFinite(y) ? Math.max(0.05, Math.min(0.92, Math.round(y * 10000) / 10000)) : 0.15,
     text,
     color,
+    fontSize,
     authorRole,
     authorName: cleanText(authorName, 60) || (authorRole === 'teacher' ? 'Giáo viên' : 'Học sinh'),
     createdAt: Number(n.createdAt) || Date.now(),
+  };
+}
+
+function sanitizeBoardData(
+  raw: unknown,
+  authorRole: 'teacher' | 'student',
+  authorName: string
+): BoardWhiteboardData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const b = raw as Record<string, unknown>;
+  const rawPages = Array.isArray(b.pages) ? b.pages.slice(0, 12) : [];
+  const pages: WhiteboardPage[] = rawPages.map((rp, idx) => {
+    const p = (rp && typeof rp === 'object' ? rp : {}) as Record<string, unknown>;
+    const pStrokes = Array.isArray(p.strokes)
+      ? p.strokes
+          .slice(-150)
+          .map((s) => sanitizeStroke(s, authorRole, authorName))
+          .filter((x): x is WhiteboardStroke => x !== null)
+      : [];
+    const pNotes = Array.isArray(p.notes)
+      ? p.notes
+          .slice(-30)
+          .map((n) => sanitizeNote(n, authorRole, authorName))
+          .filter((x): x is WhiteboardNote => x !== null)
+      : [];
+    const gridStyle: WhiteboardGridStyle =
+      typeof p.gridStyle === 'string' && ALLOWED_GRID_STYLES.has(p.gridStyle as WhiteboardGridStyle)
+        ? (p.gridStyle as WhiteboardGridStyle)
+        : 'dots';
+    return {
+      id: cleanText(p.id, 48) || `pg-${idx + 1}`,
+      title: cleanText(p.title, 80) || `Trang ${idx + 1}`,
+      backgroundImageUrl: sanitizeDataUrl(p.backgroundImageUrl, 'data:image/', 950_000),
+      gridStyle,
+      strokes: pStrokes,
+      notes: pNotes,
+    };
+  });
+
+  const activeIdxRaw = Number(b.activePageIndex);
+  const activePageIndex =
+    pages.length > 0 && Number.isFinite(activeIdxRaw)
+      ? Math.max(0, Math.min(pages.length - 1, Math.round(activeIdxRaw)))
+      : 0;
+
+  if (pages.length > 0) {
+    const active = pages[activePageIndex];
+    return {
+      strokes: active.strokes,
+      notes: active.notes,
+      activePageIndex,
+      gridStyle: active.gridStyle,
+      backgroundImageUrl: active.backgroundImageUrl,
+      pages,
+    };
+  }
+
+  const strokes = Array.isArray(b.strokes)
+    ? b.strokes
+        .slice(-150)
+        .map((s) => sanitizeStroke(s, authorRole, authorName))
+        .filter((x): x is WhiteboardStroke => x !== null)
+    : [];
+  const notes = Array.isArray(b.notes)
+    ? b.notes
+        .slice(-30)
+        .map((n) => sanitizeNote(n, authorRole, authorName))
+        .filter((x): x is WhiteboardNote => x !== null)
+    : [];
+  const gridStyle: WhiteboardGridStyle =
+    typeof b.gridStyle === 'string' && ALLOWED_GRID_STYLES.has(b.gridStyle as WhiteboardGridStyle)
+      ? (b.gridStyle as WhiteboardGridStyle)
+      : 'dots';
+  const backgroundImageUrl = sanitizeDataUrl(b.backgroundImageUrl, 'data:image/', 950_000);
+  return {
+    strokes,
+    notes,
+    activePageIndex: 0,
+    gridStyle,
+    backgroundImageUrl,
+    pages: [{ id: 'pg-1', title: 'Trang 1 · Bảng chính', gridStyle, backgroundImageUrl, strokes, notes }],
   };
 }
 
@@ -2410,6 +2520,162 @@ function broadcastToRoom(room: ZpdRoomRuntime, event: ServerWsEvent) {
 function getRoomPeers(room: ZpdRoomRuntime): ClassroomPeer[] {
   return Array.from(room.connections.values()).map((c) => c.peer);
 }
+
+// ============================================================================
+// ACADEMY ROSTER (TEACHERS, STUDENTS, STUDY GROUPS) & 10-MIN REMINDER SCHEDULER
+// ============================================================================
+
+let academyState: AcademySnapshot = createInitialAcademySnapshot();
+
+app.get('/api/academy', (_req: Request, res: Response) => {
+  res.json(academyState);
+});
+
+app.put('/api/academy', (req: Request, res: Response) => {
+  const body = req.body as Partial<AcademySnapshot> | null;
+  if (!body || typeof body !== 'object') {
+    res.status(400).json({ error: 'Dữ liệu học vụ không hợp lệ.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  academyState = {
+    teachers: Array.isArray(body.teachers) ? body.teachers.slice(0, 60) : academyState.teachers,
+    students: Array.isArray(body.students) ? body.students.slice(0, 200) : academyState.students,
+    groups: Array.isArray(body.groups) ? body.groups.slice(0, 80) : academyState.groups,
+    schedules: Array.isArray(body.schedules) ? body.schedules.slice(0, 120) : academyState.schedules,
+    updatedAt: nowIso,
+  };
+  res.json(academyState);
+});
+
+async function send10MinScheduleReminderEmail(schedule: ClassScheduleItem): Promise<{
+  sent: boolean;
+  notice: string;
+}> {
+  const resendApiKey = process.env.RESEND_API_KEY?.trim() || '';
+  const fromEmail =
+    process.env.RESEND_FROM_EMAIL?.trim() || 'Toán Học Khai Sáng <onboarding@resend.dev>';
+  const recipients = Array.from(
+    new Set(
+      [schedule.teacherEmail, ...schedule.participantEmails]
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    )
+  ).slice(0, 25);
+
+  if (recipients.length === 0) {
+    return { sent: false, notice: 'Chưa có địa chỉ Gmail hợp lệ trong buổi học.' };
+  }
+  if (!resendApiKey) {
+    return {
+      sent: false,
+      notice: `Đã đánh dấu nhắc 10 phút trên hệ thống (${recipients.length} Gmail). Cấu hình RESEND_API_KEY để gửi email thật.`,
+    };
+  }
+
+  try {
+    const startStr = new Date(schedule.startAtIso).toLocaleString('vi-VN');
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: recipients,
+        subject: `[Nhắc học 10 phút] ${schedule.title} — Toán Học Khai Sáng`,
+        html: `<div style="font-family:sans-serif;color:#0F2D52;line-height:1.6">
+          <h2 style="color:#0F2D52">Còn 10 phút nữa tới giờ vào lớp — Toán Học Khai Sáng</h2>
+          <p><strong>Buổi học:</strong> ${schedule.title}</p>
+          <p><strong>Nhóm học:</strong> ${schedule.groupName}</p>
+          <p><strong>Giáo viên phụ trách:</strong> ${schedule.teacherName}</p>
+          <p><strong>Thời gian bắt đầu:</strong> ${startStr}</p>
+          <p><strong>Mã phòng ZPD:</strong> <code>${schedule.roomId}</code></p>
+          <p><a href="${OFFICIAL_ORIGIN}/#zpd" style="display:inline-block;padding:10px 18px;background:#C8102E;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold">Vào Phòng Học Trực Tuyến Ngay</a></p>
+          <p style="font-size:12px;color:#64748B">Toán Học Khai Sáng (${OFFICIAL_DOMAIN}) — ${OFFICIAL_SLOGAN} · ${OFFICIAL_PHILOSOPHY}</p>
+        </div>`,
+      }),
+    });
+    if (!resp.ok) {
+      return { sent: false, notice: `Resend trả mã ${resp.status}; nhắc trên web vẫn hoạt động.` };
+    }
+    return { sent: true, notice: `Đã gửi email nhắc 10 phút tới ${recipients.length} Gmail.` };
+  } catch {
+    return { sent: false, notice: 'Mạng tạm gián đoạn khi gọi Resend; nhắc trên web vẫn hoạt động.' };
+  }
+}
+
+async function runDueScheduleReminders(targetScheduleId?: string) {
+  const now = Date.now();
+  const emailResults: Array<{ scheduleId: string; sent: boolean; notice: string }> = [];
+  let triggeredCount = 0;
+
+  for (const sch of academyState.schedules) {
+    if (sch.status === 'cancelled' || sch.status === 'completed') continue;
+    const diffMs = new Date(sch.startAtIso).getTime() - now;
+    const isWithin10MinWindow = diffMs <= 10 * 60 * 1000 && diffMs >= -5 * 60 * 1000;
+    const isExplicit = Boolean(targetScheduleId && sch.id === targetScheduleId);
+
+    if ((isWithin10MinWindow && !sch.reminder10mSent) || isExplicit) {
+      sch.reminder10mSent = true;
+      sch.updatedAt = new Date().toISOString();
+      triggeredCount += 1;
+      const result = await send10MinScheduleReminderEmail(sch);
+      emailResults.push({ scheduleId: sch.id, ...result });
+    }
+  }
+
+  return {
+    checkedCount: academyState.schedules.length,
+    triggeredCount,
+    emailResults,
+  };
+}
+
+app.post('/api/academy/reminders/check', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as { scheduleId?: string };
+  const result = await runDueScheduleReminders(
+    typeof body.scheduleId === 'string' ? cleanText(body.scheduleId, 64) : undefined
+  );
+  res.json(result);
+});
+
+app.get('/api/academy/schedules/:scheduleId/ics', (req: Request, res: Response) => {
+  const sch = academyState.schedules.find((s) => s.id === req.params.scheduleId);
+  if (!sch) {
+    res.status(404).send('Schedule not found');
+    return;
+  }
+  const fmt = (iso: string) =>
+    new Date(iso)
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d{3}Z$/, 'Z');
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Toan Hoc Khai Sang//ZPD Schedule//VI',
+    'BEGIN:VEVENT',
+    `UID:${sch.id}@toankhaisang.app`,
+    `DTSTAMP:${fmt(new Date().toISOString())}`,
+    `DTSTART:${fmt(sch.startAtIso)}`,
+    `DTEND:${fmt(sch.endAtIso)}`,
+    `SUMMARY:[TKS] ${sch.title}`,
+    `LOCATION:${OFFICIAL_ORIGIN}/#zpd`,
+    `DESCRIPTION:Nhom: ${sch.groupName} | GV: ${sch.teacherName} | Phong: ${sch.roomId}`,
+    'BEGIN:VALARM',
+    'TRIGGER:-PT10M',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:Con 10 phut vao lop ${sch.title}`,
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+  res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="lich-hoc-tks-${sch.roomId}.ics"`);
+  res.send(ics);
+});
 
 app.get('/api/zpd/rooms/:roomId', (req: Request, res: Response) => {
   const room = getOrCreateZpdRoom(req.params.roomId);
@@ -2441,7 +2707,7 @@ async function startServer() {
   }
 
   const httpServer = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
 
   httpServer.on('upgrade', (request, socket, head) => {
     const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
@@ -3024,12 +3290,33 @@ async function startServer() {
           break;
         }
 
+        case 'question:mark_read': {
+          if (conn.peer.role !== 'teacher') return;
+          const qId = cleanText(msg.payload?.questionId, 64);
+          if (!qId) return;
+          room.state.mediaQuestions = room.state.mediaQuestions.map((q) =>
+            q.id === qId ? { ...q, readByTeacher: true } : q
+          );
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'questions:updated',
+            payload: {
+              version: room.state.version,
+              mediaQuestions: room.state.mediaQuestions,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
         case 'report:update': {
           if (conn.peer.role !== 'teacher' && conn.peer.role !== 'principal') return;
           const studentId = cleanText(msg.payload?.studentId, 40);
           const existing = room.state.parentReports[studentId];
           if (!existing) return;
           const stu = room.state.students.find((s) => s.id === studentId);
+          const snapUrl = sanitizeDataUrl(msg.payload?.boardSnapshotUrl, 'data:image/', 950_000);
           room.state.parentReports = {
             ...room.state.parentReports,
             [studentId]: {
@@ -3041,6 +3328,9 @@ async function startServer() {
               nextPracticeSuggestion:
                 cleanText(msg.payload?.nextPracticeSuggestion, 320) ||
                 existing.nextPracticeSuggestion,
+              boardSnapshotUrl: snapUrl ?? existing.boardSnapshotUrl,
+              boardSnapshotTitle:
+                cleanText(msg.payload?.boardSnapshotTitle, 100) || existing.boardSnapshotTitle,
               updatedAt: nowIso,
             },
           };
@@ -3051,6 +3341,36 @@ async function startServer() {
             payload: {
               version: room.state.version,
               parentReports: room.state.parentReports,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'whiteboard:replace_board': {
+          if (conn.peer.role === 'parent' || conn.peer.role === 'principal') return;
+          const boardId = cleanText(msg.payload?.boardId, 24);
+          if (!ALLOWED_BOARD_IDS.has(boardId)) return;
+          if (conn.peer.role === 'student') {
+            const stu = room.state.students.find((s) => s.id === conn.peer.studentId);
+            const zpdLvl = stu?.zpdState || conn.peer.zpdLevel || 'in_zpd';
+            if (!room.state.zpdDistribution[zpdLvl]?.allowStudentDraw) return;
+          }
+          const sanitized = sanitizeBoardData(
+            msg.payload?.board,
+            conn.peer.role,
+            conn.peer.displayName
+          );
+          if (!sanitized) return;
+          room.state.boardWhiteboards[boardId] = sanitized;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'whiteboard:board_replaced',
+            payload: {
+              version: room.state.version,
+              boardId,
+              board: sanitized,
               updatedAt: nowIso,
             },
           });
@@ -3236,6 +3556,12 @@ async function startServer() {
       });
     });
   });
+
+  // Automatic 60-second 10-minute advance reminder email scanner (Resend)
+  const reminderInterval = setInterval(() => {
+    void runDueScheduleReminders();
+  }, 60_000);
+  reminderInterval.unref?.();
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Toán Học Khai Sáng server + ZPD WebSocket running on http://0.0.0.0:${PORT}`);
