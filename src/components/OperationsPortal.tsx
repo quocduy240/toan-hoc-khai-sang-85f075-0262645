@@ -1339,9 +1339,14 @@ export function OperationsPortal({
   async function handleProposalAction(
     prop: KnowledgeProposalRecord,
     mode: 'progress' | 'resolve' | 'verify' | 'comment',
-    resolutionNoteOverride?: string
-  ) {
-    if (!profile) return;
+    resolutionNoteOverride?: string,
+    commentTextOverride?: string
+  ): Promise<boolean> {
+    if (!profile) return false;
+    const effectiveCommentText = commentTextOverride ?? commentDrafts[prop.id];
+    if (mode === 'comment' && !(effectiveCommentText || '').trim()) {
+      return false;
+    }
     setBusyAction(`prop-${prop.id}-${mode}`);
     try {
       await updateProposalActionAndAudit({
@@ -1351,15 +1356,25 @@ export function OperationsPortal({
         proposal: prop,
         mode,
         resolutionNote: resolutionNoteOverride ?? resolutionDrafts[prop.id],
-        commentText: commentDrafts[prop.id],
+        commentText: effectiveCommentText,
         satisfactionRating: ratingDrafts[prop.id] || 5,
       });
       if (mode === 'comment') {
-        setCommentDrafts((prev) => ({ ...prev, [prop.id]: '' }));
+        if (commentTextOverride === undefined) {
+          setCommentDrafts((prev) => ({ ...prev, [prop.id]: '' }));
+        }
+        flashSuccess(
+          lang === 'vi'
+            ? `Đã gửi trao đổi trên ticket ${prop.proposalCode} và lưu vết kiểm toán.`
+            : `Posted comment on ticket ${prop.proposalCode} and logged to audit trail.`
+        );
+      } else {
+        flashSuccess(`Đã cập nhật đề xuất ${prop.proposalCode} và lưu vết kiểm toán.`);
       }
-      flashSuccess(`Đã cập nhật đề xuất ${prop.proposalCode} và lưu vết kiểm toán.`);
+      return true;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Không thể cập nhật đề xuất.');
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -3111,8 +3126,11 @@ export function OperationsPortal({
               missingSampleCount={missingSampleProposalCount}
               focusTicketRequest={focusTicketRequest}
               focusMentorRequest={focusMentorRequest}
-              onQuickAction={(prop, mode, resolutionNote) =>
-                handleProposalAction(prop, mode, resolutionNote)
+              onQuickAction={async (prop, mode, resolutionNote) => {
+                await handleProposalAction(prop, mode, resolutionNote);
+              }}
+              onAddComment={(prop, commentText) =>
+                handleProposalAction(prop, 'comment', undefined, commentText)
               }
               onQuickCreateProposal={handleQuickCreateProposalFromSla}
               onSupplementSampleProposals={

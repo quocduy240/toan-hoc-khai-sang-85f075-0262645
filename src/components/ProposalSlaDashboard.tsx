@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { Fragment, useState, useEffect, useMemo } from 'react';
 import {
   AlertTriangle,
   Clock,
@@ -15,17 +15,23 @@ import {
   FileText,
   X,
   ChevronDown,
+  ChevronUp,
   ListFilter,
   Plus,
   Flag,
   FileJson,
   UserCheck,
+  MessageSquare,
+  Send,
+  Lock,
+  CornerDownRight,
 } from 'lucide-react';
 import type { Lang } from '../types/app';
 import type {
   EnrollmentRecord,
   KnowledgeProposalRecord,
   LearningRoadmapRecord,
+  OpsRole,
   ProposalCategory,
   ProposalOwnerRole,
   ProposalPriority,
@@ -88,12 +94,31 @@ interface ProposalSlaDashboardProps {
     mode: 'progress' | 'resolve',
     resolutionNote?: string
   ) => Promise<void>;
+  onAddComment?: (
+    proposal: KnowledgeProposalRecord,
+    commentText: string
+  ) => Promise<boolean | void>;
   onQuickCreateProposal?: (input: QuickCreateProposalInput) => Promise<void>;
   onSupplementSampleProposals?: () => Promise<void>;
   onOpenProposalInHub: (proposal: KnowledgeProposalRecord) => void;
   onGoCreateProposal: () => void;
   onSeedSample?: () => void;
 }
+
+const COMMENT_ROLE_LABEL: Record<OpsRole, { vi: string; en: string }> = {
+  admin: { vi: 'Quản lý Vận hành', en: 'Ops Manager' },
+  teacher: { vi: 'Mentor / Giáo viên', en: 'Mentor' },
+  parent: { vi: 'Phụ huynh', en: 'Parent' },
+  student: { vi: 'Người học', en: 'Student' },
+  applicant: { vi: 'Người đăng ký', en: 'Applicant' },
+};
+
+const ROADBLOCK_QUICK_TAGS: Array<{ vi: string; en: string }> = [
+  { vi: '[Vướng mắc kỹ thuật] ', en: '[Tech Blocker] ' },
+  { vi: '[Chờ phản hồi phụ huynh] ', en: '[Waiting on Parent] ' },
+  { vi: '[Cần hỗ trợ chuyên môn] ', en: '[Needs Mentor Sync] ' },
+  { vi: '[Đề xuất điều phối SLA] ', en: '[SLA Coordination] ' },
+];
 
 const PRIORITY_SLA_HOURS: Record<ProposalPriority, number> = {
   P1: 4,
@@ -197,6 +222,7 @@ export function ProposalSlaDashboard({
   focusTicketRequest,
   focusMentorRequest,
   onQuickAction,
+  onAddComment,
   onQuickCreateProposal,
   onSupplementSampleProposals,
   onOpenProposalInHub,
@@ -212,6 +238,9 @@ export function ProposalSlaDashboard({
   const [searchScope, setSearchScope] = useState<SlaSearchScope>('all');
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [resolveNote, setResolveNote] = useState('');
+  const [expandedCommentIds, setExpandedCommentIds] = useState<Record<string, boolean>>({});
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentErrors, setCommentErrors] = useState<Record<string, string | null>>({});
   const [showQuickCreate, setShowQuickCreate] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickDesc, setQuickDesc] = useState('');
@@ -710,6 +739,58 @@ export function ProposalSlaDashboard({
     );
     setResolvingId(null);
     setResolveNote('');
+  }
+
+  function toggleCommentThread(proposalId: string) {
+    setExpandedCommentIds((prev) => ({
+      ...prev,
+      [proposalId]: !prev[proposalId],
+    }));
+    setCommentErrors((prev) => ({ ...prev, [proposalId]: null }));
+  }
+
+  function insertRoadblockTag(proposalId: string, tag: string) {
+    setCommentDrafts((prev) => {
+      const current = prev[proposalId] || '';
+      if (current.startsWith(tag)) return prev;
+      const next = `${tag}${current}`.slice(0, 400);
+      return { ...prev, [proposalId]: next };
+    });
+    setCommentErrors((prev) => ({ ...prev, [proposalId]: null }));
+  }
+
+  async function handleSubmitTicketComment(
+    prop: KnowledgeProposalRecord,
+    e?: React.FormEvent
+  ) {
+    if (e) e.preventDefault();
+    if (!onAddComment) return;
+    const trimmed = (commentDrafts[prop.id] || '').trim();
+    if (!trimmed) {
+      setCommentErrors((prev) => ({
+        ...prev,
+        [prop.id]:
+          lang === 'vi'
+            ? 'Vui lòng nhập nội dung trao đổi trước khi gửi.'
+            : 'Please enter a comment before posting.',
+      }));
+      return;
+    }
+    if (trimmed.length > 400) {
+      setCommentErrors((prev) => ({
+        ...prev,
+        [prop.id]:
+          lang === 'vi'
+            ? 'Nội dung trao đổi tối đa 400 ký tự.'
+            : 'Comments must be 400 characters or fewer.',
+      }));
+      return;
+    }
+    setCommentErrors((prev) => ({ ...prev, [prop.id]: null }));
+    const ok = await onAddComment(prop, trimmed);
+    if (ok !== false) {
+      setCommentDrafts((prev) => ({ ...prev, [prop.id]: '' }));
+    }
   }
 
   async function handleQuickCreateSubmit(e: React.FormEvent) {
@@ -2341,6 +2422,20 @@ export function ProposalSlaDashboard({
                       const p = item.proposal;
                       const stageIdx = STAGE_INDEX[p.status] ?? 1;
                       const canAct = isAdmin || p.assigneeUid === currentUserUid;
+                      const isThreadOpen = Boolean(expandedCommentIds[p.id]);
+                      const commentCount = p.comments.length;
+                      const latestComment =
+                        commentCount > 0 ? p.comments[commentCount - 1] : null;
+                      const canComment =
+                        Boolean(onAddComment) &&
+                        (isAdmin ||
+                          ((p.assigneeUid === currentUserUid ||
+                            p.submitterUid === currentUserUid) &&
+                            p.status !== 'verified' &&
+                            (p.submitterUid === currentUserUid || p.status !== 'new')));
+                      const commentDraft = commentDrafts[p.id] || '';
+                      const commentError = commentErrors[p.id] || null;
+                      const isPostingComment = busyAction === `prop-${p.id}-comment`;
                       const rowBg =
                         item.bucket === 'overdue'
                           ? 'bg-red-50/40 hover:bg-red-50/70'
@@ -2360,54 +2455,74 @@ export function ProposalSlaDashboard({
                               : 'bg-emerald-600';
 
                       return (
-                        <tr key={p.id} className={rowBg}>
-                          {/* Proposal & Routing Metadata (Zero Static Pills) */}
-                          <td className="py-3.5 px-4 align-top max-w-sm">
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500">
-                              <span className="font-bold text-[#C8102E]">{p.proposalCode}</span>
-                              <span aria-hidden="true">·</span>
-                              <span
-                                className={`font-semibold ${
-                                  p.priority === 'P1'
-                                    ? 'text-[#C8102E]'
-                                    : p.priority === 'P2'
-                                      ? 'text-amber-800'
-                                      : 'text-slate-700'
-                                }`}
-                              >
-                                {PRIORITY_LABEL_TEXT[p.priority][lang]} · {p.priority} (
-                                {item.slaTargetHours}h)
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-sans">
-                                {lang === 'vi'
-                                  ? CATEGORY_TEXT[p.category].vi
-                                  : CATEGORY_TEXT[p.category].en}
-                              </span>
-                            </div>
-                            <p className="font-semibold text-[#0B192C] mt-1 leading-snug">
-                              {p.title}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-1">
-                              <button
-                                type="button"
-                                onClick={() => setAssigneeFilter(normalizeSearchText(p.assigneeName))}
-                                title={
-                                  lang === 'vi'
-                                    ? `Lọc các ticket do ${p.assigneeName} phụ trách`
-                                    : `Filter tickets assigned to ${p.assigneeName}`
-                                }
-                                className="font-medium text-slate-700 hover:text-[#C8102E] hover:underline cursor-pointer"
-                              >
-                                {p.assigneeName}
-                              </button>{' '}
-                              ({OWNER_ROLE_TEXT[p.ownerRole][lang]}) ·{' '}
-                              {lang === 'vi' ? 'Từ: ' : 'By: '}
-                              {p.submitterName}
-                            </p>
+                        <Fragment key={p.id}>
+                          <tr className={rowBg}>
+                            {/* Proposal & Routing Metadata (Zero Static Pills) */}
+                            <td className="py-3.5 px-4 align-top max-w-sm">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500">
+                                <span className="font-bold text-[#C8102E]">{p.proposalCode}</span>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  className={`font-semibold ${
+                                    p.priority === 'P1'
+                                      ? 'text-[#C8102E]'
+                                      : p.priority === 'P2'
+                                        ? 'text-amber-800'
+                                        : 'text-slate-700'
+                                  }`}
+                                >
+                                  {PRIORITY_LABEL_TEXT[p.priority][lang]} · {p.priority} (
+                                  {item.slaTargetHours}h)
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-sans">
+                                  {lang === 'vi'
+                                    ? CATEGORY_TEXT[p.category].vi
+                                    : CATEGORY_TEXT[p.category].en}
+                                </span>
+                              </div>
+                              <p className="font-semibold text-[#0B192C] mt-1 leading-snug">
+                                {p.title}
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setAssigneeFilter(normalizeSearchText(p.assigneeName))}
+                                  title={
+                                    lang === 'vi'
+                                      ? `Lọc các ticket do ${p.assigneeName} phụ trách`
+                                      : `Filter tickets assigned to ${p.assigneeName}`
+                                  }
+                                  className="font-medium text-slate-700 hover:text-[#C8102E] hover:underline cursor-pointer"
+                                >
+                                  {p.assigneeName}
+                                </button>{' '}
+                                ({OWNER_ROLE_TEXT[p.ownerRole][lang]}) ·{' '}
+                                {lang === 'vi' ? 'Từ: ' : 'By: '}
+                                {p.submitterName}
+                              </p>
 
-                            {/* Inline Quick Resolve Input when triggered */}
-                            {resolvingId === p.id && (
+                              {latestComment && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCommentThread(p.id)}
+                                  className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-600 hover:text-[#0B192C] text-left cursor-pointer max-w-full"
+                                >
+                                  <CornerDownRight
+                                    className="w-3 h-3 text-slate-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">
+                                    <span className="font-semibold text-[#0B192C]">
+                                      {latestComment.authorName}:
+                                    </span>{' '}
+                                    {latestComment.text}
+                                  </span>
+                                </button>
+                              )}
+
+                              {/* Inline Quick Resolve Input when triggered */}
+                              {resolvingId === p.id && (
                               <div className="mt-2.5 flex items-center gap-1.5">
                                 <input
                                   type="text"
@@ -2647,6 +2762,39 @@ export function ProposalSlaDashboard({
 
                               <button
                                 type="button"
+                                aria-expanded={isThreadOpen}
+                                aria-controls={`sla-comments-${p.id}`}
+                                onClick={() => toggleCommentThread(p.id)}
+                                title={
+                                  lang === 'vi'
+                                    ? 'Mở luồng trao đổi vướng mắc cho ticket này'
+                                    : 'Toggle roadblock comment thread for this ticket'
+                                }
+                                className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                  isThreadOpen
+                                    ? 'bg-[#0B192C] border-[#0B192C] text-white'
+                                    : commentCount > 0
+                                      ? 'bg-white border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
+                                      : 'bg-white border-slate-200 text-slate-600 hover:border-[#0B192C] hover:text-[#0B192C]'
+                                }`}
+                              >
+                                <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>{lang === 'vi' ? 'Trao đổi' : 'Comments'}</span>
+                                <span
+                                  className={`font-mono text-[10px] tabular-nums px-1 py-0.5 rounded ${
+                                    isThreadOpen
+                                      ? 'bg-white/15 text-white'
+                                      : commentCount > 0
+                                        ? 'bg-slate-100 text-[#0B192C]'
+                                        : 'bg-slate-100 text-slate-500'
+                                  }`}
+                                >
+                                  {commentCount}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
                                 onClick={() => onOpenProposalInHub(p)}
                                 className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] text-[#0B192C] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                               >
@@ -2656,6 +2804,236 @@ export function ProposalSlaDashboard({
                             </div>
                           </td>
                         </tr>
+
+                        {/* Inline Expandable Roadblock Comment Thread */}
+                        {isThreadOpen && (
+                          <tr id={`sla-comments-${p.id}`} className="bg-[#F8FAFC]">
+                            <td colSpan={5} className="px-4 py-4">
+                              <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                                {/* Thread Header */}
+                                <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                                    <MessageSquare
+                                      className="w-3.5 h-3.5 text-[#0B192C]"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="font-semibold text-[#0B192C]">
+                                      {lang === 'vi'
+                                        ? 'Luồng trao đổi xử lý vướng mắc'
+                                        : 'Roadblock Collaboration Thread'}
+                                    </span>
+                                    <span className="font-mono text-[11px] font-bold text-[#C8102E]">
+                                      {p.proposalCode}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                      ({commentCount}/20)
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCommentThread(p.id)}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-[#0B192C] cursor-pointer"
+                                  >
+                                    <span>{lang === 'vi' ? 'Thu gọn' : 'Collapse'}</span>
+                                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                </div>
+
+                                {/* Ticket Context Strip */}
+                                <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-100 text-xs text-slate-600 space-y-1">
+                                  <p className="leading-relaxed">
+                                    <span className="font-semibold text-slate-700">
+                                      {lang === 'vi' ? 'Mô tả đề xuất: ' : 'Ticket summary: '}
+                                    </span>
+                                    {p.description}
+                                  </p>
+                                  {p.resolutionNote && (
+                                    <p className="text-emerald-800 leading-relaxed">
+                                      <span className="font-semibold">
+                                        {lang === 'vi' ? 'Ghi chú hoàn tất: ' : 'Resolution note: '}
+                                      </span>
+                                      {p.resolutionNote}
+                                    </p>
+                                  )}
+                                </div>
+
+                                {/* Chronological Comments Feed */}
+                                <div className="px-4 py-3 space-y-2.5 max-h-72 overflow-y-auto">
+                                  {commentCount === 0 ? (
+                                    <div className="py-4 text-center text-xs text-slate-500">
+                                      {lang === 'vi'
+                                        ? 'Chưa có trao đổi nào trên ticket này. Mentor và Quản lý có thể ghi nhận vướng mắc hoặc bàn giao xử lý ngay bên dưới.'
+                                        : 'No comments yet. Mentors and managers can log roadblocks, blockers, or handoff notes below.'}
+                                    </div>
+                                  ) : (
+                                    p.comments.map((cmt) => {
+                                      const isSelf = cmt.authorUid === currentUserUid;
+                                      const roleStyle =
+                                        cmt.authorRole === 'admin'
+                                          ? 'bg-[#0B192C] text-white'
+                                          : cmt.authorRole === 'teacher'
+                                            ? 'bg-red-50 text-[#C8102E] border border-red-200'
+                                            : 'bg-slate-100 text-slate-700 border border-slate-200';
+                                      return (
+                                        <div
+                                          key={cmt.id}
+                                          className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+                                            isSelf
+                                              ? 'border-slate-300 bg-[#F8FAFC]'
+                                              : 'border-slate-200 bg-white'
+                                          }`}
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <span className="font-semibold text-[#0B192C]">
+                                                {cmt.authorName}
+                                              </span>
+                                              {isSelf && (
+                                                <span className="text-[10px] font-medium text-slate-500">
+                                                  ({lang === 'vi' ? 'Bạn' : 'You'})
+                                                </span>
+                                              )}
+                                              <span
+                                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none ${roleStyle}`}
+                                              >
+                                                {COMMENT_ROLE_LABEL[cmt.authorRole]?.[lang] ||
+                                                  cmt.authorRole}
+                                              </span>
+                                            </div>
+                                            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                                              {formatDeadlineShort(cmt.createdAtIso, lang)}
+                                            </span>
+                                          </div>
+                                          <p className="text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
+                                            {cmt.text}
+                                          </p>
+                                        </div>
+                                      );
+                                    })
+                                  )}
+                                </div>
+
+                                {/* Comment Composer */}
+                                <div className="px-4 py-3 bg-[#F8FAFC] border-t border-slate-200">
+                                  {canComment ? (
+                                    <form
+                                      onSubmit={(e) => void handleSubmitTicketComment(p, e)}
+                                      className="space-y-2"
+                                    >
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+                                          {lang === 'vi' ? 'Gắn nhãn nhanh:' : 'Quick tags:'}
+                                        </span>
+                                        {ROADBLOCK_QUICK_TAGS.map((tag) => {
+                                          const label = tag[lang];
+                                          return (
+                                            <button
+                                              key={label}
+                                              type="button"
+                                              onClick={() => insertRoadblockTag(p.id, label)}
+                                              className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:border-[#0B192C] text-[11px] font-medium text-slate-700 cursor-pointer transition-colors"
+                                            >
+                                              {label.trim()}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+
+                                      <textarea
+                                        rows={2}
+                                        maxLength={400}
+                                        value={commentDraft}
+                                        onChange={(e) => {
+                                          setCommentDrafts((prev) => ({
+                                            ...prev,
+                                            [p.id]: e.target.value,
+                                          }));
+                                          if (commentError) {
+                                            setCommentErrors((prev) => ({
+                                              ...prev,
+                                              [p.id]: null,
+                                            }));
+                                          }
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                                            e.preventDefault();
+                                            void handleSubmitTicketComment(p);
+                                          }
+                                        }}
+                                        placeholder={
+                                          lang === 'vi'
+                                            ? `Ghi nhận vướng mắc, yêu cầu hỗ trợ hoặc cập nhật tiến độ cho ${p.proposalCode}...`
+                                            : `Log roadblocks, ask for support, or share progress on ${p.proposalCode}...`
+                                        }
+                                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0B192C] resize-y"
+                                      />
+
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="text-[11px] text-slate-500">
+                                          {commentError ? (
+                                            <span className="text-[#C8102E] font-medium">
+                                              {commentError}
+                                            </span>
+                                          ) : commentCount >= 20 ? (
+                                            <span className="text-amber-800">
+                                              {lang === 'vi'
+                                                ? 'Đạt giới hạn 20 trao đổi gần nhất — bình luận mới sẽ thay thế mục cũ nhất.'
+                                                : 'At 20-comment thread window — new replies rotate out the oldest entry.'}
+                                            </span>
+                                          ) : (
+                                            <span>
+                                              {lang === 'vi'
+                                                ? 'Nhấn Ctrl/⌘ + Enter để gửi nhanh · Tự động lưu vết kiểm toán.'
+                                                : 'Press Ctrl/⌘ + Enter to send · Automatically logged to audit trail.'}
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <div className="flex items-center gap-2.5">
+                                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                            {commentDraft.length}/400
+                                          </span>
+                                          <button
+                                            type="submit"
+                                            disabled={isPostingComment || !commentDraft.trim()}
+                                            className="h-8 px-3.5 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                          >
+                                            {isPostingComment ? (
+                                              <Loader2
+                                                className="w-3.5 h-3.5 animate-spin"
+                                                aria-hidden="true"
+                                              />
+                                            ) : (
+                                              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                                            )}
+                                            <span>
+                                              {lang === 'vi' ? 'Gửi trao đổi' : 'Post Comment'}
+                                            </span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </form>
+                                  ) : (
+                                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                                      <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                      <span>
+                                        {p.status === 'verified'
+                                          ? lang === 'vi'
+                                            ? 'Ticket đã được nghiệm thu và đóng vòng — luồng trao đổi ở chế độ chỉ đọc.'
+                                            : 'This ticket is verified and closed — comment thread is read-only.'
+                                          : lang === 'vi'
+                                            ? 'Chỉ Quản lý Vận hành, Mentor phụ trách hoặc người gửi đề xuất mới có quyền bình luận.'
+                                            : 'Only Operations Managers, the assigned mentor, or the ticket submitter can post comments.'}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       );
                     })
                   )}
