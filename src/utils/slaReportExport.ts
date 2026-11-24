@@ -315,6 +315,8 @@ export function downloadSlaReportJson(payload: SlaJsonExportPayload): void {
   const archiveDocument = {
     schemaVersion: '1.0.0',
     system: 'Toán Học Khai Sáng — Operations & SLA Control Portal',
+    domain: 'toankhaisang.app',
+    slogan: 'Trao Trí Thức - Gửi Yêu Thương',
     exportedAtIso,
     exportedBy,
     scope: 'all_sla_tickets',
@@ -879,8 +881,8 @@ export async function downloadSlaReportPdf(payload: SlaExportPayload): Promise<v
     ctx.font = `500 15px ${bodyFont}`;
     ctx.fillText(
       lang === 'vi'
-        ? 'Toán Học Khai Sáng · Báo cáo lưu trữ định kỳ từ Cổng Vận Hành 5 Vai Trò'
-        : 'Toán Học Khai Sáng · Periodic Archive Report from 5-Role Operations Portal',
+        ? 'Toán Học Khai Sáng (toankhaisang.app) · Trao Trí Thức - Gửi Yêu Thương · Báo cáo SLA'
+        : 'Toán Học Khai Sáng (toankhaisang.app) · Trao Trí Thức - Gửi Yêu Thương · SLA Report',
       marginX,
       footerY + 34
     );

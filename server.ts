@@ -132,10 +132,14 @@ interface CmsData {
   updatedAt: string;
 }
 
+const OFFICIAL_DOMAIN = 'toankhaisang.app';
+const OFFICIAL_ORIGIN = 'https://toankhaisang.app';
+const OFFICIAL_SLOGAN = 'Trao Trí Thức - Gửi Yêu Thương';
+
 function createDefaultCms(): CmsData {
   return {
-    announcementVi: 'Khai giảng khóa Tư duy Toán học kỳ mới · Đánh giá năng lực đầu vào miễn phí 1-1',
-    announcementEn: 'New Mathematical Thinking Term Open · Complimentary 1-on-1 Diagnostic Assessment',
+    announcementVi: `${OFFICIAL_DOMAIN} · ${OFFICIAL_SLOGAN} · Đánh giá năng lực đầu vào miễn phí 1-1`,
+    announcementEn: `${OFFICIAL_DOMAIN} · Sharing Knowledge, Sending Love · Complimentary 1-on-1 Diagnostic Assessment`,
     heroHeadlineVi: 'Khai sáng trí tuệ qua từng bước giải Toán',
     heroHeadlineEn: 'Awaken clear thinking through every mathematical proof',
     heroSubheadVi:
@@ -392,19 +396,20 @@ function createDefaultCms(): CmsData {
       },
     ],
     seo: {
-      metaTitle: 'Toán Học Khai Sáng — Dạy Toán Tư Duy & Gia Sư AI 24/7',
+      metaTitle: `Toán Học Khai Sáng — ${OFFICIAL_SLOGAN}`,
       metaDescription:
-        'Toán Học Khai Sáng dạy Toán tư duy lớp 4–12, rèn kỹ năng tự giải quyết vấn đề và đồng hành cùng Gia sư AI Socratic hỗ trợ học tập 24/7.',
+        `Toán Học Khai Sáng (${OFFICIAL_DOMAIN}) — ${OFFICIAL_SLOGAN}. Dạy Toán tư duy lớp 4–12, rèn kỹ năng tự giải quyết vấn đề cùng Gia sư AI 24/7.`,
       keywords: [
-        'dạy toán tư duy',
+        OFFICIAL_DOMAIN,
         'toán học khai sáng',
+        'trao trí thức gửi yêu thương',
+        'dạy toán tư duy',
         'gia sư ai toán 24/7',
         'chứng minh hình học thcs',
-        'luyện thi toán thpt bản chất',
       ],
       schemaType: 'EducationalOrganization',
       schemaSummary:
-        'Structured JSON-LD cho tổ chức giáo dục Toán tư duy lớp 4–12 kèm dịch vụ Gia sư AI Socratic 24/7.',
+        `Structured JSON-LD chính thức tại ${OFFICIAL_ORIGIN} cho tổ chức giáo dục Toán Học Khai Sáng (${OFFICIAL_SLOGAN}).`,
       lastOptimizedAt: '2026-11-23T08:30:00.000Z',
     },
     promotion: {
@@ -771,16 +776,16 @@ app.post('/api/tutor', async (req: Request, res: Response) => {
 
   const systemInstruction =
     lang === 'vi'
-      ? `Bạn là Gia sư Toán học 24/7 của trung tâm "Toán Học Khai Sáng", đồng hành cùng học sinh ${grade}.
-Triết lý: "Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán".
+      ? `Bạn là Gia sư Toán học 24/7 của trung tâm "Toán Học Khai Sáng" (${OFFICIAL_DOMAIN}), đồng hành cùng học sinh ${grade}.
+Slogan: "${OFFICIAL_SLOGAN}". Triết lý: "Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán".
 ${modeDirective}
 Quy tắc trình bày:
 - Nếu học sinh đính kèm ảnh đề bài hoặc ảnh bài làm, hãy đọc chính xác đề trong ảnh trước khi hướng dẫn.
 - Ngôn ngữ tiếng Việt chuẩn mực, ấm áp, khuyến khích tư duy độc lập.
 - Viết công thức rõ ràng bằng ký hiệu toán học dễ đọc (ví dụ: x², √x, Δ = b² - 4ac, ∠ABC, =>), KHÔNG dùng cú pháp LaTeX có dấu $$ rối mắt.
 - Ngắn gọn, chia mục 1, 2, 3 rành mạch (tối đa khoảng 200–260 từ mỗi lượt để đọc tốt trên điện thoại).`
-      : `You are the 24/7 Mathematics Tutor for "Toán Học Khai Sáng" supporting a ${grade} student.
-Philosophy: Teach mathematical thinking, problem-solving skills, and intellectual clarity.
+      : `You are the 24/7 Mathematics Tutor for "Toán Học Khai Sáng" (${OFFICIAL_DOMAIN}) supporting a ${grade} student.
+Slogan: "${OFFICIAL_SLOGAN}" (Sharing Knowledge, Sending Love). Philosophy: Teach mathematical thinking, problem-solving skills, and intellectual clarity.
 ${modeDirective}
 Formatting rules:
 - If an image of a math problem is attached, read it carefully before guiding.
@@ -929,7 +934,7 @@ app.post('/api/autopilot/article', async (req: Request, res: Response) => {
   const audience = cleanText(body?.audience, 60) || 'Phụ huynh & học sinh lớp 6–9';
   const autoPublish = body?.autoPublish !== false;
 
-  const prompt = `Bạn là biên tập viên học thuật cao cấp của trung tâm giáo dục "Toán Học Khai Sáng" (triết lý: Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán).
+  const prompt = `Bạn là biên tập viên học thuật cao cấp của trung tâm giáo dục "Toán Học Khai Sáng" (${OFFICIAL_DOMAIN}, slogan: "${OFFICIAL_SLOGAN}", triết lý: Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán).
 Hãy viết 1 bài viết chuyên sâu, súc tích, chuẩn học thuật (song ngữ Việt và Anh) về chủ đề: "${topic}", hướng tới đối tượng: ${audience}.
 Mỗi ngôn ngữ gồm đúng 3 đoạn văn chất lượng cao, có ví dụ toán học thực tế, không dùng từ sáo rỗng quảng cáo. Trả về JSON đúng schema.`;
 
@@ -1023,13 +1028,13 @@ app.post('/api/autopilot/seo', async (req: Request, res: Response) => {
   const courseTitles = cmsState.courses.map((c) => `${c.titleVi} (${c.gradeRange})`).join(', ');
   const articleTitles = cmsState.articles.slice(0, 4).map((a) => a.titleVi).join('; ');
 
-  const prompt = `Tối ưu hóa SEO On-page, Meta tags và cấu trúc Schema.org cho website giáo dục "Toán Học Khai Sáng".
+  const prompt = `Tối ưu hóa SEO On-page, Meta tags và cấu trúc Schema.org cho website giáo dục chính thức "Toán Học Khai Sáng" tại tên miền ${OFFICIAL_ORIGIN} (slogan: "${OFFICIAL_SLOGAN}").
 Từ khóa trọng tâm: "${focusKeyword}".
 Các khóa học hiện tại: ${courseTitles}.
 Bài viết gần đây: ${articleTitles}.
 Yêu cầu:
-- metaTitle: dài 45–60 ký tự, có thương hiệu "Toán Học Khai Sáng" và từ khóa chính.
-- metaDescription: dài 130–158 ký tự, rõ giá trị, có lời kêu gọi hành động đánh giá năng lực 1-1.
+- metaTitle: dài 45–60 ký tự, có thương hiệu "Toán Học Khai Sáng" và tinh thần "${OFFICIAL_SLOGAN}" hoặc từ khóa chính.
+- metaDescription: dài 130–158 ký tự, rõ giá trị, có lời kêu gọi hành động đánh giá năng lực 1-1 tại ${OFFICIAL_DOMAIN}.
 - keywords: mảng 5 từ khóa tự nhiên tiếng Việt chuẩn tìm kiếm phụ huynh.
 - schemaType: "EducationalOrganization".
 - schemaSummary: 1 câu giải thích giá trị structured data JSON-LD cho Google Search.
@@ -1963,7 +1968,7 @@ app.post('/api/ops/notify-high-priority', async (req: Request, res: Response) =>
         </div>
       </div>
       <div style="padding: 12px 20px; background: #F8FAFC; border-top: 1px solid #E2E8F0; font-size: 11px; color: #64748B;">
-        Thông báo tự động từ Cổng Vận Hành Toán Học Khai Sáng · Nhật ký kiểm toán đã được ghi nhận.
+        Thông báo tự động từ Cổng Vận Hành Toán Học Khai Sáng (<a href="${OFFICIAL_ORIGIN}" style="color: #0B192C; font-weight: 600;">${OFFICIAL_DOMAIN}</a>) · ${OFFICIAL_SLOGAN} · Nhật ký kiểm toán đã được ghi nhận.
       </div>
     </div>
   `.trim();
@@ -2044,6 +2049,31 @@ app.post('/api/ops/notify-high-priority', async (req: Request, res: Response) =>
   } finally {
     clearTimeout(timeout);
   }
+});
+
+app.get('/robots.txt', (_req: Request, res: Response) => {
+  res.type('text/plain').send(
+    [
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /api/',
+      `Sitemap: ${OFFICIAL_ORIGIN}/sitemap.xml`,
+    ].join('\n')
+  );
+});
+
+app.get('/sitemap.xml', (_req: Request, res: Response) => {
+  const lastMod = new Date().toISOString().slice(0, 10);
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${OFFICIAL_ORIGIN}/</loc>
+    <lastmod>${lastMod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>`;
+  res.type('application/xml').send(xml);
 });
 
 async function startServer() {

@@ -1,6 +1,6 @@
 {
   "name": "Toán Học Khai Sáng",
-  "description": "Nền tảng giáo dục Toán tư duy, rèn luyện kỹ năng giải quyết vấn đề và gia sư AI hỗ trợ học tập 24/7.",
+  "description": "Trao Trí Thức - Gửi Yêu Thương. Nền tảng Toán tư duy lớp 4–12, rèn kỹ năng giải quyết vấn đề và Gia sư AI 24/7 tại toankhaisang.app.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

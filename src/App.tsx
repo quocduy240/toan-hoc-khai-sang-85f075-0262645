@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   ASSET_IMAGES,
+  BRAND_CONFIG,
   COMPARISON_ROWS,
   FACULTY_PROFILES,
   FALLBACK_CMS,
@@ -82,20 +83,32 @@ export default function App() {
     };
   }, []);
 
-  // Sync live On-Page SEO Meta & Schema.org JSON-LD whenever CMS/AI Auto-Pilot updates SEO
+  // Sync live On-Page SEO Meta, OpenGraph, Canonical & Schema.org JSON-LD whenever CMS/AI Auto-Pilot updates SEO
   useEffect(() => {
     if (!cms.seo) return;
     document.title = cms.seo.metaTitle;
-    const descEl = document.querySelector('meta[name="description"]');
-    if (descEl) {
-      descEl.setAttribute('content', cms.seo.metaDescription);
+    const setMeta = (selector: string, content: string) => {
+      const el = document.querySelector(selector);
+      if (el) el.setAttribute('content', content);
+    };
+    setMeta('meta[name="description"]', cms.seo.metaDescription);
+    setMeta('meta[property="og:title"]', cms.seo.metaTitle);
+    setMeta('meta[property="og:description"]', cms.seo.metaDescription);
+    setMeta('meta[property="og:url"]', `${BRAND_CONFIG.origin}/`);
+    setMeta('meta[name="twitter:title"]', cms.seo.metaTitle);
+    setMeta('meta[name="twitter:description"]', cms.seo.metaDescription);
+    const canonicalEl = document.querySelector('link[rel="canonical"]');
+    if (canonicalEl) {
+      canonicalEl.setAttribute('href', `${BRAND_CONFIG.origin}/`);
     }
     const ldScript = document.getElementById('khaisang-jsonld');
     if (ldScript) {
       const schemaObj = {
         '@context': 'https://schema.org',
         '@type': cms.seo.schemaType || 'EducationalOrganization',
-        name: 'Toán Học Khai Sáng',
+        name: BRAND_CONFIG.name,
+        url: BRAND_CONFIG.origin,
+        slogan: BRAND_CONFIG.sloganVi,
         description: cms.seo.metaDescription,
         keywords: cms.seo.keywords.join(', '),
         educationalLevel: 'Grades 4-12',
@@ -448,7 +461,9 @@ export default function App() {
               {/* Left Narrative Column (6 cols) */}
               <div className="lg:col-span-6 flex flex-col justify-between py-1">
                 <div>
-                  <p className="text-xs font-medium text-slate-500 mb-4">{ui.hero.kicker}</p>
+                  <p className="text-xs font-semibold tracking-wide text-[#C8102E] mb-3">
+                    {ui.hero.kicker}
+                  </p>
                   <h1 className="font-display text-3xl sm:text-5xl lg:text-[52px] font-bold tracking-tight text-[#0B192C] leading-[1.12]">
                     {lang === 'vi' ? cms.heroHeadlineVi : cms.heroHeadlineEn}
                   </h1>
@@ -1653,11 +1668,23 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-10 border-b border-white/10">
             <div className="md:col-span-5 space-y-3">
-              <p className="font-display text-lg font-bold text-white">Toán Học Khai Sáng</p>
+              <div>
+                <p className="font-display text-lg font-bold text-white">{BRAND_CONFIG.name}</p>
+                <p className="text-xs font-semibold tracking-wide text-[#F87171] mt-1">
+                  {ui.footer.slogan}
+                </p>
+              </div>
               <p className="text-sm text-slate-300 leading-relaxed max-w-md">{ui.footer.mission}</p>
               <p className="text-xs text-slate-400">
                 {ui.footer.subdomainLabel}{' '}
-                <span className="font-mono text-slate-200">demoweb-0262645.duyvo.win</span>
+                <a
+                  href={BRAND_CONFIG.origin}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono text-slate-200 hover:text-white underline underline-offset-2"
+                >
+                  {BRAND_CONFIG.domain}
+                </a>
               </p>
             </div>
 

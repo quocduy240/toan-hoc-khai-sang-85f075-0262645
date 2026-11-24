@@ -164,7 +164,7 @@ export function StudioCompanionDock({
           <div className="px-5 py-4 bg-[#0B192C] text-white flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="font-mono text-[11px] text-slate-300 truncate">
-                demoweb-0262645.duyvo.win · YTK-2026-2645
+                toankhaisang.app · Trao Trí Thức - Gửi Yêu Thương
               </p>
               <h3 className="text-sm font-bold text-white mt-0.5 truncate">
                 {lang === 'vi'

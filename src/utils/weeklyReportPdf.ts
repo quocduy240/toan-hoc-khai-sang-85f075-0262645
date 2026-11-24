@@ -248,8 +248,8 @@ export async function downloadWeeklyReportPdf(
   ctx.font = `500 18px ${bodyFont}`;
   ctx.fillText(
     lang === 'vi'
-      ? 'Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán · Đồng hành AI 24/7'
-      : 'Teaching concepts, building skills, and illuminating intellect through mathematics',
+      ? 'Trao Trí Thức - Gửi Yêu Thương · Dạy học, dạy kỹ năng, khai sáng trí tuệ qua giải Toán'
+      : 'Trao Trí Thức - Gửi Yêu Thương · Illuminating intellect through mathematics',
     marginX,
     194
   );
@@ -508,7 +508,7 @@ export async function downloadWeeklyReportPdf(
   ctx.textAlign = 'right';
   ctx.fillStyle = '#475569';
   ctx.font = `600 17px ${monoFont}`;
-  ctx.fillText('demoweb-0262645.duyvo.win', width - marginX, footerY + 42);
+  ctx.fillText('toankhaisang.app', width - marginX, footerY + 42);
   ctx.textAlign = 'left';
 
   // Encode high-DPI canvas to JPEG and package into genuine A4 PDF 1.4 binary

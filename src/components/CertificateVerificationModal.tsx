@@ -102,7 +102,7 @@ export function CertificateVerificationModal({
   <rect x="64" y="64" width="1072" height="672" rx="10" fill="none" stroke="#CBD5E1" stroke-width="1"/>
   <rect x="64" y="64" width="1072" height="10" fill="#0B192C"/>
   <text x="110" y="148" font-family="sans-serif" font-size="28" font-weight="700" fill="#0B192C">Toán Học Khai Sáng</text>
-  <text x="110" y="180" font-family="sans-serif" font-size="16" fill="#64748B">${escapeXml(council)}</text>
+  <text x="110" y="180" font-family="sans-serif" font-size="16" fill="#64748B">${escapeXml(council)} · Trao Trí Thức - Gửi Yêu Thương</text>
   <text x="1090" y="148" text-anchor="end" font-family="monospace" font-size="18" font-weight="700" fill="#C8102E">${escapeXml(fullCredentialId)}</text>
   <line x1="110" y1="215" x2="1090" y2="215" stroke="#E2E8F0" stroke-width="1"/>
   <text x="110" y="275" font-family="monospace" font-size="15" font-weight="600" fill="#C8102E">${escapeXml(awardedLabel)}</text>
@@ -114,7 +114,7 @@ export function CertificateVerificationModal({
   <text x="136" y="576" font-family="sans-serif" font-size="16" fill="#334155">${escapeXml(criteria)}</text>
   <line x1="110" y1="658" x2="1090" y2="658" stroke="#E2E8F0" stroke-width="1"/>
   <text x="110" y="698" font-family="monospace" font-size="15" fill="#475569">Credential ID: ${escapeXml(fullCredentialId)}</text>
-  <text x="1090" y="698" text-anchor="end" font-family="sans-serif" font-size="15" fill="#64748B">demoweb-0262645.duyvo.win</text>
+  <text x="1090" y="698" text-anchor="end" font-family="sans-serif" font-size="15" fill="#64748B">toankhaisang.app</text>
 </svg>`;
 
     const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });

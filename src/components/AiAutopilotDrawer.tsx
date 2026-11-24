@@ -418,7 +418,7 @@ export function AiAutopilotDrawer({
                   {lang === 'vi' ? 'Mô phỏng hiển thị Google Search & JSON-LD hiện hành' : 'Active Search Snippet & Schema Preview'}
                 </p>
                 <div className="p-3.5 bg-white border border-slate-200 rounded-md space-y-1">
-                  <p className="font-mono text-[11px] text-slate-500">https://demoweb-0262645.duyvo.win</p>
+                  <p className="font-mono text-[11px] text-slate-500">https://toankhaisang.app</p>
                   <p className="text-sm font-semibold text-[#0B192C]">{activeSeo.metaTitle}</p>
                   <p className="text-xs text-slate-600 leading-relaxed">{activeSeo.metaDescription}</p>
                 </div>

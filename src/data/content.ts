@@ -1,5 +1,13 @@
 import type { CmsData, Lang } from '../types/app';
 
+export const BRAND_CONFIG = {
+  name: 'Toán Học Khai Sáng',
+  domain: 'toankhaisang.app',
+  origin: 'https://toankhaisang.app',
+  sloganVi: 'Trao Trí Thức - Gửi Yêu Thương',
+  sloganEn: 'Trao Trí Thức - Gửi Yêu Thương · Sharing Knowledge, Sending Love',
+} as const;
+
 export const ASSET_IMAGES = {
   hero: '/src/assets/images/hero_math_enlightenment_1795450211239.jpg',
   mentoring: '/src/assets/images/method_socratic_mentoring_1795450213154.jpg',
@@ -8,8 +16,8 @@ export const ASSET_IMAGES = {
 } as const;
 
 export const FALLBACK_CMS: CmsData = {
-  announcementVi: 'Khai giảng khóa Tư duy Toán học kỳ mới · Đánh giá năng lực đầu vào miễn phí 1-1',
-  announcementEn: 'New Mathematical Thinking Term Open · Complimentary 1-on-1 Diagnostic Assessment',
+  announcementVi: 'toankhaisang.app · Trao Trí Thức - Gửi Yêu Thương · Đánh giá năng lực đầu vào miễn phí 1-1',
+  announcementEn: 'toankhaisang.app · Sharing Knowledge, Sending Love · Complimentary 1-on-1 Diagnostic Assessment',
   heroHeadlineVi: 'Khai sáng trí tuệ qua từng bước giải Toán',
   heroHeadlineEn: 'Awaken clear thinking through every mathematical proof',
   heroSubheadVi:
@@ -266,19 +274,20 @@ export const FALLBACK_CMS: CmsData = {
     },
   ],
   seo: {
-    metaTitle: 'Toán Học Khai Sáng — Dạy Toán Tư Duy & Gia Sư AI 24/7',
+    metaTitle: 'Toán Học Khai Sáng — Trao Trí Thức - Gửi Yêu Thương',
     metaDescription:
-      'Toán Học Khai Sáng dạy Toán tư duy lớp 4–12, rèn kỹ năng tự giải quyết vấn đề và đồng hành cùng Gia sư AI Socratic hỗ trợ học tập 24/7.',
+      'Toán Học Khai Sáng (toankhaisang.app) — Trao Trí Thức - Gửi Yêu Thương. Dạy Toán tư duy lớp 4–12, rèn kỹ năng tự giải quyết vấn đề cùng Gia sư AI 24/7.',
     keywords: [
-      'dạy toán tư duy',
+      'toankhaisang.app',
       'toán học khai sáng',
+      'trao trí thức gửi yêu thương',
+      'dạy toán tư duy',
       'gia sư ai toán 24/7',
       'chứng minh hình học thcs',
-      'luyện thi toán thpt bản chất',
     ],
     schemaType: 'EducationalOrganization',
     schemaSummary:
-      'Structured JSON-LD cho tổ chức giáo dục Toán tư duy lớp 4–12 kèm dịch vụ Gia sư AI Socratic 24/7.',
+      'Structured JSON-LD chính thức tại https://toankhaisang.app cho tổ chức giáo dục Toán Học Khai Sáng (Trao Trí Thức - Gửi Yêu Thương).',
     lastOptimizedAt: '2026-11-23T08:30:00.000Z',
   },
   promotion: {
@@ -691,17 +700,17 @@ export const STUDIO_COMPANION_DATA = {
     },
   ],
   budgetAndDomain: {
-    budgetTierVi: 'Gói triển khai tiêu chuẩn: 5.000.000₫ – 10.000.000₫ (3–4 tuần)',
-    budgetTierEn: 'Standard Build Tier: 5M – 10M VND (3–4 Weeks)',
+    budgetTierVi: 'Tên miền chính thức đang vận hành: toankhaisang.app',
+    budgetTierEn: 'Active Official Production Domain: toankhaisang.app',
     suggestedDomains: [
-      { domain: 'toanhockhaisang.vn', noteVi: 'Độ uy tín cao nhất tại Việt Nam (~650k–850k/năm)', noteEn: 'Highest local trust (~650k–850k VND/yr)' },
-      { domain: 'toanhockhaisang.edu.vn', noteVi: 'Chuẩn thương hiệu giáo dục chính quy', noteEn: 'Official education namespace' },
-      { domain: 'toanhockhaisang.com', noteVi: 'Ngắn gọn, tiết kiệm (~280k–350k/năm)', noteEn: 'Compact, budget-friendly (~280k–350k VND/yr)' },
+      { domain: 'toankhaisang.app', noteVi: 'Tên miền chính thức · HTTPS/SSL & Canonical SEO', noteEn: 'Official production domain · HTTPS/SSL & Canonical SEO' },
+      { domain: 'toanhockhaisang.vn', noteVi: 'Tên miền dự phòng bảo vệ thương hiệu tại Việt Nam', noteEn: 'Optional local brand-protection redirect' },
+      { domain: 'toanhockhaisang.edu.vn', noteVi: 'Tên miền mở rộng chuẩn giáo dục chính quy', noteEn: 'Optional education namespace redirect' },
     ],
     annualOpsVi:
-      'Chi phí duy trì hằng năm đề xuất: ~1.200.000₫ – 2.200.000₫/năm (Tên miền + Hạ tầng Cloudflare Workers/Pages miễn phí mức cơ bản + Hạn mức API AI theo lượt học sinh thực tế).',
+      'Hệ thống vận hành chính thức trên tên miền toankhaisang.app (HTTPS mặc định, Cloud Firestore thời gian thực & API AI bảo mật phía máy chủ).',
     annualOpsEn:
-      'Estimated annual maintenance: ~1.2M – 2.2M VND/year (Domain + Cloudflare free/starter tier + metered AI API usage).',
+      'Running live on official domain toankhaisang.app (HTTPS enforced, real-time Cloud Firestore & server-side protected AI endpoints).',
   },
   guarantees: [
     {
@@ -738,8 +747,8 @@ export function getUiText(lang: Lang) {
     hero: {
       kicker:
         lang === 'vi'
-          ? 'Toán Tư Duy Lớp 4–12 · Đồng hành AI 24/7'
-          : 'Grades 4–12 Mathematical Thinking · 24/7 AI Support',
+          ? 'Trao Trí Thức - Gửi Yêu Thương · Toán Tư Duy Lớp 4–12'
+          : 'Trao Trí Thức - Gửi Yêu Thương · Grades 4–12 Mathematical Thinking',
       primaryCta: lang === 'vi' ? 'Đặt lịch đánh giá năng lực 1-1' : 'Book 1-on-1 Diagnostic',
       secondaryCta: lang === 'vi' ? 'Thử Phòng học AI 24/7' : 'Try 24/7 AI Studio',
       imageCaptionTitle:
@@ -822,6 +831,10 @@ export function getUiText(lang: Lang) {
           : 'Clear answers before scheduling your assessment',
     },
     footer: {
+      slogan:
+        lang === 'vi'
+          ? 'Trao Trí Thức - Gửi Yêu Thương'
+          : 'Trao Trí Thức - Gửi Yêu Thương · Sharing Knowledge, Sending Love',
       mission:
         lang === 'vi'
           ? 'Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán.'
@@ -830,7 +843,7 @@ export function getUiText(lang: Lang) {
         lang === 'vi'
           ? 'Cam kết bảo mật thông tin phụ huynh & học sinh · Không hiển thị dữ liệu cá nhân công khai.'
           : 'Family privacy protected · Zero raw personal data exposed in client code.',
-      subdomainLabel: lang === 'vi' ? 'Cổng triển khai:' : 'Live deployment:',
+      subdomainLabel: lang === 'vi' ? 'Tên miền chính thức:' : 'Official domain:',
       cmsLink: lang === 'vi' ? 'Quản trị CMS' : 'CMS Manager',
       autopilotLink: lang === 'vi' ? 'Mở AI Auto-Pilot' : 'Open AI Auto-Pilot',
     },
