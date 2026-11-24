@@ -201,7 +201,7 @@ service cloud.firestore {
         isValidString(data.actorName, 1, 80) &&
         isValidRole(data.actorRole) &&
         isValidString(data.actionType, 2, 60) &&
-        data.targetCollection in ['users', 'enrollments', 'roadmaps', 'knowledge_proposals', 'site_cms', 'zpd_sessions'] &&
+        data.targetCollection in ['users', 'enrollments', 'roadmaps', 'knowledge_proposals', 'site_cms', 'zpd_sessions', 'zpd_class_requests'] &&
         isValidId(data.targetId) &&
         isValidString(data.summary, 3, 260) &&
         isValidString(data.previousState, 0, 80) &&
@@ -275,6 +275,28 @@ service cloud.firestore {
         data.zpdDistribution is map &&
         data.boardWhiteboards is map &&
         isBoundedMapList(data.studentsState, 24) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidZpdClassRequest(data) {
+      return data.keys().hasAll([
+          'requesterUid', 'studentName', 'grade', 'preferredTeacher', 'topicStuck',
+          'requestedSlot', 'assignedBoardId', 'status', 'principalNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requesterUid', 'studentName', 'grade', 'preferredTeacher', 'topicStuck',
+          'requestedSlot', 'assignedBoardId', 'status', 'principalNote', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.requesterUid) &&
+        isValidString(data.studentName, 2, 80) &&
+        isValidString(data.grade, 2, 32) &&
+        isValidString(data.preferredTeacher, 2, 80) &&
+        isValidString(data.topicStuck, 4, 300) &&
+        isValidString(data.requestedSlot, 2, 100) &&
+        data.assignedBoardId in ['board-1', 'board-2', 'board-3', 'board-4'] &&
+        data.status in ['pending', 'approved', 'assigned_room'] &&
+        isValidString(data.principalNote, 0, 240) &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -548,6 +570,32 @@ service cloud.firestore {
           existing().teacherUid == request.auth.uid
         );
       allow delete: if isValidId(sessionId) && (isAdmin() || existing().teacherUid == request.auth.uid);
+    }
+
+    // 13. Student-Proposed & Principal-Managed Live ZPD Classroom Requests
+    match /zpd_class_requests/{requestId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        (existing().requesterUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (
+        resource.data.requesterUid == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidZpdClassRequest(incoming()) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().status == 'pending' || isAdmin());
+      allow update: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidZpdClassRequest(incoming()) &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(requestId) && isAdmin();
     }
   }
 }

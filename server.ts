@@ -10,13 +10,21 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
+  DEFAULT_LIVE_BROADCAST,
   DEFAULT_ZPD_DISTRIBUTION,
+  INITIAL_CLASS_REQUESTS,
+  INITIAL_MEDIA_QUESTIONS,
   createEmptyWhiteboards,
+  createInitialParentReports,
   type BoardWhiteboardData,
+  type ClassEnrollmentRequest,
   type ClassroomPeer,
+  type ClassroomRole,
   type ClientWsEvent,
+  type MediaQuestionItem,
   type ServerWsEvent,
   type SharedClassroomState,
+  type TeacherAudioTargetScope,
   type WhiteboardNote,
   type WhiteboardStroke,
   type ZpdDistributionMap,
@@ -2208,7 +2216,38 @@ function sanitizeRoomId(raw: unknown): string {
   return s.length >= 2 ? s : 'tks-zpd-room-1';
 }
 
+const ALLOWED_ROLES = new Set<ClassroomRole>(['teacher', 'student', 'parent', 'principal']);
+const ALLOWED_AUDIO_SCOPES = new Set<TeacherAudioTargetScope>([
+  'all',
+  'board-1',
+  'board-2',
+  'board-3',
+  'board-4',
+  'bridge',
+  'private',
+]);
+const ALLOWED_ASSIGNED_BOARDS = new Set<'board-1' | 'board-2' | 'board-3' | 'board-4'>([
+  'board-1',
+  'board-2',
+  'board-3',
+  'board-4',
+]);
+
+function parseRole(raw: unknown): ClassroomRole {
+  return typeof raw === 'string' && ALLOWED_ROLES.has(raw as ClassroomRole)
+    ? (raw as ClassroomRole)
+    : 'teacher';
+}
+
+function sanitizeDataUrl(raw: unknown, allowedPrefix: string, maxLen: number): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith(allowedPrefix) || trimmed.length > maxLen) return undefined;
+  return trimmed;
+}
+
 function createInitialZpdRoomState(roomId: string): SharedClassroomState {
+  const initialStudents = INITIAL_ZPD_STUDENTS.map((s) => ({ ...s }));
   return {
     roomId,
     version: 1,
@@ -2231,7 +2270,11 @@ function createInitialZpdRoomState(roomId: string): SharedClassroomState {
       stuck: { ...DEFAULT_ZPD_DISTRIBUTION.stuck },
     },
     boardWhiteboards: createEmptyWhiteboards(),
-    students: INITIAL_ZPD_STUDENTS.map((s) => ({ ...s })),
+    students: initialStudents,
+    liveBroadcast: { ...DEFAULT_LIVE_BROADCAST },
+    mediaQuestions: INITIAL_MEDIA_QUESTIONS.map((q) => ({ ...q })),
+    classRequests: INITIAL_CLASS_REQUESTS.map((r) => ({ ...r })),
+    parentReports: createInitialParentReports(initialStudents),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -2398,7 +2441,7 @@ async function startServer() {
   }
 
   const httpServer = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 
   httpServer.on('upgrade', (request, socket, head) => {
     const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
@@ -2414,10 +2457,16 @@ async function startServer() {
   wss.on('connection', (ws: WebSocket, request: http.IncomingMessage) => {
     const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
     const roomId = sanitizeRoomId(reqUrl.searchParams.get('roomId') || 'tks-zpd-room-1');
-    const initialRole = reqUrl.searchParams.get('role') === 'student' ? 'student' : 'teacher';
+    const initialRole = parseRole(reqUrl.searchParams.get('role'));
     const initialName =
       cleanText(reqUrl.searchParams.get('name'), 60) ||
-      (initialRole === 'teacher' ? 'Giáo viên TKS' : 'Học sinh TKS');
+      (initialRole === 'teacher'
+        ? 'Giáo viên TKS'
+        : initialRole === 'parent'
+          ? 'Phụ huynh Dự thính'
+          : initialRole === 'principal'
+            ? 'Hiệu trưởng / Điều hành TKS'
+            : 'Học sinh TKS');
     const initialStudentId = cleanText(reqUrl.searchParams.get('studentId'), 40) || undefined;
 
     const room = getOrCreateZpdRoom(roomId);
@@ -2427,6 +2476,8 @@ async function startServer() {
       role: initialRole,
       displayName: initialName,
       studentId: initialStudentId,
+      mediaActive: false,
+      silentObserver: initialRole === 'parent',
       joinedAt: new Date().toISOString(),
     };
 
@@ -2465,13 +2516,21 @@ async function startServer() {
       switch (msg.type) {
         case 'presence:identify': {
           const p = msg.payload;
+          const nextRole = parseRole(p.role);
           conn.peer = {
             ...conn.peer,
-            role: p.role === 'student' ? 'student' : 'teacher',
+            role: nextRole,
             displayName: cleanText(p.displayName, 60) || conn.peer.displayName,
             studentId: cleanText(p.studentId, 40) || undefined,
             zpdLevel:
               p.zpdLevel && ALLOWED_ZPD_LEVELS.has(p.zpdLevel) ? p.zpdLevel : conn.peer.zpdLevel,
+            mediaActive:
+              nextRole === 'parent'
+                ? false
+                : typeof p.mediaActive === 'boolean'
+                  ? p.mediaActive
+                  : conn.peer.mediaActive,
+            silentObserver: nextRole === 'parent' ? true : Boolean(p.silentObserver),
           };
           broadcastToRoom(room, {
             type: 'presence:update',
@@ -2631,7 +2690,399 @@ async function startServer() {
           break;
         }
 
+        case 'broadcast:update': {
+          if (conn.peer.role !== 'teacher') return;
+          const p = msg.payload || {};
+          const nextBroadcast = { ...room.state.liveBroadcast };
+          if (typeof p.audioScope === 'string' && ALLOWED_AUDIO_SCOPES.has(p.audioScope as TeacherAudioTargetScope)) {
+            nextBroadcast.audioScope = p.audioScope as TeacherAudioTargetScope;
+          }
+          if (p.privateStudentId === null || typeof p.privateStudentId === 'string') {
+            nextBroadcast.privateStudentId =
+              typeof p.privateStudentId === 'string'
+                ? cleanText(p.privateStudentId, 40) || null
+                : null;
+          }
+          if (typeof p.cameraOn === 'boolean') nextBroadcast.cameraOn = p.cameraOn;
+          if (typeof p.micOn === 'boolean') nextBroadcast.micOn = p.micOn;
+          if (typeof p.screenSharing === 'boolean') nextBroadcast.screenSharing = p.screenSharing;
+          if (p.pinnedQuestionId === null || typeof p.pinnedQuestionId === 'string') {
+            nextBroadcast.pinnedQuestionId =
+              typeof p.pinnedQuestionId === 'string'
+                ? cleanText(p.pinnedQuestionId, 64) || null
+                : null;
+          }
+          if (
+            p.pinnedBoardScope === null ||
+            p.pinnedBoardScope === 'private' ||
+            p.pinnedBoardScope === 'class' ||
+            p.pinnedBoardScope === 'bridge'
+          ) {
+            nextBroadcast.pinnedBoardScope = p.pinnedBoardScope;
+          }
+          room.state.liveBroadcast = nextBroadcast;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'broadcast:updated',
+            payload: {
+              version: room.state.version,
+              liveBroadcast: nextBroadcast,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'question:submit': {
+          if (conn.peer.role === 'parent') return;
+          const rawQ = msg.payload?.question;
+          if (!rawQ || typeof rawQ !== 'object') return;
+          const text = cleanText(rawQ.text, 600);
+          const imageDataUrl = sanitizeDataUrl(rawQ.imageDataUrl, 'data:image/', 700_000);
+          const audioDataUrl = sanitizeDataUrl(rawQ.audioDataUrl, 'data:audio/', 700_000);
+          if (!text && !imageDataUrl && !audioDataUrl) return;
+
+          const studentId = cleanText(rawQ.studentId, 40) || 'stu-3';
+          const studentName = cleanText(rawQ.studentName, 60) || conn.peer.displayName;
+          const grade = cleanText(rawQ.grade, 24) || 'Lớp 8';
+          const boardId = ALLOWED_BOARD_IDS.has(String(rawQ.boardId)) ? String(rawQ.boardId) : 'board-2';
+          const newItem: MediaQuestionItem = {
+            id: cleanText(rawQ.id, 64) || `mq-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+            studentId,
+            studentName,
+            grade,
+            boardId,
+            text: text || '(Học sinh gửi tệp hình ảnh/ghi âm câu hỏi)',
+            imageDataUrl,
+            audioDataUrl,
+            status: 'pending',
+            createdAt: nowIso,
+          };
+
+          room.state.mediaQuestions = [newItem, ...room.state.mediaQuestions].slice(0, 40);
+
+          // Update parent report questionsAsked count & sync student status
+          const existingReport = room.state.parentReports[studentId];
+          if (existingReport) {
+            room.state.parentReports = {
+              ...room.state.parentReports,
+              [studentId]: {
+                ...existingReport,
+                questionsAsked: existingReport.questionsAsked + 1,
+                updatedAt: nowIso,
+              },
+            };
+          }
+
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'questions:updated',
+            payload: {
+              version: room.state.version,
+              mediaQuestions: room.state.mediaQuestions,
+              parentReports: room.state.parentReports,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'question:route': {
+          if (conn.peer.role !== 'teacher') return;
+          const qId = cleanText(msg.payload?.questionId, 64);
+          const mode = msg.payload?.mode;
+          if (!qId || (mode !== 'private' && mode !== 'class' && mode !== 'bridge')) return;
+          const targetQ = room.state.mediaQuestions.find((q) => q.id === qId);
+          if (!targetQ) return;
+
+          const nextStatus: MediaQuestionItem['status'] =
+            mode === 'private'
+              ? 'presenting_private'
+              : mode === 'class'
+                ? 'presenting_class'
+                : 'presenting_shared';
+
+          room.state.mediaQuestions = room.state.mediaQuestions.map((q) =>
+            q.id === qId
+              ? { ...q, status: nextStatus }
+              : q.status === 'presenting_private' ||
+                  q.status === 'presenting_class' ||
+                  q.status === 'presenting_shared'
+                ? { ...q, status: 'pending' }
+                : q
+          );
+
+          room.state.liveBroadcast = {
+            ...room.state.liveBroadcast,
+            pinnedQuestionId: qId,
+            pinnedBoardScope: mode,
+            audioScope:
+              mode === 'private'
+                ? 'private'
+                : mode === 'bridge'
+                  ? 'bridge'
+                  : (targetQ.boardId as TeacherAudioTargetScope),
+            privateStudentId: mode === 'private' ? targetQ.studentId : null,
+          };
+
+          if (mode === 'bridge') {
+            room.state.bridgeActive = true;
+          }
+
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'questions:updated',
+            payload: {
+              version: room.state.version,
+              mediaQuestions: room.state.mediaQuestions,
+              liveBroadcast: room.state.liveBroadcast,
+              bridgeActive: room.state.bridgeActive,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'question:resolve': {
+          if (conn.peer.role !== 'teacher') return;
+          const qId = cleanText(msg.payload?.questionId, 64);
+          const feedback =
+            cleanText(msg.payload?.teacherFeedback, 360) ||
+            'Thầy đã cùng con tháo gỡ nút thắt này rất rõ ràng. Con làm tốt lắm, cứ mạnh dạn hỏi thầy bất cứ khi nào cần nhé!';
+          const targetQ = room.state.mediaQuestions.find((q) => q.id === qId);
+          if (!targetQ) return;
+
+          room.state.mediaQuestions = room.state.mediaQuestions.map((q) =>
+            q.id === qId
+              ? { ...q, status: 'resolved', teacherFeedback: feedback, resolvedAt: nowIso }
+              : q
+          );
+
+          if (room.state.liveBroadcast.pinnedQuestionId === qId) {
+            room.state.liveBroadcast = {
+              ...room.state.liveBroadcast,
+              pinnedQuestionId: null,
+              pinnedBoardScope: null,
+            };
+          }
+
+          // Upgrade student ZPD from stuck -> in_zpd upon loving resolution
+          room.state.students = room.state.students.map((s) =>
+            s.id === targetQ.studentId
+              ? {
+                  ...s,
+                  zpdState: s.zpdState === 'stuck' ? 'in_zpd' : s.zpdState,
+                  stuckReasonVi: `Đã tháo gỡ nút thắt: ${feedback.slice(0, 90)}`,
+                }
+              : s
+          );
+
+          const existingReport = room.state.parentReports[targetQ.studentId];
+          if (existingReport) {
+            const updatedStu = room.state.students.find((s) => s.id === targetQ.studentId);
+            room.state.parentReports = {
+              ...room.state.parentReports,
+              [targetQ.studentId]: {
+                ...existingReport,
+                currentZpd: updatedStu?.zpdState ?? existingReport.currentZpd,
+                questionsResolved: existingReport.questionsResolved + 1,
+                teacherWarmNote: feedback,
+                updatedAt: nowIso,
+              },
+            };
+          }
+
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'questions:updated',
+            payload: {
+              version: room.state.version,
+              mediaQuestions: room.state.mediaQuestions,
+              liveBroadcast: room.state.liveBroadcast,
+              students: room.state.students,
+              parentReports: room.state.parentReports,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'enrollment:submit': {
+          const r = msg.payload?.request;
+          if (!r || typeof r !== 'object') return;
+          const studentName = cleanText(r.studentName, 64);
+          const topicStuck = cleanText(r.topicStuck, 280);
+          if (!studentName || !topicStuck) return;
+          const assignedBoardId = ALLOWED_ASSIGNED_BOARDS.has(r.assignedBoardId)
+            ? r.assignedBoardId
+            : 'board-2';
+          const newReq: ClassEnrollmentRequest = {
+            id: `req-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+            studentName,
+            grade: cleanText(r.grade, 24) || 'Lớp 8',
+            preferredTeacher: cleanText(r.preferredTeacher, 80) || 'ThS. Nguyễn Minh Khôi',
+            topicStuck,
+            requestedSlot: cleanText(r.requestedSlot, 80) || 'Tối Thứ 3 & Thứ 5 (19:30 – 21:00)',
+            assignedBoardId,
+            status: 'pending',
+            principalNote: '',
+            createdAt: nowIso,
+          };
+          room.state.classRequests = [newReq, ...room.state.classRequests].slice(0, 30);
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'enrollments:updated',
+            payload: {
+              version: room.state.version,
+              classRequests: room.state.classRequests,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'enrollment:approve': {
+          if (conn.peer.role !== 'principal' && conn.peer.role !== 'teacher') return;
+          const reqId = cleanText(msg.payload?.requestId, 64);
+          const assignedBoardId = ALLOWED_ASSIGNED_BOARDS.has(msg.payload?.assignedBoardId)
+            ? msg.payload.assignedBoardId
+            : 'board-2';
+          const principalNote =
+            cleanText(msg.payload?.principalNote, 240) ||
+            'Hiệu trưởng đã duyệt kết nối vào phòng học đa cấp ZPD cùng Thầy Khôi.';
+          const addToLiveRoom = Boolean(msg.payload?.addToLiveRoom);
+
+          const targetReq = room.state.classRequests.find((r) => r.id === reqId);
+          if (!targetReq) return;
+
+          room.state.classRequests = room.state.classRequests.map((r) =>
+            r.id === reqId
+              ? {
+                  ...r,
+                  assignedBoardId,
+                  principalNote,
+                  status: addToLiveRoom ? 'assigned_room' : 'approved',
+                }
+              : r
+          );
+
+          if (addToLiveRoom && room.state.students.length < 24) {
+            const exists = room.state.students.some(
+              (s) => s.name.toLowerCase() === targetReq.studentName.toLowerCase()
+            );
+            if (!exists) {
+              const newStuId = `stu-${Date.now().toString(36)}`;
+              const newStudent = {
+                id: newStuId,
+                name: targetReq.studentName,
+                grade: targetReq.grade,
+                boardId: assignedBoardId,
+                zpdState: 'in_zpd' as const,
+                scaffoldLevel: 1 as const,
+                lastAttempt: 'Vừa được Hiệu trưởng ghép lớp',
+                stuckReasonVi: targetReq.topicStuck.slice(0, 120),
+                inBridgeGroup: false,
+              };
+              room.state.students = [...room.state.students, newStudent];
+              room.state.parentReports = {
+                ...room.state.parentReports,
+                [newStuId]: {
+                  studentId: newStuId,
+                  studentName: newStudent.name,
+                  grade: newStudent.grade,
+                  initialZpd: 'in_zpd',
+                  currentZpd: 'in_zpd',
+                  questionsAsked: 1,
+                  questionsResolved: 0,
+                  scaffoldUsed: 1,
+                  computeEnginePassed: false,
+                  teacherWarmNote: `Chào mừng con ${newStudent.name} vào lớp học đa cấp TKS! Thầy sẽ đồng hành tận tình từ nút thắt "${targetReq.topicStuck.slice(0, 70)}".`,
+                  nextPracticeSuggestion: 'Cùng Thầy tháo gỡ bài gốc trên bảng lớp và luyện thêm 1 bài tương tự.',
+                  updatedAt: nowIso,
+                },
+              };
+            }
+          }
+
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'enrollments:updated',
+            payload: {
+              version: room.state.version,
+              classRequests: room.state.classRequests,
+              students: room.state.students,
+              parentReports: room.state.parentReports,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'report:update': {
+          if (conn.peer.role !== 'teacher' && conn.peer.role !== 'principal') return;
+          const studentId = cleanText(msg.payload?.studentId, 40);
+          const existing = room.state.parentReports[studentId];
+          if (!existing) return;
+          const stu = room.state.students.find((s) => s.id === studentId);
+          room.state.parentReports = {
+            ...room.state.parentReports,
+            [studentId]: {
+              ...existing,
+              currentZpd: stu?.zpdState ?? existing.currentZpd,
+              scaffoldUsed: stu?.scaffoldLevel ?? existing.scaffoldUsed,
+              teacherWarmNote:
+                cleanText(msg.payload?.teacherWarmNote, 500) || existing.teacherWarmNote,
+              nextPracticeSuggestion:
+                cleanText(msg.payload?.nextPracticeSuggestion, 320) ||
+                existing.nextPracticeSuggestion,
+              updatedAt: nowIso,
+            },
+          };
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'reports:updated',
+            payload: {
+              version: room.state.version,
+              parentReports: room.state.parentReports,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'webrtc:signal': {
+          const sig = msg.payload;
+          if (!sig || typeof sig !== 'object') return;
+          const targetId = cleanText(sig.targetPeerId, 64);
+          const targetConn = room.connections.get(targetId);
+          if (!targetConn || targetConn.ws.readyState !== WebSocket.OPEN) return;
+          if (sig.signalType !== 'offer' && sig.signalType !== 'answer' && sig.signalType !== 'ice') {
+            return;
+          }
+          const outEvent: ServerWsEvent = {
+            type: 'webrtc:signal',
+            payload: {
+              fromPeerId: peerId,
+              fromRole: conn.peer.role,
+              fromName: conn.peer.displayName,
+              signalType: sig.signalType,
+              sdp: sig.sdp,
+              candidate: sig.candidate,
+            },
+          };
+          targetConn.ws.send(JSON.stringify(outEvent));
+          break;
+        }
+
         case 'whiteboard:add_stroke': {
+          if (conn.peer.role === 'parent' || conn.peer.role === 'principal') return;
           const boardId = cleanText(msg.payload?.boardId, 24);
           if (!ALLOWED_BOARD_IDS.has(boardId)) return;
 
@@ -2676,6 +3127,7 @@ async function startServer() {
         }
 
         case 'whiteboard:add_note': {
+          if (conn.peer.role === 'parent' || conn.peer.role === 'principal') return;
           const boardId = cleanText(msg.payload?.boardId, 24);
           if (!ALLOWED_BOARD_IDS.has(boardId)) return;
           if (conn.peer.role === 'student') {

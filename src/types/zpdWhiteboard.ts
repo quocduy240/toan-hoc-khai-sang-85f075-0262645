@@ -1,5 +1,7 @@
 import type { StudentZpdState, ZpdClassroomStudent, ZpdZone } from '../data/zpdClassroomData';
 
+export type ClassroomRole = 'teacher' | 'student' | 'parent' | 'principal';
+
 export type WhiteboardTool = 'pen' | 'highlighter' | 'arrow';
 
 export interface WhiteboardPoint {
@@ -54,12 +56,76 @@ export interface ZpdDistributionRule {
 
 export type ZpdDistributionMap = Record<StudentZpdState, ZpdDistributionRule>;
 
+export type TeacherAudioTargetScope =
+  | 'all'
+  | 'board-1'
+  | 'board-2'
+  | 'board-3'
+  | 'board-4'
+  | 'bridge'
+  | 'private';
+
+export interface TeacherLiveBroadcastState {
+  audioScope: TeacherAudioTargetScope;
+  privateStudentId: string | null;
+  cameraOn: boolean;
+  micOn: boolean;
+  screenSharing: boolean;
+  pinnedQuestionId: string | null;
+  pinnedBoardScope: 'private' | 'class' | 'bridge' | null;
+}
+
+export interface MediaQuestionItem {
+  id: string;
+  studentId: string;
+  studentName: string;
+  grade: string;
+  boardId: string;
+  text: string;
+  imageDataUrl?: string;
+  audioDataUrl?: string;
+  status: 'pending' | 'presenting_private' | 'presenting_class' | 'presenting_shared' | 'resolved';
+  teacherFeedback?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface ClassEnrollmentRequest {
+  id: string;
+  studentName: string;
+  grade: string;
+  preferredTeacher: string;
+  topicStuck: string;
+  requestedSlot: string;
+  assignedBoardId: 'board-1' | 'board-2' | 'board-3' | 'board-4';
+  status: 'pending' | 'approved' | 'assigned_room';
+  principalNote: string;
+  createdAt: string;
+}
+
+export interface StudentSessionReport {
+  studentId: string;
+  studentName: string;
+  grade: string;
+  initialZpd: StudentZpdState;
+  currentZpd: StudentZpdState;
+  questionsAsked: number;
+  questionsResolved: number;
+  scaffoldUsed: number;
+  computeEnginePassed: boolean;
+  teacherWarmNote: string;
+  nextPracticeSuggestion: string;
+  updatedAt: string;
+}
+
 export interface ClassroomPeer {
   peerId: string;
-  role: 'teacher' | 'student';
+  role: ClassroomRole;
   displayName: string;
   studentId?: string;
   zpdLevel?: StudentZpdState;
+  mediaActive?: boolean;
+  silentObserver?: boolean;
   joinedAt: string;
 }
 
@@ -77,6 +143,10 @@ export interface SharedClassroomState {
   zpdDistribution: ZpdDistributionMap;
   boardWhiteboards: Record<string, BoardWhiteboardData>;
   students: ZpdClassroomStudent[];
+  liveBroadcast: TeacherLiveBroadcastState;
+  mediaQuestions: MediaQuestionItem[];
+  classRequests: ClassEnrollmentRequest[];
+  parentReports: Record<string, StudentSessionReport>;
   updatedAt: string;
 }
 
@@ -113,6 +183,97 @@ export const DEFAULT_ZPD_DISTRIBUTION: ZpdDistributionMap = {
   },
 };
 
+export const DEFAULT_LIVE_BROADCAST: TeacherLiveBroadcastState = {
+  audioScope: 'all',
+  privateStudentId: null,
+  cameraOn: false,
+  micOn: false,
+  screenSharing: false,
+  pinnedQuestionId: null,
+  pinnedBoardScope: null,
+};
+
+export const INITIAL_CLASS_REQUESTS: ClassEnrollmentRequest[] = [
+  {
+    id: 'req-zpd-1',
+    studentName: 'Lê Hoàng Bách',
+    grade: 'Lớp 8',
+    preferredTeacher: 'ThS. Nguyễn Minh Khôi',
+    topicStuck: 'Em chưa hiểu cách tìm hệ số góc a của đường thẳng đi qua 2 điểm và ý nghĩa hình học.',
+    requestedSlot: 'Tối Thứ 3 & Thứ 5 (19:30 – 21:00)',
+    assignedBoardId: 'board-2',
+    status: 'pending',
+    principalNote: '',
+    createdAt: '2026-11-24T08:15:00.000Z',
+  },
+  {
+    id: 'req-zpd-2',
+    studentName: 'Phạm Thảo Vy',
+    grade: 'Lớp 11',
+    preferredTeacher: 'ThS. Nguyễn Minh Khôi',
+    topicStuck: 'Em thường nhầm dấu khi lập phương trình tiếp tuyến tại điểm M(x₀; y₀) trên parabol.',
+    requestedSlot: 'Tối Thứ 3 & Thứ 5 (19:30 – 21:00)',
+    assignedBoardId: 'board-4',
+    status: 'approved',
+    principalNote: 'Hiệu trưởng duyệt ghép ca liên thông Lớp 5–11 cùng Thầy Khôi.',
+    createdAt: '2026-11-24T09:00:00.000Z',
+  },
+];
+
+export const INITIAL_MEDIA_QUESTIONS: MediaQuestionItem[] = [
+  {
+    id: 'mq-seed-1',
+    studentId: 'stu-3',
+    studentName: 'Trần Minh Quân',
+    grade: 'Lớp 8',
+    boardId: 'board-2',
+    text: 'Thầy ơi, em tính độ dốc đường thẳng đi qua A(1;1) và B(3;5) ra 1/2 nhưng máy báo chưa khớp. Em chụp phần nháp bị chia ngược Δx/Δy ạ.',
+    status: 'pending',
+    createdAt: '2026-11-24T12:10:00.000Z',
+  },
+  {
+    id: 'mq-seed-2',
+    studentId: 'stu-7',
+    studentName: 'Võ Gia Huy',
+    grade: 'Lớp 11',
+    boardId: 'board-4',
+    text: 'Thầy giảng giúp em vì sao đạo hàm f\'(x₀) lại chính là hệ số góc tiếp tuyến? Em mới học thuộc công thức chứ chưa thấy hình ảnh trực quan.',
+    status: 'pending',
+    createdAt: '2026-11-24T12:14:00.000Z',
+  },
+];
+
+export function createInitialParentReports(
+  students: ZpdClassroomStudent[]
+): Record<string, StudentSessionReport> {
+  const reports: Record<string, StudentSessionReport> = {};
+  for (const s of students) {
+    reports[s.id] = {
+      studentId: s.id,
+      studentName: s.name,
+      grade: s.grade,
+      initialZpd: s.zpdState,
+      currentZpd: s.zpdState,
+      questionsAsked: s.zpdState === 'stuck' ? 1 : 0,
+      questionsResolved: s.zpdState === 'independent' ? 1 : 0,
+      scaffoldUsed: s.scaffoldLevel,
+      computeEnginePassed: s.zpdState === 'independent',
+      teacherWarmNote:
+        s.zpdState === 'independent'
+          ? `Con ${s.name} tiếp cận bài rất chủ động và tự tin lập luận. Thầy đã mở bài bước đệm nâng cao để khơi mở thêm niềm vui khám phá Toán cho con.`
+          : s.zpdState === 'in_zpd'
+            ? `Con ${s.name} đang tư duy rất tích cực trong Vùng Phát Triển Gần. Chỉ cần một câu gợi mở đúng lúc là con tự tìm ra hướng biến đổi — ba mẹ hãy động viên con nhé.`
+            : `Hôm nay con ${s.name} có một nút thắt nhỏ ở phần "${s.stuckReasonVi}". Thầy đang kiên nhẫn đồng hành riêng và liên kết lại kiến thức gốc để con thấy Toán thật nhẹ nhàng, dễ hiểu.`,
+      nextPracticeSuggestion:
+        s.zpdState === 'stuck'
+          ? 'Ôn lại 10 phút hình ảnh trực quan trên đồ thị cùng Gia sư AI Socratic (Nấc 1).'
+          : 'Luyện thêm 2 bài tương tự trên Bàn học ZPD trong tuần để khắc sâu bản chất.',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  return reports;
+}
+
 export function createEmptyWhiteboards(): Record<string, BoardWhiteboardData> {
   return {
     'board-1': { strokes: [], notes: [] },
@@ -123,14 +284,23 @@ export function createEmptyWhiteboards(): Record<string, BoardWhiteboardData> {
   };
 }
 
+export type WebRtcSignalPayload = {
+  targetPeerId: string;
+  signalType: 'offer' | 'answer' | 'ice';
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+};
+
 export type ClientWsEvent =
   | {
       type: 'presence:identify';
       payload: {
-        role: 'teacher' | 'student';
+        role: ClassroomRole;
         displayName: string;
         studentId?: string;
         zpdLevel?: StudentZpdState;
+        mediaActive?: boolean;
+        silentObserver?: boolean;
       };
     }
   | {
@@ -162,6 +332,57 @@ export type ClientWsEvent =
           | 'students'
         >
       >;
+    }
+  | {
+      type: 'broadcast:update';
+      payload: Partial<TeacherLiveBroadcastState>;
+    }
+  | {
+      type: 'question:submit';
+      payload: {
+        question: Omit<MediaQuestionItem, 'status' | 'createdAt'>;
+      };
+    }
+  | {
+      type: 'question:route';
+      payload: {
+        questionId: string;
+        mode: 'private' | 'class' | 'bridge';
+      };
+    }
+  | {
+      type: 'question:resolve';
+      payload: {
+        questionId: string;
+        teacherFeedback: string;
+      };
+    }
+  | {
+      type: 'enrollment:submit';
+      payload: {
+        request: Omit<ClassEnrollmentRequest, 'id' | 'status' | 'principalNote' | 'createdAt'>;
+      };
+    }
+  | {
+      type: 'enrollment:approve';
+      payload: {
+        requestId: string;
+        assignedBoardId: 'board-1' | 'board-2' | 'board-3' | 'board-4';
+        principalNote: string;
+        addToLiveRoom: boolean;
+      };
+    }
+  | {
+      type: 'report:update';
+      payload: {
+        studentId: string;
+        teacherWarmNote: string;
+        nextPracticeSuggestion: string;
+      };
+    }
+  | {
+      type: 'webrtc:signal';
+      payload: WebRtcSignalPayload;
     }
   | {
       type: 'whiteboard:add_stroke';
@@ -238,6 +459,55 @@ export type ServerWsEvent =
           >
         >;
         updatedAt: string;
+      };
+    }
+  | {
+      type: 'broadcast:updated';
+      payload: {
+        version: number;
+        liveBroadcast: TeacherLiveBroadcastState;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'questions:updated';
+      payload: {
+        version: number;
+        mediaQuestions: MediaQuestionItem[];
+        liveBroadcast?: TeacherLiveBroadcastState;
+        students?: ZpdClassroomStudent[];
+        parentReports?: Record<string, StudentSessionReport>;
+        bridgeActive?: boolean;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'enrollments:updated';
+      payload: {
+        version: number;
+        classRequests: ClassEnrollmentRequest[];
+        students?: ZpdClassroomStudent[];
+        parentReports?: Record<string, StudentSessionReport>;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'reports:updated';
+      payload: {
+        version: number;
+        parentReports: Record<string, StudentSessionReport>;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'webrtc:signal';
+      payload: {
+        fromPeerId: string;
+        fromRole: ClassroomRole;
+        fromName: string;
+        signalType: 'offer' | 'answer' | 'ice';
+        sdp?: RTCSessionDescriptionInit;
+        candidate?: RTCIceCandidateInit;
       };
     }
   | {

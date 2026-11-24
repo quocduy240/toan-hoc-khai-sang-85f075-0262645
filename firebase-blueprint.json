@@ -415,7 +415,7 @@
         },
         "targetCollection": {
           "type": "string",
-          "enum": ["users", "enrollments", "roadmaps", "knowledge_proposals", "site_cms", "zpd_sessions"]
+          "enum": ["users", "enrollments", "roadmaps", "knowledge_proposals", "site_cms", "zpd_sessions", "zpd_class_requests"]
         },
         "targetId": {
           "type": "string",
@@ -561,6 +561,42 @@
         "studentsState",
         "updatedAt"
       ]
+    },
+    "ZpdClassRequest": {
+      "title": "ZpdClassRequest",
+      "description": "Student-proposed or principal-managed ZPD live classroom registration connecting students of different grades with a versatile Math teacher.",
+      "type": "object",
+      "properties": {
+        "requesterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "grade": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "preferredTeacher": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "topicStuck": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "requestedSlot": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "assignedBoardId": { "type": "string", "enum": ["board-1", "board-2", "board-3", "board-4"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "assigned_room"] },
+        "principalNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requesterUid",
+        "studentName",
+        "grade",
+        "preferredTeacher",
+        "topicStuck",
+        "requestedSlot",
+        "assignedBoardId",
+        "status",
+        "principalNote",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -595,6 +631,10 @@
     "/zpd_sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/ZpdClassroomSession" },
       "description": "Persistent real-time ZPD Multi-Board whiteboard state and ZPD group distribution rules."
+    },
+    "/zpd_class_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ZpdClassRequest" },
+      "description": "Live ZPD classroom registration proposals managed by students, teachers, and the principal."
     }
   }
 }

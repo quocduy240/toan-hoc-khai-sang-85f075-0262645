@@ -1,11 +1,21 @@
 import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { INITIAL_ZPD_STUDENTS, type StudentZpdState, type ZpdClassroomStudent } from '../data/zpdClassroomData';
 import {
+  INITIAL_ZPD_STUDENTS,
+  type StudentZpdState,
+  type ZpdClassroomStudent,
+} from '../data/zpdClassroomData';
+import {
+  DEFAULT_LIVE_BROADCAST,
   DEFAULT_ZPD_DISTRIBUTION,
+  INITIAL_CLASS_REQUESTS,
+  INITIAL_MEDIA_QUESTIONS,
   createEmptyWhiteboards,
+  createInitialParentReports,
   type BoardWhiteboardData,
+  type ClassEnrollmentRequest,
   type ClassroomPeer,
+  type ClassroomRole,
   type ClientWsEvent,
   type ServerWsEvent,
   type SharedClassroomState,
@@ -15,6 +25,7 @@ import {
 export type RealtimeConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
 export function createDefaultSharedClassroomState(roomId = 'tks-zpd-room-1'): SharedClassroomState {
+  const initialStudents = INITIAL_ZPD_STUDENTS.map((s) => ({ ...s }));
   return {
     roomId,
     version: 1,
@@ -37,7 +48,11 @@ export function createDefaultSharedClassroomState(roomId = 'tks-zpd-room-1'): Sh
       stuck: { ...DEFAULT_ZPD_DISTRIBUTION.stuck },
     },
     boardWhiteboards: createEmptyWhiteboards(),
-    students: INITIAL_ZPD_STUDENTS.map((s) => ({ ...s })),
+    students: initialStudents,
+    liveBroadcast: { ...DEFAULT_LIVE_BROADCAST },
+    mediaQuestions: INITIAL_MEDIA_QUESTIONS.map((q) => ({ ...q })),
+    classRequests: INITIAL_CLASS_REQUESTS.map((r) => ({ ...r })),
+    parentReports: createInitialParentReports(initialStudents),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -52,7 +67,10 @@ export function applyServerWsEvent(
   switch (event.type) {
     case 'session:init':
     case 'session:hydrated':
-      return event.payload.state;
+      return {
+        ...createDefaultSharedClassroomState(event.payload.state.roomId),
+        ...event.payload.state,
+      };
 
     case 'distribution:updated':
       return {
@@ -71,13 +89,53 @@ export function applyServerWsEvent(
         updatedAt: event.payload.updatedAt,
       };
 
+    case 'broadcast:updated':
+      return {
+        ...prev,
+        version: event.payload.version,
+        liveBroadcast: event.payload.liveBroadcast,
+        updatedAt: event.payload.updatedAt,
+      };
+
+    case 'questions:updated':
+      return {
+        ...prev,
+        version: event.payload.version,
+        mediaQuestions: event.payload.mediaQuestions,
+        liveBroadcast: event.payload.liveBroadcast ?? prev.liveBroadcast,
+        students: event.payload.students ?? prev.students,
+        parentReports: event.payload.parentReports ?? prev.parentReports,
+        bridgeActive:
+          typeof event.payload.bridgeActive === 'boolean'
+            ? event.payload.bridgeActive
+            : prev.bridgeActive,
+        updatedAt: event.payload.updatedAt,
+      };
+
+    case 'enrollments:updated':
+      return {
+        ...prev,
+        version: event.payload.version,
+        classRequests: event.payload.classRequests,
+        students: event.payload.students ?? prev.students,
+        parentReports: event.payload.parentReports ?? prev.parentReports,
+        updatedAt: event.payload.updatedAt,
+      };
+
+    case 'reports:updated':
+      return {
+        ...prev,
+        version: event.payload.version,
+        parentReports: event.payload.parentReports,
+        updatedAt: event.payload.updatedAt,
+      };
+
     case 'whiteboard:stroke_added': {
       const { boardId, stroke, version, updatedAt } = event.payload;
       const existingBoard: BoardWhiteboardData = prev.boardWhiteboards[boardId] || {
         strokes: [],
         notes: [],
       };
-      // Idempotency guard against reconnect races or optimistic echoes
       if (existingBoard.strokes.some((s) => s.id === stroke.id)) {
         return { ...prev, version, updatedAt };
       }
@@ -136,22 +194,29 @@ export function applyServerWsEvent(
   }
 }
 
+export type IncomingWebRtcSignal = Extract<ServerWsEvent, { type: 'webrtc:signal' }>['payload'];
+
 export interface ZpdRealtimeCallbacks {
   onStatus: (status: RealtimeConnectionStatus) => void;
   onEvent: (event: ServerWsEvent) => void;
   onPeers: (peers: ClassroomPeer[], selfPeerId: string | null) => void;
+  onSignal?: (signal: IncomingWebRtcSignal) => void;
   onError: (msg: string) => void;
+}
+
+export interface ZpdPeerIdentity {
+  role: ClassroomRole;
+  displayName: string;
+  studentId?: string;
+  zpdLevel?: StudentZpdState;
+  mediaActive?: boolean;
+  silentObserver?: boolean;
 }
 
 export class ZpdRealtimeClient {
   private ws: WebSocket | null = null;
   private roomId: string;
-  private identity: {
-    role: 'teacher' | 'student';
-    displayName: string;
-    studentId?: string;
-    zpdLevel?: StudentZpdState;
-  };
+  private identity: ZpdPeerIdentity;
   private callbacks: ZpdRealtimeCallbacks;
   private queue: ClientWsEvent[] = [];
   private reconnectTimer: number | null = null;
@@ -159,19 +224,14 @@ export class ZpdRealtimeClient {
   private closedManually = false;
   private selfPeerId: string | null = null;
 
-  constructor(
-    roomId: string,
-    identity: {
-      role: 'teacher' | 'student';
-      displayName: string;
-      studentId?: string;
-      zpdLevel?: StudentZpdState;
-    },
-    callbacks: ZpdRealtimeCallbacks
-  ) {
+  constructor(roomId: string, identity: ZpdPeerIdentity, callbacks: ZpdRealtimeCallbacks) {
     this.roomId = roomId;
     this.identity = identity;
     this.callbacks = callbacks;
+  }
+
+  getSelfPeerId(): string | null {
+    return this.selfPeerId;
   }
 
   connect() {
@@ -181,7 +241,10 @@ export class ZpdRealtimeClient {
 
   private openSocket() {
     if (typeof window === 'undefined') return;
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
 
@@ -205,7 +268,6 @@ export class ZpdRealtimeClient {
       ws.onopen = () => {
         this.reconnectAttempt = 0;
         this.callbacks.onStatus('connected');
-        // Flush any queued outbound events
         while (this.queue.length > 0 && ws.readyState === WebSocket.OPEN) {
           const next = this.queue.shift();
           if (next) ws.send(JSON.stringify(next));
@@ -220,6 +282,8 @@ export class ZpdRealtimeClient {
             this.callbacks.onPeers(parsed.payload.peers, this.selfPeerId);
           } else if (parsed.type === 'presence:update') {
             this.callbacks.onPeers(parsed.payload.peers, this.selfPeerId);
+          } else if (parsed.type === 'webrtc:signal') {
+            this.callbacks.onSignal?.(parsed.payload);
           } else if (parsed.type === 'error') {
             this.callbacks.onError(parsed.payload.message);
           }
@@ -242,7 +306,7 @@ export class ZpdRealtimeClient {
       };
 
       ws.onerror = () => {
-        // onclose will trigger automatic reconnection
+        // onclose handles reconnect
       };
     } catch {
       this.callbacks.onStatus('offline');
@@ -256,7 +320,6 @@ export class ZpdRealtimeClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(event));
     } else {
-      // Buffer up to 30 pending actions during brief disconnect
       this.queue = [...this.queue.slice(-29), event];
     }
   }
@@ -275,7 +338,7 @@ export class ZpdRealtimeClient {
 }
 
 // ============================================================================
-// CLOUD FIRESTORE DURABLE SNAPSHOT PERSISTENCE (zpd_sessions/{sessionId})
+// CLOUD FIRESTORE DURABLE SNAPSHOT PERSISTENCE (zpd_sessions & zpd_class_requests)
 // ============================================================================
 
 function sanitizeSessionId(raw: string): string {
@@ -296,7 +359,6 @@ export async function saveZpdSessionToFirestore(params: {
   const sessionId = sanitizeSessionId(params.state.roomId);
   const teacherName = (user.displayName || params.state.teacherName || 'Giáo viên TKS').slice(0, 80);
 
-  // Compact whiteboards so payload stays well within Firestore 1MB document limit
   const compactWhiteboards: Record<string, BoardWhiteboardData> = {};
   for (const [bId, wb] of Object.entries(params.state.boardWhiteboards)) {
     compactWhiteboards[bId] = {
@@ -339,7 +401,6 @@ export async function saveZpdSessionToFirestore(params: {
   try {
     await batch.commit();
   } catch (err) {
-    // Fallback single write if user is teacher without audit_logs write edge-case
     await setDoc(doc(db, 'zpd_sessions', sessionId), {
       roomId: sessionId,
       teacherUid: user.uid,
@@ -374,6 +435,9 @@ export async function loadZpdSessionFromFirestore(
 
   const d = snap.data() as Record<string, unknown>;
   const base = createDefaultSharedClassroomState(sessionId);
+  const loadedStudents = Array.isArray(d.studentsState)
+    ? (d.studentsState as ZpdClassroomStudent[])
+    : base.students;
   return {
     ...base,
     roomId: sessionId,
@@ -393,9 +457,33 @@ export async function loadZpdSessionFromFirestore(
     zpdDistribution: (d.zpdDistribution as ZpdDistributionMap) || base.zpdDistribution,
     boardWhiteboards:
       (d.boardWhiteboards as Record<string, BoardWhiteboardData>) || base.boardWhiteboards,
-    students: Array.isArray(d.studentsState)
-      ? (d.studentsState as ZpdClassroomStudent[])
-      : base.students,
+    students: loadedStudents,
+    parentReports: createInitialParentReports(loadedStudents),
     updatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Optional durable mirror of student class registration requests to Cloud Firestore
+ * (/zpd_class_requests/{requestId}) when signed in with a verified Google account.
+ */
+export async function submitZpdClassRequestToFirestore(
+  req: Omit<ClassEnrollmentRequest, 'id' | 'status' | 'principalNote' | 'createdAt'>
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  const requestId = `req-${Date.now()}`;
+  await setDoc(doc(db, 'zpd_class_requests', requestId), {
+    studentName: req.studentName.trim().slice(0, 80),
+    grade: req.grade.trim().slice(0, 30),
+    preferredTeacher: req.preferredTeacher.trim().slice(0, 80),
+    topicStuck: req.topicStuck.trim().slice(0, 300),
+    requestedSlot: req.requestedSlot.trim().slice(0, 80),
+    assignedBoardId: req.assignedBoardId,
+    status: 'pending',
+    principalNote: '',
+    requesterUid: user.uid,
+    createdAt: serverTimestamp(),
+  });
+  return true;
 }
