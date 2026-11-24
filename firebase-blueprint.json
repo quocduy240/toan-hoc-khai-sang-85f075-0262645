@@ -426,7 +426,9 @@
             "teachers_roster",
             "students_roster",
             "study_groups",
-            "class_schedules"
+            "class_schedules",
+            "library_resources",
+            "library_folders"
           ]
         },
         "targetId": {
@@ -739,6 +741,98 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LibraryResource": {
+      "title": "LibraryResource",
+      "description": "Personal teacher/student study resource or center-wide shared exam, document, video lecture, or interactive resource.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "type": { "type": "string", "enum": ["exam", "document", "video", "resource"] },
+        "scope": { "type": "string", "enum": ["center_shared", "personal"] },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "ownerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "ownerRole": { "type": "string", "enum": ["teacher", "student", "admin"] },
+        "grade": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "subjectTopic": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "zpdZone": { "type": "string", "enum": ["actual", "zpd", "scaffold", "all"] },
+        "folderId": { "type": "string", "maxLength": 128 },
+        "tags": { "type": "array", "description": "Up to 12 custom organization tags." },
+        "accentColor": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "contentMarkdown": { "type": "string", "maxLength": 15000 },
+        "latexSnippets": { "type": "array", "description": "Up to 12 LaTeX math snippets." },
+        "videoUrl": { "type": "string", "maxLength": 400 },
+        "externalUrl": { "type": "string", "maxLength": 400 },
+        "attachmentName": { "type": "string", "maxLength": 140 },
+        "attachmentMime": { "type": "string", "maxLength": 80 },
+        "isPinned": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "personalNote": { "type": "string", "maxLength": 2000 },
+        "downloadsCount": { "type": "integer" },
+        "viewsCount": { "type": "integer" },
+        "clonedFromId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "type",
+        "scope",
+        "ownerUid",
+        "ownerEmail",
+        "ownerName",
+        "ownerRole",
+        "grade",
+        "subjectTopic",
+        "zpdZone",
+        "folderId",
+        "tags",
+        "accentColor",
+        "summary",
+        "contentMarkdown",
+        "latexSnippets",
+        "videoUrl",
+        "externalUrl",
+        "attachmentName",
+        "attachmentMime",
+        "isPinned",
+        "isFavorite",
+        "personalNote",
+        "downloadsCount",
+        "viewsCount",
+        "clonedFromId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LibraryFolder": {
+      "title": "LibraryFolder",
+      "description": "Custom visual bookshelf folder for organizing personal or center library materials.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "color": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "iconName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "scope": { "type": "string", "enum": ["center_shared", "personal"] },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "color",
+        "iconName",
+        "scope",
+        "ownerUid",
+        "ownerEmail",
+        "description",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -793,6 +887,14 @@
     "/class_schedules/{scheduleId}": {
       "schema": { "$ref": "#/entities/ClassSchedule" },
       "description": "Scheduled live online sessions with automated 10-minute reminder tracking."
+    },
+    "/library_resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/LibraryResource" },
+      "description": "Personal teacher/student digital library items and center-wide shared exams, documents, video lectures, and resources."
+    },
+    "/library_folders/{folderId}": {
+      "schema": { "$ref": "#/entities/LibraryFolder" },
+      "description": "Custom visual folders and bookshelves created by teachers, students, or center admins."
     }
   }
 }

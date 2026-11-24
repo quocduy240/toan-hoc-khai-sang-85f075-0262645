@@ -38,6 +38,12 @@ import {
   type AcademySnapshot,
   type ClassScheduleItem,
 } from './src/types/academy.ts';
+import {
+  createInitialLibrarySnapshot,
+  type LibraryFolder,
+  type LibraryResourceItem,
+  type LibrarySnapshot,
+} from './src/types/library.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2675,6 +2681,452 @@ app.get('/api/academy/schedules/:scheduleId/ics', (req: Request, res: Response) 
   res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="lich-hoc-tks-${sch.roomId}.ics"`);
   res.send(ics);
+});
+
+// =========================================================================
+// ONE-CLICK GMAIL QUICK-JOIN RESOLVER (/api/academy/quick-join)
+// =========================================================================
+
+app.post('/api/academy/quick-join', (req: Request, res: Response) => {
+  const body = (req.body || {}) as { email?: string };
+  const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (!rawEmail || !rawEmail.includes('@') || rawEmail.length > 160) {
+    res.status(400).json({ error: 'Vui lòng cung cấp địa chỉ Gmail hợp lệ để tìm lớp nhanh.' });
+    return;
+  }
+
+  const nowMs = Date.now();
+  const teacher = academyState.teachers.find((t) => t.email.trim().toLowerCase() === rawEmail);
+  const student = academyState.students.find((s) => s.studentEmail.trim().toLowerCase() === rawEmail);
+  const isAdminEmail =
+    rawEmail === 'duyvothucduong@gmail.com' || rawEmail === 'toankhaisang@gmail.com';
+
+  type Candidate = {
+    roomId: string;
+    scheduleId?: string;
+    title: string;
+    groupName: string;
+    teacherName: string;
+    role: 'teacher' | 'student';
+    status: 'live_now' | 'starting_soon' | 'upcoming' | 'assigned_group';
+    lateMinutes: number;
+    startsInMinutes: number;
+    timeHintVi: string;
+    priority: number;
+    sortMs: number;
+  };
+
+  const candidates: Candidate[] = [];
+
+  for (const sch of academyState.schedules) {
+    if (sch.status === 'cancelled' || sch.status === 'completed') continue;
+    const isTeacherOfClass = sch.teacherEmail.trim().toLowerCase() === rawEmail || isAdminEmail;
+    const isStudentOfClass = sch.participantEmails.some((p) => p.trim().toLowerCase() === rawEmail);
+    if (!isTeacherOfClass && !isStudentOfClass) continue;
+
+    const startMs = new Date(sch.startAtIso).getTime();
+    const endMs = new Date(sch.endAtIso).getTime();
+    const role: 'teacher' | 'student' = isTeacherOfClass ? 'teacher' : 'student';
+
+    const isLiveWindow =
+      sch.status === 'live' ||
+      (!Number.isNaN(startMs) && !Number.isNaN(endMs) && nowMs >= startMs && nowMs <= endMs + 15 * 60_000);
+    const isPre30 =
+      !isLiveWindow && !Number.isNaN(startMs) && startMs > nowMs && startMs - nowMs <= 30 * 60_000;
+    const isUpcoming = !isLiveWindow && !isPre30 && !Number.isNaN(startMs) && startMs > nowMs;
+
+    if (isLiveWindow) {
+      const lateMinutes = Math.max(0, Math.floor((nowMs - startMs) / 60_000));
+      candidates.push({
+        roomId: sch.roomId,
+        scheduleId: sch.id,
+        title: sch.title,
+        groupName: sch.groupName,
+        teacherName: sch.teacherName,
+        role,
+        status: 'live_now',
+        lateMinutes,
+        startsInMinutes: 0,
+        timeHintVi:
+          lateMinutes > 0
+            ? `Đang diễn ra (vào trễ ${lateMinutes} phút)`
+            : 'Đang diễn ra trực tiếp ngay lúc này',
+        priority: 1,
+        sortMs: startMs,
+      });
+    } else if (isPre30) {
+      const startsInMinutes = Math.max(1, Math.ceil((startMs - nowMs) / 60_000));
+      candidates.push({
+        roomId: sch.roomId,
+        scheduleId: sch.id,
+        title: sch.title,
+        groupName: sch.groupName,
+        teacherName: sch.teacherName,
+        role,
+        status: 'starting_soon',
+        lateMinutes: 0,
+        startsInMinutes,
+        timeHintVi:
+          startsInMinutes <= 10
+            ? `Sắp vào lớp trong ${startsInMinutes} phút (Đang mở phòng đón)`
+            : `Bắt đầu sau ${startsInMinutes} phút`,
+        priority: 2,
+        sortMs: startMs,
+      });
+    } else if (isUpcoming) {
+      const startsInMinutes = Math.max(1, Math.ceil((startMs - nowMs) / 60_000));
+      const timeStr = new Date(startMs).toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      candidates.push({
+        roomId: sch.roomId,
+        scheduleId: sch.id,
+        title: sch.title,
+        groupName: sch.groupName,
+        teacherName: sch.teacherName,
+        role,
+        status: 'upcoming',
+        lateMinutes: 0,
+        startsInMinutes,
+        timeHintVi: `Lịch gần nhất lúc ${timeStr}`,
+        priority: 3,
+        sortMs: startMs,
+      });
+    }
+  }
+
+  for (const grp of academyState.groups) {
+    if (grp.status !== 'active') continue;
+    const isTeacherOfGroup = grp.teacherEmail.trim().toLowerCase() === rawEmail || isAdminEmail;
+    const isStudentOfGroup =
+      grp.studentEmails.some((e) => e.trim().toLowerCase() === rawEmail) ||
+      (student ? student.groupIds.includes(grp.id) : false);
+    if (!isTeacherOfGroup && !isStudentOfGroup) continue;
+    if (candidates.some((c) => c.roomId === grp.roomId)) continue;
+    candidates.push({
+      roomId: grp.roomId,
+      title: grp.name,
+      groupName: grp.name,
+      teacherName: grp.teacherName,
+      role: isTeacherOfGroup ? 'teacher' : 'student',
+      status: 'assigned_group',
+      lateMinutes: 0,
+      startsInMinutes: 0,
+      timeHintVi: `Phòng học cố định (${grp.weeklyPattern})`,
+      priority: 4,
+      sortMs: nowMs + 86_400_000,
+    });
+  }
+
+  candidates.sort((a, b) => a.priority - b.priority || a.sortMs - b.sortMs);
+  const best = candidates[0];
+
+  if (best) {
+    const displayName =
+      teacher?.fullName ||
+      student?.fullName ||
+      (isAdminEmail ? 'Ban Điều Hành TKS' : rawEmail.split('@')[0]);
+    const gradeLabel = student?.grade || (teacher ? teacher.gradesTaught.join(', ') : 'Đa cấp ZPD');
+    const roleText = best.role === 'teacher' ? 'Giáo viên phụ trách' : `Học sinh (${gradeLabel})`;
+    res.json({
+      found: true,
+      email: rawEmail,
+      displayName,
+      role: best.role,
+      status: best.status,
+      roomId: best.roomId,
+      classTitle: best.title,
+      groupName: best.groupName,
+      teacherName: best.teacherName,
+      gradeLabel,
+      lateMinutes: best.lateMinutes,
+      startsInMinutes: best.startsInMinutes,
+      reasonVi:
+        best.status === 'live_now'
+          ? `Đã nhận diện ${roleText} ${displayName} — tự động đưa thẳng vào lớp đang dạy (${best.timeHintVi}).`
+          : best.status === 'starting_soon'
+          ? `Đã nhận diện ${roleText} ${displayName} — phòng lớp đã sẵn sàng (${best.timeHintVi}).`
+          : `Đã nhận diện ${roleText} ${displayName} — tìm thấy phòng lớp đăng ký gần nhất của bạn.`,
+      allMatches: candidates.map(({ priority: _p, sortMs: _s, ...rest }) => rest),
+    });
+    return;
+  }
+
+  res.json({
+    found: false,
+    email: rawEmail,
+    displayName: teacher?.fullName || student?.fullName || rawEmail.split('@')[0] || 'Thành viên TKS',
+    role: teacher || isAdminEmail ? 'teacher' : 'student',
+    status: 'not_enrolled',
+    roomId: 'tks-zpd-room-1',
+    classTitle: 'Phòng học Đa cấp ZPD Chung — Toán Học Khai Sáng',
+    groupName: 'Nhóm Khai Sáng Đa Cấp',
+    teacherName: 'ThS. Nguyễn Minh Khôi',
+    gradeLabel: student?.grade || 'Đa cấp ZPD',
+    lateMinutes: 0,
+    startsInMinutes: 0,
+    reasonVi:
+      'Gmail này chưa có trong danh sách lớp đã xếp lịch cố định. Bạn có thể vào ngay Phòng ZPD Đa cấp chung hoặc nhờ thầy/admin thêm Gmail vào nhóm học.',
+    allMatches: [],
+  });
+});
+
+// =========================================================================
+// PERSONAL & CENTER DIGITAL LIBRARY REST API (/api/library)
+// =========================================================================
+
+let libraryState: LibrarySnapshot = createInitialLibrarySnapshot();
+
+const ALLOWED_LIBRARY_TYPES = new Set(['exam', 'document', 'video', 'resource']);
+const ALLOWED_LIBRARY_SCOPES = new Set(['center_shared', 'personal']);
+const ALLOWED_LIBRARY_ZPD = new Set(['actual', 'zpd', 'scaffold', 'all']);
+const ALLOWED_LIBRARY_ROLES = new Set(['teacher', 'student', 'admin']);
+
+function sanitizeLibraryUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 400);
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeLibraryAttachmentDataUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.startsWith('data:')) return undefined;
+  if (raw.length > 2_400_000) return undefined; // Cap ~1.8MB binary
+  if (
+    /^data:(application\/pdf|image\/(png|jpeg|webp|gif)|text\/(plain|html|markdown|csv)|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document);base64,/i.test(
+      raw
+    )
+  ) {
+    return raw;
+  }
+  return undefined;
+}
+
+app.get('/api/library', (_req: Request, res: Response) => {
+  res.json(libraryState);
+});
+
+app.post('/api/library/resources', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<LibraryResourceItem>;
+  const title = cleanText(body.title, 180);
+  if (title.length < 2) {
+    res.status(400).json({ error: 'Tiêu đề tài liệu phải có ít nhất 2 ký tự.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const id =
+    typeof body.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(body.id)
+      ? body.id
+      : `lib-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+
+  const item: LibraryResourceItem = {
+    id,
+    title,
+    type: ALLOWED_LIBRARY_TYPES.has(String(body.type))
+      ? (body.type as LibraryResourceItem['type'])
+      : 'document',
+    scope: ALLOWED_LIBRARY_SCOPES.has(String(body.scope))
+      ? (body.scope as LibraryResourceItem['scope'])
+      : 'personal',
+    ownerUid: cleanText(body.ownerUid, 128) || 'demo-teacher-khoi',
+    ownerEmail: cleanText(body.ownerEmail, 160).toLowerCase() || 'thaykhoi.tks@gmail.com',
+    ownerName: cleanText(body.ownerName, 80) || 'Thành viên TKS',
+    ownerRole: ALLOWED_LIBRARY_ROLES.has(String(body.ownerRole))
+      ? (body.ownerRole as LibraryResourceItem['ownerRole'])
+      : 'student',
+    grade: cleanText(body.grade, 40) || 'Liên cấp (Lớp 4–12)',
+    subjectTopic: cleanText(body.subjectTopic, 120) || 'Chuyên đề Toán Tư Duy',
+    zpdZone: ALLOWED_LIBRARY_ZPD.has(String(body.zpdZone))
+      ? (body.zpdZone as LibraryResourceItem['zpdZone'])
+      : 'all',
+    folderId: cleanText(body.folderId, 128),
+    tags: Array.isArray(body.tags)
+      ? body.tags
+          .map((t) => cleanText(t, 40))
+          .filter(Boolean)
+          .slice(0, 12)
+      : [],
+    accentColor:
+      typeof body.accentColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(body.accentColor.trim())
+        ? body.accentColor.trim()
+        : '#0F2D52',
+    summary: cleanText(body.summary, 600),
+    contentMarkdown: typeof body.contentMarkdown === 'string' ? body.contentMarkdown.slice(0, 15000) : '',
+    latexSnippets: Array.isArray(body.latexSnippets)
+      ? body.latexSnippets
+          .map((s) => (typeof s === 'string' ? s.trim().slice(0, 300) : ''))
+          .filter(Boolean)
+          .slice(0, 12)
+      : [],
+    videoUrl: sanitizeLibraryUrl(body.videoUrl),
+    externalUrl: sanitizeLibraryUrl(body.externalUrl),
+    attachmentName: cleanText(body.attachmentName, 140),
+    attachmentMime: cleanText(body.attachmentMime, 80),
+    attachmentDataUrl: sanitizeLibraryAttachmentDataUrl(body.attachmentDataUrl),
+    isPinned: Boolean(body.isPinned),
+    isFavorite: Boolean(body.isFavorite),
+    personalNote: typeof body.personalNote === 'string' ? body.personalNote.slice(0, 2000) : '',
+    downloadsCount: Math.max(0, Number(body.downloadsCount) || 0),
+    viewsCount: Math.max(0, Number(body.viewsCount) || 0),
+    clonedFromId: cleanText(body.clonedFromId, 128),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  libraryState = {
+    ...libraryState,
+    resources: [item, ...libraryState.resources.filter((r) => r.id !== item.id)].slice(0, 200),
+    updatedAt: nowIso,
+  };
+  res.status(201).json({ item });
+});
+
+app.put('/api/library/resources/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 128);
+  const existing = libraryState.resources.find((r) => r.id === id);
+  if (!existing) {
+    res.status(404).json({ error: 'Không tìm thấy tài liệu trong thư viện.' });
+    return;
+  }
+  const body = (req.body || {}) as Partial<LibraryResourceItem>;
+  const nowIso = new Date().toISOString();
+  const updated: LibraryResourceItem = {
+    ...existing,
+    title: body.title !== undefined ? cleanText(body.title, 180) || existing.title : existing.title,
+    type:
+      body.type !== undefined && ALLOWED_LIBRARY_TYPES.has(String(body.type))
+        ? (body.type as LibraryResourceItem['type'])
+        : existing.type,
+    scope:
+      body.scope !== undefined && ALLOWED_LIBRARY_SCOPES.has(String(body.scope))
+        ? (body.scope as LibraryResourceItem['scope'])
+        : existing.scope,
+    grade: body.grade !== undefined ? cleanText(body.grade, 40) || existing.grade : existing.grade,
+    subjectTopic:
+      body.subjectTopic !== undefined
+        ? cleanText(body.subjectTopic, 120) || existing.subjectTopic
+        : existing.subjectTopic,
+    zpdZone:
+      body.zpdZone !== undefined && ALLOWED_LIBRARY_ZPD.has(String(body.zpdZone))
+        ? (body.zpdZone as LibraryResourceItem['zpdZone'])
+        : existing.zpdZone,
+    folderId: body.folderId !== undefined ? cleanText(body.folderId, 128) : existing.folderId,
+    tags: Array.isArray(body.tags)
+      ? body.tags
+          .map((t) => cleanText(t, 40))
+          .filter(Boolean)
+          .slice(0, 12)
+      : existing.tags,
+    accentColor:
+      typeof body.accentColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(body.accentColor.trim())
+        ? body.accentColor.trim()
+        : existing.accentColor,
+    summary: body.summary !== undefined ? cleanText(body.summary, 600) : existing.summary,
+    contentMarkdown:
+      typeof body.contentMarkdown === 'string'
+        ? body.contentMarkdown.slice(0, 15000)
+        : existing.contentMarkdown,
+    latexSnippets: Array.isArray(body.latexSnippets)
+      ? body.latexSnippets
+          .map((s) => (typeof s === 'string' ? s.trim().slice(0, 300) : ''))
+          .filter(Boolean)
+          .slice(0, 12)
+      : existing.latexSnippets,
+    videoUrl: body.videoUrl !== undefined ? sanitizeLibraryUrl(body.videoUrl) : existing.videoUrl,
+    externalUrl:
+      body.externalUrl !== undefined ? sanitizeLibraryUrl(body.externalUrl) : existing.externalUrl,
+    isPinned: body.isPinned !== undefined ? Boolean(body.isPinned) : existing.isPinned,
+    isFavorite: body.isFavorite !== undefined ? Boolean(body.isFavorite) : existing.isFavorite,
+    personalNote:
+      typeof body.personalNote === 'string'
+        ? body.personalNote.slice(0, 2000)
+        : existing.personalNote,
+    downloadsCount:
+      typeof body.downloadsCount === 'number'
+        ? Math.max(0, Math.floor(body.downloadsCount))
+        : existing.downloadsCount,
+    viewsCount:
+      typeof body.viewsCount === 'number'
+        ? Math.max(0, Math.floor(body.viewsCount))
+        : existing.viewsCount,
+    updatedAt: nowIso,
+  };
+
+  libraryState = {
+    ...libraryState,
+    resources: libraryState.resources.map((r) => (r.id === id ? updated : r)),
+    updatedAt: nowIso,
+  };
+  res.json({ item: updated });
+});
+
+app.delete('/api/library/resources/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 128);
+  const nowIso = new Date().toISOString();
+  libraryState = {
+    ...libraryState,
+    resources: libraryState.resources.filter((r) => r.id !== id),
+    updatedAt: nowIso,
+  };
+  res.json({ deleted: true, id });
+});
+
+app.post('/api/library/folders', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<LibraryFolder>;
+  const name = cleanText(body.name, 80);
+  if (!name) {
+    res.status(400).json({ error: 'Tên thư mục không được để trống.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const id =
+    typeof body.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(body.id)
+      ? body.id
+      : `fld-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
+
+  const folder: LibraryFolder = {
+    id,
+    name,
+    color:
+      typeof body.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(body.color.trim())
+        ? body.color.trim()
+        : '#0F2D52',
+    iconName: cleanText(body.iconName, 32) || 'Folder',
+    scope: ALLOWED_LIBRARY_SCOPES.has(String(body.scope))
+      ? (body.scope as LibraryFolder['scope'])
+      : 'personal',
+    ownerUid: cleanText(body.ownerUid, 128) || 'demo-teacher-khoi',
+    ownerEmail: cleanText(body.ownerEmail, 160).toLowerCase() || 'thaykhoi.tks@gmail.com',
+    description: cleanText(body.description, 240),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  libraryState = {
+    ...libraryState,
+    folders: [...libraryState.folders.filter((f) => f.id !== folder.id), folder].slice(0, 80),
+    updatedAt: nowIso,
+  };
+  res.status(201).json({ folder });
+});
+
+app.delete('/api/library/folders/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 128);
+  const nowIso = new Date().toISOString();
+  libraryState = {
+    ...libraryState,
+    folders: libraryState.folders.filter((f) => f.id !== id),
+    resources: libraryState.resources.map((r) => (r.folderId === id ? { ...r, folderId: '' } : r)),
+    updatedAt: nowIso,
+  };
+  res.json({ deleted: true, id });
 });
 
 app.get('/api/zpd/rooms/:roomId', (req: Request, res: Response) => {

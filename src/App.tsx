@@ -16,6 +16,8 @@ import {
   Lock,
   Compass,
   Calendar,
+  BookOpen,
+  Zap,
 } from 'lucide-react';
 import {
   ASSET_IMAGES,
@@ -43,6 +45,8 @@ import { OperationsPortal } from './components/OperationsPortal';
 import { BackendCmsPortal } from './components/BackendCmsPortal';
 import { ZpdMultiBoardClassroom } from './components/ZpdMultiBoardClassroom';
 import { ClassScheduleHub } from './components/ClassScheduleHub';
+import { ResourceLibraryHub } from './components/ResourceLibraryHub';
+import { QuickJoinModal } from './components/QuickJoinModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 import { auth } from './firebase';
@@ -53,16 +57,26 @@ import {
   subscribeSiteCms,
 } from './services/operationsService';
 
-type ActiveView = 'public' | 'operations' | 'backend' | 'zpd' | 'schedule';
+type ActiveView = 'public' | 'operations' | 'backend' | 'zpd' | 'schedule' | 'library';
 
 function getInitialViewFromHash(): ActiveView {
   if (typeof window === 'undefined') return 'public';
   const hash = window.location.hash.toLowerCase();
-  if (hash === '#backend' || hash === '#admin' || hash === '#cms') return 'backend';
-  if (hash === '#zpd' || hash === '#classroom') return 'zpd';
-  if (hash === '#schedule' || hash === '#lich-hoc') return 'schedule';
-  if (hash === '#operations' || hash === '#ops') return 'operations';
+  if (hash.startsWith('#backend') || hash.startsWith('#admin') || hash.startsWith('#cms')) return 'backend';
+  if (hash.startsWith('#zpd') || hash.startsWith('#classroom')) return 'zpd';
+  if (hash.startsWith('#schedule') || hash.startsWith('#lich-hoc')) return 'schedule';
+  if (hash.startsWith('#library') || hash.startsWith('#thu-vien')) return 'library';
+  if (hash.startsWith('#operations') || hash.startsWith('#ops')) return 'operations';
   return 'public';
+}
+
+function getInitialLibraryItemIdFromHash(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf('?');
+  if (qIdx === -1) return null;
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  return params.get('item');
 }
 
 export default function App() {
@@ -90,6 +104,11 @@ export default function App() {
   const [prefilledNote, setPrefilledNote] = useState<string>('');
   const [zpdLaunchRoomId, setZpdLaunchRoomId] = useState<string>('tks-zpd-room-1');
   const [zpdLaunchRole, setZpdLaunchRole] = useState<ClassroomRole>('teacher');
+  const [quickJoinOpen, setQuickJoinOpen] = useState<boolean>(false);
+  const [quickJoinBanner, setQuickJoinBanner] = useState<string | null>(null);
+  const [libraryDeepLinkItemId, setLibraryDeepLinkItemId] = useState<string | null>(
+    getInitialLibraryItemIdFromHash
+  );
 
   function navigateView(nextView: ActiveView) {
     setActiveView(nextView);
@@ -101,17 +120,21 @@ export default function App() {
           ? '#zpd'
           : nextView === 'schedule'
           ? '#schedule'
+          : nextView === 'library'
+          ? '#library'
           : nextView === 'operations'
           ? '#operations'
           : '';
       if (targetHash) {
         window.history.replaceState(null, '', targetHash);
       } else if (
-        window.location.hash === '#backend' ||
-        window.location.hash === '#zpd' ||
-        window.location.hash === '#schedule' ||
-        window.location.hash === '#lich-hoc' ||
-        window.location.hash === '#operations'
+        window.location.hash.startsWith('#backend') ||
+        window.location.hash.startsWith('#zpd') ||
+        window.location.hash.startsWith('#schedule') ||
+        window.location.hash.startsWith('#lich-hoc') ||
+        window.location.hash.startsWith('#library') ||
+        window.location.hash.startsWith('#thu-vien') ||
+        window.location.hash.startsWith('#operations')
       ) {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
@@ -119,15 +142,18 @@ export default function App() {
     }
   }
 
-  function launchZpdClassroom(roomId?: string, role?: ClassroomRole) {
+  function launchZpdClassroom(roomId?: string, role?: ClassroomRole, bannerNote?: string) {
     if (roomId) setZpdLaunchRoomId(roomId);
     if (role) setZpdLaunchRole(role);
+    setQuickJoinBanner(bannerNote || null);
     navigateView('zpd');
   }
 
   useEffect(() => {
     const onHashChange = () => {
       const next = getInitialViewFromHash();
+      const deepItem = getInitialLibraryItemIdFromHash();
+      if (deepItem) setLibraryDeepLinkItemId(deepItem);
       if (next !== 'public') {
         setActiveView(next);
       }
@@ -367,6 +393,17 @@ export default function App() {
       });
   }
 
+  const quickJoinModalEl = (
+    <QuickJoinModal
+      open={quickJoinOpen}
+      lang={lang}
+      onClose={() => setQuickJoinOpen(false)}
+      onEnterClassroom={(roomId, role, bannerNote) =>
+        launchZpdClassroom(roomId, role, bannerNote)
+      }
+    />
+  );
+
   if (activeView === 'operations') {
     return (
       <ErrorBoundary>
@@ -376,6 +413,7 @@ export default function App() {
           onToggleLang={setLang}
           onBackToHome={() => navigateView('public')}
         />
+        {quickJoinModalEl}
       </ErrorBoundary>
     );
   }
@@ -390,7 +428,9 @@ export default function App() {
           onBackToHome={() => navigateView('public')}
           onOpenZpdClassroom={(roomId) => launchZpdClassroom(roomId, 'teacher')}
           onOpenOperationsPortal={() => navigateView('operations')}
+          onOpenLibrary={() => navigateView('library')}
         />
+        {quickJoinModalEl}
       </ErrorBoundary>
     );
   }
@@ -403,7 +443,25 @@ export default function App() {
           onBackToHome={() => navigateView('public')}
           onJoinClassroom={(roomId, role) => launchZpdClassroom(roomId, role)}
           onOpenBackendCms={() => navigateView('backend')}
+          onOpenQuickJoin={() => setQuickJoinOpen(true)}
+          onOpenLibrary={() => navigateView('library')}
         />
+        {quickJoinModalEl}
+      </ErrorBoundary>
+    );
+  }
+
+  if (activeView === 'library') {
+    return (
+      <ErrorBoundary>
+        <ResourceLibraryHub
+          lang={lang}
+          initialItemId={libraryDeepLinkItemId}
+          onBackToHome={() => navigateView('public')}
+          onOpenZpdClassroom={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
+          onOpenQuickJoin={() => setQuickJoinOpen(true)}
+        />
+        {quickJoinModalEl}
       </ErrorBoundary>
     );
   }
@@ -415,9 +473,13 @@ export default function App() {
           lang={lang}
           initialRoomId={zpdLaunchRoomId}
           initialRole={zpdLaunchRole}
+          quickJoinBanner={quickJoinBanner}
+          onDismissQuickJoinBanner={() => setQuickJoinBanner(null)}
           onBackToHome={() => navigateView('public')}
           onOpenScheduleHub={() => navigateView('schedule')}
+          onOpenLibrary={() => navigateView('library')}
         />
+        {quickJoinModalEl}
       </ErrorBoundary>
     );
   }
@@ -439,7 +501,7 @@ export default function App() {
           {/* Zone 2: 5 concise single-line text nav links */}
           <nav
             aria-label={lang === 'vi' ? 'Điều hướng chính' : 'Primary navigation'}
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-[#1E4B85]"
+            className="hidden md:flex items-center gap-6 text-sm font-medium text-[#1E4B85]"
           >
             <a
               href="#phuong-phap"
@@ -447,18 +509,19 @@ export default function App() {
             >
               {ui.nav.method}
             </a>
-            <a
-              href="#gia-su-ai"
-              className="hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              onClick={() => navigateView('library')}
+              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {ui.nav.tutor}
-            </a>
+              {lang === 'vi' ? 'Thư viện TKS' : 'Library'}
+            </button>
             <button
               type="button"
               onClick={() => navigateView('schedule')}
               className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {lang === 'vi' ? 'Lịch học & Vào lớp' : 'Class Schedule'}
+              {lang === 'vi' ? 'Lịch học' : 'Schedule'}
             </button>
             <button
               type="button"
@@ -475,8 +538,16 @@ export default function App() {
             </a>
           </nav>
 
-          {/* Zone 3: 1 primary action CTA (plus mobile menu button on <md) */}
+          {/* Zone 3: Quick-Join CTA + Primary CTA (plus mobile menu button on <md) */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setQuickJoinOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{lang === 'vi' ? 'Vào lớp nhanh' : 'Quick Join'}</span>
+            </button>
             <button
               type="button"
               onClick={() => scrollToSection('dang-ky')}
@@ -514,6 +585,26 @@ export default function App() {
                 {item.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setQuickJoinOpen(true);
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Vào lớp nhanh bằng Gmail (Không cần tìm lớp)' : 'One-Click Gmail Quick Join'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                navigateView('library');
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Thư viện Cá nhân & Thư viện Chung TKS' : 'Personal & Center Library'}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -669,11 +760,20 @@ export default function App() {
                   </p>
                 </div>
 
-                <div className="mt-9 pt-8 border-t border-slate-200 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3.5">
+                <div className="mt-9 pt-8 border-t border-slate-200 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setQuickJoinOpen(true)}
+                    className="min-h-[48px] px-5 py-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Zap className="w-4 h-4" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Vào lớp nhanh bằng Gmail' : 'Quick Join via Gmail'}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => scrollToSection('dang-ky')}
-                    className="min-h-[48px] px-6 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[48px] px-5 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <span>{ui.hero.primaryCta}</span>
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -681,20 +781,20 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => navigateView('schedule')}
+                    onClick={() => navigateView('library')}
                     className="min-h-[48px] px-5 py-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Calendar className="w-4 h-4" aria-hidden="true" />
-                    <span>{lang === 'vi' ? 'Lịch học & Vào lớp Gmail' : 'Schedule & Gmail Login'}</span>
+                    <BookOpen className="w-4 h-4" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Thư viện Cá nhân & Chung' : 'Digital Library'}</span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
-                    className="min-h-[48px] px-5 py-3 rounded-lg border border-[#0F2D52]/25 hover:border-[#0F2D52] text-[#0F2D52] text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => navigateView('schedule')}
+                    className="min-h-[48px] px-4 py-3 rounded-lg border border-[#0F2D52]/25 hover:border-[#0F2D52] text-[#0F2D52] text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Compass className="w-4 h-4" aria-hidden="true" />
-                    <span>{lang === 'vi' ? 'Lớp học Đa bảng ZPD' : 'ZPD Classroom'}</span>
+                    <Calendar className="w-4 h-4" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Lịch học (Nhắc 10p)' : 'Schedule'}</span>
                   </button>
                 </div>
               </div>
@@ -2122,6 +2222,7 @@ export default function App() {
         onOpenAutopilot={() => setAutopilotOpen(true)}
         onJumpToBooking={() => scrollToSection('dang-ky')}
       />
+      {quickJoinModalEl}
       </div>
     </ErrorBoundary>
   );

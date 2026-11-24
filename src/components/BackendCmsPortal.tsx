@@ -50,6 +50,7 @@ interface BackendCmsPortalProps {
   onBackToHome: () => void;
   onOpenZpdClassroom: (roomId?: string) => void;
   onOpenOperationsPortal: () => void;
+  onOpenLibrary?: () => void;
 }
 
 type BackendTab =
@@ -70,6 +71,7 @@ export function BackendCmsPortal({
   onBackToHome,
   onOpenZpdClassroom,
   onOpenOperationsPortal,
+  onOpenLibrary,
 }: BackendCmsPortalProps) {
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
   const [authReady, setAuthReady] = useState(false);
@@ -571,6 +573,16 @@ export function BackendCmsPortal({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {onOpenLibrary && (
+              <button
+                type="button"
+                onClick={onOpenLibrary}
+                className="hidden md:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Thư viện TKS</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenZpdClassroom()}

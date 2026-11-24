@@ -65,3 +65,25 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.tks-print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  .tks-no-print {
+    display: none !important;
+  }
+  .tks-print-only {
+    display: block !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f2d52 !important;
+  }
+}
+

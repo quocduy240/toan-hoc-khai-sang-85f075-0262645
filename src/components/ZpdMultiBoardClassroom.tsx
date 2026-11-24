@@ -78,13 +78,17 @@ import { ZpdDistributionMatrix } from './ZpdDistributionMatrix';
 import { LiveMeetStage } from './LiveMeetStage';
 import { MultimodalQuestionHub } from './MultimodalQuestionHub';
 import { ParentObserverAndPrincipalPanel } from './ParentObserverAndPrincipalPanel';
+import { ClassroomSmartCultureDock } from './ClassroomSmartCultureDock';
 
 interface ZpdMultiBoardClassroomProps {
   lang: Lang;
   initialRoomId?: string;
   initialRole?: ClassroomRole;
+  quickJoinBanner?: string | null;
+  onDismissQuickJoinBanner?: () => void;
   onBackToHome: () => void;
   onOpenScheduleHub?: () => void;
+  onOpenLibrary?: () => void;
 }
 
 interface ZpdAiMessage {
@@ -310,9 +314,16 @@ export function ZpdMultiBoardClassroom({
   lang,
   initialRoomId,
   initialRole,
+  quickJoinBanner,
+  onDismissQuickJoinBanner,
   onBackToHome,
   onOpenScheduleHub,
+  onOpenLibrary,
 }: ZpdMultiBoardClassroomProps) {
+  // Ergonomic Universal Zoom, Full-Stage Expand & Teacher Calm Focus Mode
+  const [stageZoom, setStageZoom] = useState<number>(100);
+  const [expandedStage, setExpandedStage] = useState<boolean>(false);
+  const [teacherFocusMode, setTeacherFocusMode] = useState<boolean>(false);
   const [roleView, setRoleView] = useState<ClassroomRole>(initialRole || 'teacher');
   const [boards] = useState<ZpdBoardConfig[]>(INITIAL_ZPD_BOARDS);
 
@@ -1314,6 +1325,17 @@ export function ZpdMultiBoardClassroom({
               </button>
             </div>
 
+            {onOpenLibrary && (
+              <button
+                type="button"
+                onClick={onOpenLibrary}
+                className="h-9 px-3 rounded-lg border border-white/25 text-white hover:bg-white/10 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+                <span>Thư viện</span>
+              </button>
+            )}
+
             {onOpenScheduleHub && (
               <button
                 type="button"
@@ -1470,8 +1492,58 @@ export function ZpdMultiBoardClassroom({
         )}
       </div>
 
-      {/* TEACHER REAL-TIME INCOMING STUDENT QUESTION ALERT BANNER */}
-      {roleView === 'teacher' && (toastQuestion || unreadQuestions.length > 0) && (
+      {/* QUICK-JOIN WELCOME BANNER (WHEN ROUTED AUTOMATICALLY VIA GMAIL) */}
+      {quickJoinBanner && (
+        <div className="bg-emerald-700 text-white border-b border-emerald-900/30">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs">
+            <span className="font-semibold">{quickJoinBanner}</span>
+            {onDismissQuickJoinBanner && (
+              <button
+                type="button"
+                onClick={onDismissQuickJoinBanner}
+                className="text-emerald-100 hover:text-white underline text-[11px] shrink-0 cursor-pointer"
+              >
+                Đã rõ
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ERGONOMIC SMART ZOOM, PRE-STAGED LIBRARY MATERIALS, TEACHER FOCUS SHIELD & RESPECT CULTURE DOCK */}
+      <ClassroomSmartCultureDock
+        roleView={roleView}
+        students={students}
+        activeStudent={activeStudent}
+        activeBoard={
+          roleView === 'student'
+            ? studentResolvedBoard
+            : boards.find((b) => b.id === focusedBoardId) || boards[0]
+        }
+        activeTier={
+          roleView === 'student'
+            ? studentResolvedTier
+            : boardTiers[(boards.find((b) => b.id === focusedBoardId) || boards[0]).id] || 'zpd'
+        }
+        stageZoom={stageZoom}
+        onChangeStageZoom={setStageZoom}
+        expandedStage={expandedStage}
+        onToggleExpandedStage={() => {
+          setExpandedStage((v) => {
+            const next = !v;
+            if (next) setAiOpen(false);
+            return next;
+          });
+        }}
+        teacherFocusMode={teacherFocusMode}
+        onToggleTeacherFocusMode={() => setTeacherFocusMode((v) => !v)}
+        unreadQuestions={unreadQuestions}
+        onOpenQuestionPopup={handleOpenQuestionPopup}
+        onOpenLibrary={() => onOpenLibrary?.()}
+      />
+
+      {/* TEACHER REAL-TIME INCOMING STUDENT QUESTION ALERT BANNER (QUEUED CALMLY WHEN FOCUS MODE IS ON) */}
+      {roleView === 'teacher' && !teacherFocusMode && (toastQuestion || unreadQuestions.length > 0) && (
         <div className="bg-[#C8102E] text-white border-b border-red-900/40">
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             {(() => {
@@ -1530,9 +1602,14 @@ export function ZpdMultiBoardClassroom({
         </div>
       )}
 
-      {/* Main Split: Classroom Stage + Connected Socratic AI Sidebar */}
-      <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 xl:grid-cols-12 gap-5 flex-1">
-        <div className={aiOpen ? 'xl:col-span-8 space-y-5' : 'xl:col-span-12 space-y-5'}>
+      {/* Main Split: Zoomable Classroom Stage + Connected Socratic AI Sidebar */}
+      <div
+        className={`${
+          expandedStage ? 'max-w-full px-3 sm:px-5' : 'max-w-[1440px] px-4 sm:px-6'
+        } w-full mx-auto py-5 grid grid-cols-1 xl:grid-cols-12 gap-5 flex-1 transition-all`}
+        style={{ zoom: stageZoom / 100 }}
+      >
+        <div className={aiOpen && !expandedStage ? 'xl:col-span-8 space-y-5' : 'xl:col-span-12 space-y-5'}>
           {/* LIVE ZOOM / MEET WEBRTC VIDEO STAGE (SHARED ACROSS ALL 4 ROLES) */}
           <LiveMeetStage
             roleView={roleView}

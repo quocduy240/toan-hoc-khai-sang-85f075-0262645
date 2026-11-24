@@ -17,6 +17,8 @@ import {
   Send,
   Loader2,
   AlertCircle,
+  Zap,
+  BookOpen,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
@@ -41,6 +43,8 @@ interface ClassScheduleHubProps {
   onBackToHome: () => void;
   onJoinClassroom: (roomId: string, role: ClassroomRole) => void;
   onOpenBackendCms?: () => void;
+  onOpenQuickJoin?: () => void;
+  onOpenLibrary?: () => void;
 }
 
 function formatCountdown(msRemaining: number): string {
@@ -61,6 +65,8 @@ export function ClassScheduleHub({
   onBackToHome,
   onJoinClassroom,
   onOpenBackendCms,
+  onOpenQuickJoin,
+  onOpenLibrary,
 }: ClassScheduleHubProps) {
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
   const [authLoading, setAuthLoading] = useState(false);
@@ -249,6 +255,28 @@ export function ClassScheduleHub({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenQuickJoin && (
+              <button
+                type="button"
+                onClick={onOpenQuickJoin}
+                className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Vào lớp nhanh</span>
+              </button>
+            )}
+
+            {onOpenLibrary && (
+              <button
+                type="button"
+                onClick={onOpenLibrary}
+                className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-white items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Thư viện TKS</span>
+              </button>
+            )}
+
             {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
               <button
                 type="button"

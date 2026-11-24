@@ -34,6 +34,14 @@ service cloud.firestore {
       );
     }
 
+    function isTeacherOrAdmin() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['teacher', 'admin']
+      );
+    }
+
     function isOwner(uid) {
       return isVerifiedUser() && request.auth.uid == uid;
     }
@@ -407,6 +415,71 @@ service cloud.firestore {
         data.status in ['scheduled', 'live', 'completed', 'cancelled'] &&
         data.reminder10mSent is bool &&
         isValidString(data.notes, 0, 300) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLibraryResource(data) {
+      return data.keys().hasAll([
+          'title', 'type', 'scope', 'ownerUid', 'ownerEmail', 'ownerName', 'ownerRole',
+          'grade', 'subjectTopic', 'zpdZone', 'folderId', 'tags', 'accentColor', 'summary',
+          'contentMarkdown', 'latexSnippets', 'videoUrl', 'externalUrl', 'attachmentName',
+          'attachmentMime', 'isPinned', 'isFavorite', 'personalNote', 'downloadsCount',
+          'viewsCount', 'clonedFromId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'type', 'scope', 'ownerUid', 'ownerEmail', 'ownerName', 'ownerRole',
+          'grade', 'subjectTopic', 'zpdZone', 'folderId', 'tags', 'accentColor', 'summary',
+          'contentMarkdown', 'latexSnippets', 'videoUrl', 'externalUrl', 'attachmentName',
+          'attachmentMime', 'isPinned', 'isFavorite', 'personalNote', 'downloadsCount',
+          'viewsCount', 'clonedFromId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.title, 2, 180) &&
+        data.type in ['exam', 'document', 'video', 'resource'] &&
+        data.scope in ['center_shared', 'personal'] &&
+        isValidId(data.ownerUid) &&
+        isValidString(data.ownerEmail, 5, 160) &&
+        isValidString(data.ownerName, 2, 80) &&
+        data.ownerRole in ['teacher', 'student', 'admin'] &&
+        isValidString(data.grade, 2, 40) &&
+        isValidString(data.subjectTopic, 2, 120) &&
+        data.zpdZone in ['actual', 'zpd', 'scaffold', 'all'] &&
+        isValidString(data.folderId, 0, 128) &&
+        isBoundedStringList(data.tags, 12) &&
+        isValidString(data.accentColor, 4, 24) &&
+        isValidString(data.summary, 0, 600) &&
+        isValidString(data.contentMarkdown, 0, 15000) &&
+        isBoundedStringList(data.latexSnippets, 12) &&
+        isValidString(data.videoUrl, 0, 400) &&
+        isValidString(data.externalUrl, 0, 400) &&
+        isValidString(data.attachmentName, 0, 140) &&
+        isValidString(data.attachmentMime, 0, 80) &&
+        data.isPinned is bool &&
+        data.isFavorite is bool &&
+        isValidString(data.personalNote, 0, 2000) &&
+        data.downloadsCount is int && data.downloadsCount >= 0 &&
+        data.viewsCount is int && data.viewsCount >= 0 &&
+        isValidString(data.clonedFromId, 0, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLibraryFolder(data) {
+      return data.keys().hasAll([
+          'name', 'color', 'iconName', 'scope', 'ownerUid', 'ownerEmail',
+          'description', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'color', 'iconName', 'scope', 'ownerUid', 'ownerEmail',
+          'description', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 1, 80) &&
+        isValidString(data.color, 4, 24) &&
+        isValidString(data.iconName, 1, 32) &&
+        data.scope in ['center_shared', 'personal'] &&
+        isValidId(data.ownerUid) &&
+        isValidString(data.ownerEmail, 5, 160) &&
+        isValidString(data.description, 0, 240) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -818,6 +891,103 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(scheduleId) && isAdmin();
+    }
+
+    // 18. Personal & Center Shared Digital Library Resources
+    match /library_resources/{resourceId} {
+      allow get: if isVerifiedUser() && isValidId(resourceId) && (
+        existing().scope == 'center_shared' ||
+        existing().ownerUid == request.auth.uid ||
+        existing().ownerEmail == request.auth.token.email ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.scope == 'center_shared' ||
+        resource.data.ownerUid == request.auth.uid ||
+        resource.data.ownerEmail == request.auth.token.email ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(resourceId) &&
+        isValidLibraryResource(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().ownerEmail == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().scope == 'personal' ||
+          (incoming().scope == 'center_shared' && isTeacherOrAdmin())
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(resourceId) &&
+        isValidLibraryResource(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().ownerEmail == existing().ownerEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            (incoming().scope == existing().scope || (incoming().scope == 'center_shared' && isTeacherOrAdmin())) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'type', 'scope', 'grade', 'subjectTopic', 'zpdZone', 'folderId',
+              'tags', 'accentColor', 'summary', 'contentMarkdown', 'latexSnippets',
+              'videoUrl', 'externalUrl', 'attachmentName', 'attachmentMime',
+              'isPinned', 'isFavorite', 'personalNote', 'downloadsCount', 'viewsCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(resourceId) && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 19. Custom Visual Library Folders & Bookshelves
+    match /library_folders/{folderId} {
+      allow get: if isVerifiedUser() && isValidId(folderId) && (
+        existing().scope == 'center_shared' ||
+        existing().ownerUid == request.auth.uid ||
+        existing().ownerEmail == request.auth.token.email ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.scope == 'center_shared' ||
+        resource.data.ownerUid == request.auth.uid ||
+        resource.data.ownerEmail == request.auth.token.email ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(folderId) &&
+        isValidLibraryFolder(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().ownerEmail == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().scope == 'personal' ||
+          (incoming().scope == 'center_shared' && isTeacherOrAdmin())
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(folderId) &&
+        isValidLibraryFolder(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().ownerEmail == existing().ownerEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().scope == existing().scope &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'color', 'iconName', 'description', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(folderId) && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
     }
   }
 }
