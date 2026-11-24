@@ -24,10 +24,21 @@ import {
   SlidersHorizontal,
   Wifi,
   WifiOff,
+  Eye,
+  ShieldCheck,
+  BellRing,
+  Calendar,
+  X,
+  Mic,
+  Image as ImageIcon,
+  ExternalLink,
+  Heart,
+  Monitor,
 } from 'lucide-react';
 import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
 import type { Lang } from '../types/app';
+import { auth } from '../firebase';
 import {
   CROSS_GRADE_BRIDGES,
   INITIAL_ZPD_BOARDS,
@@ -37,9 +48,14 @@ import {
 } from '../data/zpdClassroomData';
 import type {
   BoardWhiteboardData,
+  ClassEnrollmentRequest,
   ClassroomPeer,
+  ClassroomRole,
   DistributionTargetBoardId,
+  MediaQuestionItem,
   SharedClassroomState,
+  TeacherLiveBroadcastState,
+  WebRtcSignalPayload,
   WhiteboardNote,
   WhiteboardStroke,
   ZpdDistributionMap,
@@ -51,15 +67,24 @@ import {
   createDefaultSharedClassroomState,
   loadZpdSessionFromFirestore,
   saveZpdSessionToFirestore,
+  submitZpdClassRequestToFirestore,
+  type IncomingWebRtcSignal,
   type RealtimeConnectionStatus,
 } from '../services/zpdRealtimeService';
+import { playGentleReminderChime } from '../services/academyService';
 import { MathFormula } from './MathFormula';
 import { SharedWhiteboardCanvas } from './SharedWhiteboardCanvas';
 import { ZpdDistributionMatrix } from './ZpdDistributionMatrix';
+import { LiveMeetStage } from './LiveMeetStage';
+import { MultimodalQuestionHub } from './MultimodalQuestionHub';
+import { ParentObserverAndPrincipalPanel } from './ParentObserverAndPrincipalPanel';
 
 interface ZpdMultiBoardClassroomProps {
   lang: Lang;
+  initialRoomId?: string;
+  initialRole?: ClassroomRole;
   onBackToHome: () => void;
+  onOpenScheduleHub?: () => void;
 }
 
 interface ZpdAiMessage {
@@ -281,28 +306,59 @@ const ZPD_STATE_META: Record<StudentZpdState, { vi: string; en: string; cls: str
 
 const EMPTY_WHITEBOARD: BoardWhiteboardData = { strokes: [], notes: [] };
 
-export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClassroomProps) {
-  const [roleView, setRoleView] = useState<'teacher' | 'student'>('teacher');
+export function ZpdMultiBoardClassroom({
+  lang,
+  initialRoomId,
+  initialRole,
+  onBackToHome,
+  onOpenScheduleHub,
+}: ZpdMultiBoardClassroomProps) {
+  const [roleView, setRoleView] = useState<ClassroomRole>(initialRole || 'teacher');
   const [boards] = useState<ZpdBoardConfig[]>(INITIAL_ZPD_BOARDS);
 
   // Real-time room & shared authoritative state
-  const [roomId, setRoomId] = useState<string>('tks-zpd-room-1');
-  const [roomInput, setRoomInput] = useState<string>('tks-zpd-room-1');
+  const resolvedInitRoom = initialRoomId?.trim() || 'tks-zpd-room-1';
+  const [roomId, setRoomId] = useState<string>(resolvedInitRoom);
+  const [roomInput, setRoomInput] = useState<string>(resolvedInitRoom);
   const [sharedState, setSharedState] = useState<SharedClassroomState>(() =>
-    createDefaultSharedClassroomState('tks-zpd-room-1')
+    createDefaultSharedClassroomState(resolvedInitRoom)
   );
   const [wsStatus, setWsStatus] = useState<RealtimeConnectionStatus>('connecting');
   const [peers, setPeers] = useState<ClassroomPeer[]>([]);
+  const [selfPeerId, setSelfPeerId] = useState<string | null>(null);
+  const [incomingSignal, setIncomingSignal] = useState<IncomingWebRtcSignal | null>(null);
+  const [mediaActive, setMediaActive] = useState<boolean>(false);
   const [syncNotice, setSyncNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [cloudBusy, setCloudBusy] = useState<'idle' | 'saving' | 'loading'>('idle');
   const clientRef = useRef<ZpdRealtimeClient | null>(null);
 
+  // Teacher Incoming Student Notification + Board Popup Modal state
+  const [popupQuestionId, setPopupQuestionId] = useState<string | null>(null);
+  const [popupFeedbackDraft, setPopupFeedbackDraft] = useState<string>('');
+  const [toastQuestion, setToastQuestion] = useState<MediaQuestionItem | null>(null);
+  const seenQuestionIdsRef = useRef<Set<string>>(new Set());
+
+  // Sync external launch roomId/role when jumping from ClassScheduleHub or Admin
+  useEffect(() => {
+    if (initialRoomId && initialRoomId !== roomId) {
+      setRoomId(initialRoomId);
+      setRoomInput(initialRoomId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialRoomId]);
+
+  useEffect(() => {
+    if (initialRole) {
+      setRoleView(initialRole);
+    }
+  }, [initialRole]);
+
   // Local UI preferences (not forced globally)
-  const [showDistributionPanel, setShowDistributionPanel] = useState<boolean>(true);
+  const [showDistributionPanel, setShowDistributionPanel] = useState<boolean>(false);
   const [boardSurfaceModes, setBoardSurfaceModes] = useState<
     Record<string, 'mafs' | 'whiteboard' | 'split'>
   >({
-    'board-1': 'mafs',
+    'board-1': 'whiteboard',
     'board-2': 'whiteboard',
     'board-3': 'mafs',
     'board-4': 'mafs',
@@ -324,7 +380,7 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
   } | null>(null);
 
   // Connected 24/7 Socratic AI Tutor state (JSON-State-synced)
-  const [aiOpen, setAiOpen] = useState(true);
+  const [aiOpen, setAiOpen] = useState(false);
   const [aiInput, setAiInput] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiMessages, setAiMessages] = useState<ZpdAiMessage[]>([
@@ -333,8 +389,8 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
       role: 'model',
       text:
         lang === 'vi'
-          ? 'Xin chào! Gia sư AI ZPD 24/7 đã đồng bộ JSON State với hệ thống Bảng Trắng Thời Gian Thực và Ma trận Phân phối ZPD 3 nhóm. Hãy hỏi cách gỡ bế tắc hoặc kịch bản giảng liên thông xuyên cấp bất cứ lúc nào.'
-          : 'Hello! The 24/7 ZPD AI Tutor is live-synced with the real-time whiteboard and 3-tier ZPD distribution matrix via JSON State.',
+          ? 'Xin chào! Gia sư AI ZPD 24/7 đã đồng bộ JSON State với hệ thống Bảng Trắng CAD Thời Gian Thực, Phòng Video Live và Ma trận Phân phối ZPD 3 nhóm. Hãy hỏi cách gỡ bế tắc hoặc kịch bản giảng liên thông xuyên cấp bất cứ lúc nào.'
+          : 'Hello! The 24/7 ZPD AI Tutor is live-synced with the real-time CAD whiteboard, live classroom, and 3-tier ZPD distribution matrix via JSON State.',
     },
   ]);
 
@@ -349,6 +405,10 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
     tangentX,
     zpdDistribution,
     boardWhiteboards,
+    liveBroadcast,
+    mediaQuestions,
+    classRequests,
+    parentReports,
   } = sharedState;
 
   const activeBridge = CROSS_GRADE_BRIDGES[0];
@@ -400,23 +460,72 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
     [students]
   );
 
+  const currentDisplayName = useMemo(() => {
+    const authName = auth.currentUser?.displayName;
+    if (roleView === 'teacher') return authName || 'ThS. Nguyễn Minh Khôi';
+    if (roleView === 'student') return activeStudent.name;
+    if (roleView === 'parent') return `Phụ huynh của ${activeStudent.name}`;
+    return authName || 'Hiệu trưởng / Điều hành TKS';
+  }, [roleView, activeStudent.name]);
+
+  // Detect brand-new incoming student questions & alert Teacher with chime + banner
+  useEffect(() => {
+    if (seenQuestionIdsRef.current.size === 0) {
+      mediaQuestions.forEach((q) => seenQuestionIdsRef.current.add(q.id));
+      return;
+    }
+    const newlyArrived = mediaQuestions.find(
+      (q) => !seenQuestionIdsRef.current.has(q.id) && q.status !== 'resolved'
+    );
+    mediaQuestions.forEach((q) => seenQuestionIdsRef.current.add(q.id));
+    if (newlyArrived && roleView === 'teacher') {
+      playGentleReminderChime('question');
+      setToastQuestion(newlyArrived);
+    }
+  }, [mediaQuestions, roleView]);
+
+  const unreadQuestions = useMemo(
+    () => mediaQuestions.filter((q) => q.status !== 'resolved' && !q.readByTeacher),
+    [mediaQuestions]
+  );
+
+  const pinnedQuestion = useMemo(
+    () =>
+      liveBroadcast.pinnedQuestionId
+        ? mediaQuestions.find((q) => q.id === liveBroadcast.pinnedQuestionId) || null
+        : null,
+    [liveBroadcast.pinnedQuestionId, mediaQuestions]
+  );
+
+  const popupQuestion = useMemo(
+    () =>
+      popupQuestionId ? mediaQuestions.find((q) => q.id === popupQuestionId) || null : null,
+    [popupQuestionId, mediaQuestions]
+  );
+
   // Establish Real-Time WebSocket Connection to Server-Authoritative Room
   useEffect(() => {
     const client = new ZpdRealtimeClient(
       roomId,
       {
         role: roleView,
-        displayName: roleView === 'teacher' ? 'Giáo viên TKS' : activeStudent.name,
-        studentId: roleView === 'student' ? activeStudent.id : undefined,
+        displayName: currentDisplayName,
+        studentId: roleView === 'student' || roleView === 'parent' ? activeStudent.id : undefined,
         zpdLevel: roleView === 'student' ? activeStudent.zpdState : undefined,
+        mediaActive,
+        silentObserver: roleView === 'parent',
       },
       {
         onStatus: setWsStatus,
         onEvent: (evt) => {
           setSharedState((prev) => applyServerWsEvent(prev, evt));
         },
-        onPeers: (nextPeers) => {
+        onPeers: (nextPeers, myId) => {
           setPeers(nextPeers);
+          if (myId) setSelfPeerId(myId);
+        },
+        onSignal: (sig) => {
+          setIncomingSignal(sig);
         },
         onError: (msg) => {
           setSyncNotice({ type: 'err', text: msg });
@@ -439,12 +548,14 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
       type: 'presence:identify',
       payload: {
         role: roleView,
-        displayName: roleView === 'teacher' ? 'Giáo viên TKS' : activeStudent.name,
-        studentId: roleView === 'student' ? activeStudent.id : undefined,
+        displayName: currentDisplayName,
+        studentId: roleView === 'student' || roleView === 'parent' ? activeStudent.id : undefined,
         zpdLevel: roleView === 'student' ? activeStudent.zpdState : undefined,
+        mediaActive: roleView === 'parent' ? false : mediaActive,
+        silentObserver: roleView === 'parent',
       },
     });
-  }, [roleView, activeStudent.id, activeStudent.name, activeStudent.zpdState]);
+  }, [roleView, currentDisplayName, activeStudent.id, activeStudent.zpdState, mediaActive]);
 
   // Helper: Optimistic + Server-Authoritative Classroom Patch
   const dispatchClassroomPatch = useCallback(
@@ -531,17 +642,29 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
     [handleUpdateDistributionRule]
   );
 
-  // Real-time Whiteboard Stroke & Note Handlers
+  // Real-time Whiteboard Stroke, Note & Multi-page CAD Board Handlers
   const handleAddWhiteboardStroke = useCallback(
     (boardId: string, stroke: WhiteboardStroke) => {
       setSharedState((prev) => {
         const cur = prev.boardWhiteboards[boardId] || EMPTY_WHITEBOARD;
         if (cur.strokes.some((s) => s.id === stroke.id)) return prev;
+        const nextPages =
+          Array.isArray(cur.pages) && cur.pages.length > 0
+            ? cur.pages.map((pg, idx) =>
+                idx === Math.max(0, Math.min(cur.pages!.length - 1, cur.activePageIndex ?? 0))
+                  ? { ...pg, strokes: [...pg.strokes.slice(-149), stroke] }
+                  : pg
+              )
+            : cur.pages;
         return {
           ...prev,
           boardWhiteboards: {
             ...prev.boardWhiteboards,
-            [boardId]: { ...cur, strokes: [...cur.strokes.slice(-149), stroke] },
+            [boardId]: {
+              ...cur,
+              strokes: [...cur.strokes.slice(-149), stroke],
+              pages: nextPages,
+            },
           },
         };
       });
@@ -557,17 +680,44 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
     setSharedState((prev) => {
       const cur = prev.boardWhiteboards[boardId] || EMPTY_WHITEBOARD;
       if (cur.notes.some((n) => n.id === note.id)) return prev;
+      const nextPages =
+        Array.isArray(cur.pages) && cur.pages.length > 0
+          ? cur.pages.map((pg, idx) =>
+              idx === Math.max(0, Math.min(cur.pages!.length - 1, cur.activePageIndex ?? 0))
+                ? { ...pg, notes: [...pg.notes.slice(-29), note] }
+                : pg
+            )
+          : cur.pages;
       return {
         ...prev,
         boardWhiteboards: {
           ...prev.boardWhiteboards,
-          [boardId]: { ...cur, notes: [...cur.notes.slice(-29), note] },
+          [boardId]: {
+            ...cur,
+            notes: [...cur.notes.slice(-29), note],
+            pages: nextPages,
+          },
         },
       };
     });
     clientRef.current?.send({
       type: 'whiteboard:add_note',
       payload: { boardId, note },
+    });
+  }, []);
+
+  const handleReplaceWhiteboard = useCallback((boardId: string, nextBoard: BoardWhiteboardData) => {
+    setSharedState((prev) => ({
+      ...prev,
+      boardWhiteboards: {
+        ...prev.boardWhiteboards,
+        [boardId]: nextBoard,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+    clientRef.current?.send({
+      type: 'whiteboard:replace_board',
+      payload: { boardId, board: nextBoard },
     });
   }, []);
 
@@ -584,6 +734,169 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
       payload: { boardId },
     });
   }, []);
+
+  // Live Meet Broadcast, WebRTC Signaling, Multimodal Questions, Enrollment & Parent Report Handlers
+  const handleUpdateBroadcast = useCallback((patch: Partial<TeacherLiveBroadcastState>) => {
+    setSharedState((prev) => ({
+      ...prev,
+      liveBroadcast: { ...prev.liveBroadcast, ...patch },
+      updatedAt: new Date().toISOString(),
+    }));
+    clientRef.current?.send({ type: 'broadcast:update', payload: patch });
+  }, []);
+
+  const handleSendWebRtcSignal = useCallback((payload: WebRtcSignalPayload) => {
+    clientRef.current?.send({ type: 'webrtc:signal', payload });
+  }, []);
+
+  const handleSubmitMediaQuestion = useCallback(
+    (q: Omit<MediaQuestionItem, 'status' | 'createdAt'>) => {
+      const fullItem: MediaQuestionItem = {
+        ...q,
+        status: 'pending',
+        readByTeacher: false,
+        createdAt: new Date().toISOString(),
+      };
+      setSharedState((prev) => ({
+        ...prev,
+        mediaQuestions: [fullItem, ...prev.mediaQuestions.slice(0, 39)],
+      }));
+      clientRef.current?.send({ type: 'question:submit', payload: { question: q } });
+    },
+    []
+  );
+
+  const handleRouteMediaQuestion = useCallback(
+    (questionId: string, mode: 'private' | 'class' | 'bridge') => {
+      clientRef.current?.send({ type: 'question:route', payload: { questionId, mode } });
+      if (mode === 'bridge') {
+        setSyncNotice({
+          type: 'ok',
+          text: 'Đã đưa câu hỏi của học sinh lên Bảng Liên Thông Xuyên Cấp để giảng chung!',
+        });
+      }
+    },
+    []
+  );
+
+  const handleResolveMediaQuestion = useCallback((questionId: string, teacherFeedback: string) => {
+    clientRef.current?.send({
+      type: 'question:resolve',
+      payload: { questionId, teacherFeedback },
+    });
+    setSyncNotice({
+      type: 'ok',
+      text: 'Đã gửi lời động viên & đánh dấu tháo gỡ thành công — tự động cập nhật Báo cáo Phụ huynh!',
+    });
+  }, []);
+
+  const handleOpenQuestionPopup = useCallback((question: MediaQuestionItem) => {
+    setPopupQuestionId(question.id);
+    setPopupFeedbackDraft(
+      question.teacherFeedback ||
+        `Thầy đã xem câu hỏi của con ${question.studentName} và vẽ hướng dẫn trực tiếp trên bảng lớp. Con làm tốt lắm — tiếp tục phát huy nhé!`
+    );
+    setToastQuestion((prev) => (prev?.id === question.id ? null : prev));
+    // Mark as read on server & locally
+    setSharedState((prev) => ({
+      ...prev,
+      mediaQuestions: prev.mediaQuestions.map((item) =>
+        item.id === question.id ? { ...item, readByTeacher: true } : item
+      ),
+    }));
+    clientRef.current?.send({
+      type: 'question:mark_read',
+      payload: { questionId: question.id },
+    });
+  }, []);
+
+  const handleSubmitEnrollment = useCallback(
+    (request: Omit<ClassEnrollmentRequest, 'id' | 'status' | 'principalNote' | 'createdAt'>) => {
+      clientRef.current?.send({ type: 'enrollment:submit', payload: { request } });
+      void submitZpdClassRequestToFirestore(request).catch(() => {});
+    },
+    []
+  );
+
+  const handleApproveEnrollment = useCallback(
+    (params: {
+      requestId: string;
+      assignedBoardId: 'board-1' | 'board-2' | 'board-3' | 'board-4';
+      principalNote: string;
+      addToLiveRoom: boolean;
+    }) => {
+      clientRef.current?.send({ type: 'enrollment:approve', payload: params });
+      setSyncNotice({
+        type: 'ok',
+        text: params.addToLiveRoom
+          ? `Hiệu trưởng đã duyệt và ghép học sinh ngay vào phòng live (${params.assignedBoardId})!`
+          : 'Hiệu trưởng đã duyệt hồ sơ đăng ký lớp học.',
+      });
+    },
+    []
+  );
+
+  const handleUpdateParentReport = useCallback(
+    (params: {
+      studentId: string;
+      teacherWarmNote: string;
+      nextPracticeSuggestion: string;
+      boardSnapshotUrl?: string;
+      boardSnapshotTitle?: string;
+    }) => {
+      setSharedState((prev) => {
+        const cur = prev.parentReports[params.studentId];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          parentReports: {
+            ...prev.parentReports,
+            [params.studentId]: {
+              ...cur,
+              teacherWarmNote: params.teacherWarmNote,
+              nextPracticeSuggestion: params.nextPracticeSuggestion,
+              boardSnapshotUrl: params.boardSnapshotUrl ?? cur.boardSnapshotUrl,
+              boardSnapshotTitle: params.boardSnapshotTitle ?? cur.boardSnapshotTitle,
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        };
+      });
+      clientRef.current?.send({ type: 'report:update', payload: params });
+    },
+    []
+  );
+
+  const handleExportBoardSnapshotToReport = useCallback(
+    (boardId: string, dataUrl: string, title: string, explicitStudentId?: string) => {
+      const targetStudents = explicitStudentId
+        ? students.filter((s) => s.id === explicitStudentId)
+        : boardId === 'bridge'
+          ? students.filter((s) => s.inBridgeGroup || zpdDistribution[s.zpdState]?.targetBoardId === 'bridge')
+          : students.filter((s) => s.boardId === boardId);
+
+      const targets = targetStudents.length > 0 ? targetStudents : [activeStudent];
+      for (const stu of targets) {
+        const existing = parentReports[stu.id];
+        handleUpdateParentReport({
+          studentId: stu.id,
+          teacherWarmNote:
+            existing?.teacherWarmNote ||
+            `Thầy vừa gửi kèm ảnh chụp bảng giảng "${title}" giúp con ${stu.name} xem lại thật rõ ràng.`,
+          nextPracticeSuggestion:
+            existing?.nextPracticeSuggestion ||
+            'Xem lại ảnh chụp bảng giảng và thử tự vẽ lại hình trên vở.',
+          boardSnapshotUrl: dataUrl,
+          boardSnapshotTitle: title,
+        });
+      }
+      setSyncNotice({
+        type: 'ok',
+        text: `Đã đính kèm ảnh chụp "${title}" vào Báo cáo Phụ huynh của ${targets.map((t) => t.name).join(', ')}!`,
+      });
+    },
+    [students, zpdDistribution, activeStudent, parentReports, handleUpdateParentReport]
+  );
 
   // Cloud Firestore Persistence Handlers
   async function handleSaveCloudSnapshot() {
@@ -943,34 +1256,74 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Segmented Role Switcher */}
+          <div className="flex items-center gap-2 shrink-0 overflow-x-auto">
+            {/* 4-Role Segmented Switcher */}
             <div className="inline-flex items-center p-1 rounded-lg bg-white/10">
               <button
                 type="button"
                 onClick={() => setRoleView('teacher')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   roleView === 'teacher'
                     ? 'bg-white text-[#0F2D52]'
                     : 'text-slate-200 hover:text-white'
                 }`}
               >
                 <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Giáo viên (4 Bảng)</span>
+                <span>Giáo viên</span>
+                {unreadQuestions.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#C8102E] text-white font-mono text-[10px] tabular-nums">
+                    {unreadQuestions.length}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
                 onClick={() => setRoleView('student')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   roleView === 'student'
                     ? 'bg-white text-[#0F2D52]'
                     : 'text-slate-200 hover:text-white'
                 }`}
               >
                 <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Học sinh (Bàn ZPD)</span>
+                <span>Học sinh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoleView('parent')}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  roleView === 'parent'
+                    ? 'bg-white text-[#0F2D52]'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Phụ huynh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoleView('principal')}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  roleView === 'principal'
+                    ? 'bg-white text-[#0F2D52]'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Hiệu trưởng</span>
               </button>
             </div>
+
+            {onOpenScheduleHub && (
+              <button
+                type="button"
+                onClick={onOpenScheduleHub}
+                className="h-9 px-3 rounded-lg border border-white/25 text-white hover:bg-white/10 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Calendar className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                <span>Lịch học (10p)</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -982,7 +1335,7 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Gia sư AI ZPD</span>
+              <span>AI ZPD</span>
             </button>
           </div>
         </div>
@@ -1117,14 +1470,149 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
         )}
       </div>
 
+      {/* TEACHER REAL-TIME INCOMING STUDENT QUESTION ALERT BANNER */}
+      {roleView === 'teacher' && (toastQuestion || unreadQuestions.length > 0) && (
+        <div className="bg-[#C8102E] text-white border-b border-red-900/40">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            {(() => {
+              const spotlight = toastQuestion || unreadQuestions[0];
+              return (
+                <>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <BellRing className="w-4 h-4 text-amber-200 shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <span className="font-bold">
+                        Thông tin mới từ {spotlight.studentName} ({spotlight.grade} ·{' '}
+                        {spotlight.boardId.toUpperCase()}):
+                      </span>{' '}
+                      <span className="text-red-50 truncate inline-block max-w-xl align-bottom">
+                        {spotlight.text}
+                      </span>
+                      {spotlight.audioDataUrl && (
+                        <span className="ml-2 px-1.5 py-0.5 rounded bg-white/15 font-mono text-[10px]">
+                          Ghi âm giọng nói
+                        </span>
+                      )}
+                      {spotlight.imageDataUrl && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-white/15 font-mono text-[10px]">
+                          Ảnh đề bài
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenQuestionPopup(spotlight)}
+                      className="h-8 px-3.5 rounded-lg bg-white text-[#C8102E] hover:bg-red-50 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        Mở Popup Bảng Học sinh & Trả lời
+                        {unreadQuestions.length > 1 ? ` (+${unreadQuestions.length - 1})` : ''}
+                      </span>
+                    </button>
+                    {toastQuestion && (
+                      <button
+                        type="button"
+                        onClick={() => setToastQuestion(null)}
+                        className="text-red-100 hover:text-white underline text-[11px] cursor-pointer"
+                      >
+                        Ẩn tạm
+                      </button>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {/* Main Split: Classroom Stage + Connected Socratic AI Sidebar */}
       <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 xl:grid-cols-12 gap-5 flex-1">
         <div className={aiOpen ? 'xl:col-span-8 space-y-5' : 'xl:col-span-12 space-y-5'}>
+          {/* LIVE ZOOM / MEET WEBRTC VIDEO STAGE (SHARED ACROSS ALL 4 ROLES) */}
+          <LiveMeetStage
+            roleView={roleView}
+            displayName={currentDisplayName}
+            peers={peers}
+            selfPeerId={selfPeerId}
+            students={students}
+            liveBroadcast={liveBroadcast}
+            incomingSignal={incomingSignal}
+            onUpdateBroadcast={handleUpdateBroadcast}
+            onSendSignal={handleSendWebRtcSignal}
+            onMediaStatusChange={setMediaActive}
+          />
+
+          {/* PINNED STUDENT QUESTION SPOTLIGHT (WHEN TEACHER ROUTES A QUESTION TO CLASS / BRIDGE / 1-1) */}
+          {pinnedQuestion && (
+            <div className="bg-amber-50/90 border border-amber-300 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+              <div className="space-y-1">
+                <p className="font-mono text-[11px] font-bold text-[#C8102E]">
+                  ĐANG TRÌNH CHIẾU CÂU HỎI CỦA {pinnedQuestion.studentName.toUpperCase()} (
+                  {pinnedQuestion.grade}) ·{' '}
+                  {liveBroadcast.pinnedBoardScope === 'bridge'
+                    ? 'TRÊN BẢNG LIÊN THÔNG CHUNG'
+                    : liveBroadcast.pinnedBoardScope === 'private'
+                      ? 'GIẢI ĐÁP RIÊNG 1-1'
+                      : `TRÊN ${pinnedQuestion.boardId.toUpperCase()}`}
+                </p>
+                <p className="text-sm font-semibold text-[#0F2D52]">{pinnedQuestion.text}</p>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  {pinnedQuestion.imageDataUrl && (
+                    <img
+                      src={pinnedQuestion.imageDataUrl}
+                      alt="Ảnh câu hỏi đang trình chiếu"
+                      className="max-h-28 rounded border border-amber-200 bg-white"
+                    />
+                  )}
+                  {pinnedQuestion.audioDataUrl && (
+                    <audio controls src={pinnedQuestion.audioDataUrl} className="h-8 max-w-xs" />
+                  )}
+                </div>
+              </div>
+              {roleView === 'teacher' && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenQuestionPopup(pinnedQuestion)}
+                    className="h-8 px-3 rounded-lg bg-[#0F2D52] text-white font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Mở Popup Bảng HS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateBroadcast({ pinnedQuestionId: null, pinnedBoardScope: null })
+                    }
+                    className="h-8 px-3 rounded-lg border border-amber-400 text-amber-950 font-semibold cursor-pointer"
+                  >
+                    Bỏ ghim
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* ================================================================= */}
           {/* MODE 1: TEACHER MULTI-BOARD COMMAND CENTER (4 PARALLEL BOARDS)    */}
           {/* ================================================================= */}
           {roleView === 'teacher' && (
             <>
+              {/* Multimodal Question Triage Queue (with 1-Click Popup Board Trigger) */}
+              <MultimodalQuestionHub
+                roleView="teacher"
+                activeStudent={activeStudent}
+                questions={mediaQuestions}
+                onSubmitQuestion={handleSubmitMediaQuestion}
+                onRouteQuestion={handleRouteMediaQuestion}
+                onResolveQuestion={handleResolveMediaQuestion}
+                onOpenPopupForQuestion={handleOpenQuestionPopup}
+              />
+
               {/* ZPD-Level Shared Whiteboard Distribution Matrix */}
               {showDistributionPanel && (
                 <ZpdDistributionMatrix
@@ -1264,12 +1752,14 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
                         canDraw={true}
                         canClear={true}
                         authorRole="teacher"
-                        authorName="Giáo viên TKS"
-                        height={190}
+                        authorName={currentDisplayName}
+                        height={240}
                         onAddStroke={handleAddWhiteboardStroke}
                         onAddNote={handleAddWhiteboardNote}
                         onUndo={handleUndoWhiteboard}
                         onClear={handleClearWhiteboard}
+                        onReplaceBoard={handleReplaceWhiteboard}
+                        onExportSnapshotToReport={handleExportBoardSnapshotToReport}
                       />
                     </div>
 
@@ -1365,16 +1855,23 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
                     : boardSurfaceModes[board.id] || 'mafs';
                   const wbData = boardWhiteboards[board.id] || EMPTY_WHITEBOARD;
                   const wbCount = wbData.strokes.length + wbData.notes.length;
+                  const boardPendingQuestions = mediaQuestions.filter(
+                    (q) => q.boardId === board.id && q.status !== 'resolved'
+                  );
 
                   return (
                     <article
                       key={board.id}
-                      className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
+                      className={`bg-white rounded-xl overflow-hidden flex flex-col ${
+                        boardPendingQuestions.length > 0
+                          ? 'border-2 border-[#C8102E]'
+                          : 'border border-slate-200'
+                      }`}
                     >
                       {/* Board Header */}
                       <div className="px-4 py-3 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2 text-[11px] font-mono">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
                             <span className="font-bold text-[#C8102E]">{board.boardNumber}</span>
                             <span aria-hidden="true" className="text-slate-400">
                               ·
@@ -1389,6 +1886,16 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
                                   {boardStuckCount} Bế tắc
                                 </span>
                               </>
+                            )}
+                            {boardPendingQuestions.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenQuestionPopup(boardPendingQuestions[0])}
+                                className="px-2 py-0.5 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white font-sans text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <BellRing className="w-3 h-3" aria-hidden="true" />
+                                <span>{boardPendingQuestions.length} tin mới · Mở Popup</span>
+                              </button>
                             )}
                           </div>
                           <h3 className="font-display text-sm font-bold text-[#0F2D52] truncate mt-0.5">
@@ -1554,13 +2061,15 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
                               canDraw={true}
                               canClear={true}
                               authorRole="teacher"
-                              authorName="Giáo viên TKS"
-                              height={isFocused ? 230 : 175}
+                              authorName={currentDisplayName}
+                              height={isFocused ? 280 : 210}
                               compact={!isFocused}
                               onAddStroke={handleAddWhiteboardStroke}
                               onAddNote={handleAddWhiteboardNote}
                               onUndo={handleUndoWhiteboard}
                               onClear={handleClearWhiteboard}
+                              onReplaceBoard={handleReplaceWhiteboard}
+                              onExportSnapshotToReport={handleExportBoardSnapshotToReport}
                             />
                           )}
                         </div>
@@ -1703,6 +2212,21 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
                   );
                 })}
               </div>
+
+              {/* Teacher Warm Parent Report Composer */}
+              <ParentObserverAndPrincipalPanel
+                roleView="teacher"
+                boards={boards}
+                students={students}
+                activeStudent={activeStudent}
+                questions={mediaQuestions}
+                classRequests={classRequests}
+                parentReports={parentReports}
+                onSelectStudentId={setActiveStudentId}
+                onSubmitEnrollment={handleSubmitEnrollment}
+                onApproveEnrollment={handleApproveEnrollment}
+                onUpdateParentReport={handleUpdateParentReport}
+              />
             </>
           )}
 
@@ -1955,18 +2479,93 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
                           canClear={false}
                           authorRole="student"
                           authorName={activeStudent.name}
-                          height={210}
+                          height={250}
                           onAddStroke={handleAddWhiteboardStroke}
                           onAddNote={handleAddWhiteboardNote}
                           onUndo={handleUndoWhiteboard}
                           onClear={handleClearWhiteboard}
+                          onReplaceBoard={handleReplaceWhiteboard}
                         />
                       </div>
                     </div>
                   </div>
                 );
               })()}
+
+              {/* Student Multimodal Question Composer (Text + Photo + Voice Recording) */}
+              <MultimodalQuestionHub
+                roleView="student"
+                activeStudent={activeStudent}
+                questions={mediaQuestions}
+                onSubmitQuestion={handleSubmitMediaQuestion}
+                onRouteQuestion={handleRouteMediaQuestion}
+                onResolveQuestion={handleResolveMediaQuestion}
+              />
             </section>
+          )}
+
+          {/* ================================================================= */}
+          {/* MODE 3: PARENT SILENT OBSERVER & LIVE REPORT                      */}
+          {/* ================================================================= */}
+          {roleView === 'parent' && (
+            <div className="space-y-5">
+              <ParentObserverAndPrincipalPanel
+                roleView="parent"
+                boards={boards}
+                students={students}
+                activeStudent={activeStudent}
+                questions={mediaQuestions}
+                classRequests={classRequests}
+                parentReports={parentReports}
+                onSelectStudentId={setActiveStudentId}
+                onSubmitEnrollment={handleSubmitEnrollment}
+                onApproveEnrollment={handleApproveEnrollment}
+                onUpdateParentReport={handleUpdateParentReport}
+              />
+
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                <p className="text-xs font-bold text-[#0F2D52]">
+                  Quan sát trực tiếp Bảng học hiện tại của con {activeStudent.name} ({activeStudent.grade}) — Chế độ chỉ xem:
+                </p>
+                <SharedWhiteboardCanvas
+                  boardId={studentWhiteboardId}
+                  boardLabel={
+                    studentShowingBridge
+                      ? 'Bảng Liên Thông Xuyên Cấp (Dự thính)'
+                      : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel} (Dự thính)`
+                  }
+                  data={boardWhiteboards[studentWhiteboardId] || EMPTY_WHITEBOARD}
+                  canDraw={false}
+                  canClear={false}
+                  authorRole="student"
+                  authorName={currentDisplayName}
+                  height={240}
+                  onAddStroke={handleAddWhiteboardStroke}
+                  onAddNote={handleAddWhiteboardNote}
+                  onUndo={handleUndoWhiteboard}
+                  onClear={handleClearWhiteboard}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ================================================================= */}
+          {/* MODE 4: PRINCIPAL / ACADEMIC DIRECTOR CLASS ROUTING & ENROLLMENT  */}
+          {/* ================================================================= */}
+          {roleView === 'principal' && (
+            <ParentObserverAndPrincipalPanel
+              roleView="principal"
+              boards={boards}
+              students={students}
+              activeStudent={activeStudent}
+              questions={mediaQuestions}
+              classRequests={classRequests}
+              parentReports={parentReports}
+              onSelectStudentId={setActiveStudentId}
+              onSubmitEnrollment={handleSubmitEnrollment}
+              onApproveEnrollment={handleApproveEnrollment}
+              onUpdateParentReport={handleUpdateParentReport}
+            />
           )}
         </div>
 
@@ -2063,6 +2662,178 @@ export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClas
           </aside>
         )}
       </div>
+
+      {/* ================================================================= */}
+      {/* TEACHER POPUP MODAL: STUDENT BOARD + QUESTION/AUDIO + INSTANT REPLY */}
+      {/* ================================================================= */}
+      {roleView === 'teacher' && popupQuestion && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Popup bảng học sinh ${popupQuestion.studentName}`}
+          className="fixed inset-0 z-50 bg-[#0F2D52]/70 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+        >
+          <div className="w-full max-w-6xl bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-auto">
+            {/* Popup Header */}
+            <div className="px-5 py-3.5 bg-[#0F2D52] text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] text-amber-300 font-semibold">
+                  POPUP BẢNG HỌC SINH &amp; GIẢI ĐÁP TRỰC TIẾP · {popupQuestion.boardId.toUpperCase()}
+                </p>
+                <h2 className="font-display text-base font-bold text-white truncate">
+                  {popupQuestion.studentName} ({popupQuestion.grade}) — Đọc câu hỏi, nghe ghi âm &amp; vẽ hướng dẫn trực tiếp
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPopupQuestionId(null)}
+                className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 inline-flex items-center justify-center text-white cursor-pointer shrink-0"
+                aria-label="Đóng popup"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 max-h-[82vh] overflow-y-auto">
+              {/* Left 5 cols: Student Question + Photo + Audio + Route + Instant Reply */}
+              <div className="lg:col-span-5 space-y-4 text-xs">
+                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#0F2D52] text-sm">
+                      Câu hỏi của {popupQuestion.studentName}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500">
+                      {new Date(popupQuestion.createdAt).toLocaleTimeString('vi-VN')}
+                    </span>
+                  </div>
+
+                  <p className="text-sm text-[#0F2D52] leading-relaxed whitespace-pre-wrap">
+                    {popupQuestion.text}
+                  </p>
+
+                  {popupQuestion.imageDataUrl && (
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1">
+                        <ImageIcon className="w-3.5 h-3.5 text-[#0F2D52]" aria-hidden="true" />
+                        <span>Ảnh đề bài / vở nháp đính kèm:</span>
+                      </p>
+                      <img
+                        src={popupQuestion.imageDataUrl}
+                        alt="Ảnh đề bài của học sinh"
+                        className="w-full max-h-56 object-contain rounded-lg border border-slate-200 bg-white"
+                      />
+                    </div>
+                  )}
+
+                  {popupQuestion.audioDataUrl && (
+                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1">
+                      <p className="text-[11px] font-semibold text-[#C8102E] inline-flex items-center gap-1">
+                        <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Bản ghi âm giọng hỏi của học sinh:</span>
+                      </p>
+                      <audio controls src={popupQuestion.audioDataUrl} className="w-full h-9" />
+                    </div>
+                  )}
+                </div>
+
+                {/* Quick Routing Controls */}
+                <div className="space-y-1.5">
+                  <p className="font-semibold text-[#0F2D52]">Điều phối phạm vi giảng bài:</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleRouteMediaQuestion(popupQuestion.id, 'private')}
+                      className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Giảng riêng 1-1</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRouteMediaQuestion(popupQuestion.id, 'class')}
+                      className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Chiếu lên Bảng lớp</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRouteMediaQuestion(popupQuestion.id, 'bridge')}
+                      className="h-8 px-2.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <GitMerge className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Gom lên Bảng Liên Thông</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Teacher Warm Reply & Resolve Box */}
+                <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-2.5">
+                  <label className="block space-y-1">
+                    <span className="font-bold text-emerald-950 inline-flex items-center gap-1.5">
+                      <Heart className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                      <span>Lời trả lời &amp; động viên gửi ngay cho {popupQuestion.studentName}:</span>
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={popupFeedbackDraft}
+                      onChange={(e) => setPopupFeedbackDraft(e.target.value)}
+                      className="w-full p-2.5 rounded-lg border border-emerald-300 bg-white text-xs text-[#0F2D52] resize-none"
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleResolveMediaQuestion(
+                          popupQuestion.id,
+                          popupFeedbackDraft.trim() ||
+                            'Thầy đã tháo gỡ nút thắt trực tiếp trên bảng cùng con!'
+                        );
+                        setPopupQuestionId(null);
+                      }}
+                      className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Gửi trả lời &amp; Đánh dấu Đã hiểu</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right 7 cols: Student's Live AutoCAD Whiteboard */}
+              <div className="lg:col-span-7 space-y-2">
+                <p className="text-xs font-bold text-[#0F2D52]">
+                  Bảng vẽ CAD trực tiếp của {popupQuestion.studentName} ({popupQuestion.boardId.toUpperCase()}) — Mọi nét Thầy vẽ sẽ đồng bộ tức thì lên màn hình học sinh:
+                </p>
+                <SharedWhiteboardCanvas
+                  boardId={popupQuestion.boardId}
+                  boardLabel={`Popup · ${popupQuestion.studentName} (${popupQuestion.grade})`}
+                  data={boardWhiteboards[popupQuestion.boardId] || EMPTY_WHITEBOARD}
+                  canDraw={true}
+                  canClear={true}
+                  authorRole="teacher"
+                  authorName={currentDisplayName}
+                  height={380}
+                  onAddStroke={handleAddWhiteboardStroke}
+                  onAddNote={handleAddWhiteboardNote}
+                  onUndo={handleUndoWhiteboard}
+                  onClear={handleClearWhiteboard}
+                  onReplaceBoard={handleReplaceWhiteboard}
+                  onExportSnapshotToReport={(bId, dataUrl, title) =>
+                    handleExportBoardSnapshotToReport(
+                      bId,
+                      dataUrl,
+                      title,
+                      popupQuestion.studentId
+                    )
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

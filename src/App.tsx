@@ -15,6 +15,7 @@ import {
   Download,
   Lock,
   Compass,
+  Calendar,
 } from 'lucide-react';
 import {
   ASSET_IMAGES,
@@ -41,22 +42,25 @@ import { CertificateVerificationModal } from './components/CertificateVerificati
 import { OperationsPortal } from './components/OperationsPortal';
 import { BackendCmsPortal } from './components/BackendCmsPortal';
 import { ZpdMultiBoardClassroom } from './components/ZpdMultiBoardClassroom';
+import { ClassScheduleHub } from './components/ClassScheduleHub';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 import { auth } from './firebase';
+import type { ClassroomRole } from './types/zpdWhiteboard';
 import {
   createEnrollmentAndAudit,
   ensureUserProfile,
   subscribeSiteCms,
 } from './services/operationsService';
 
-type ActiveView = 'public' | 'operations' | 'backend' | 'zpd';
+type ActiveView = 'public' | 'operations' | 'backend' | 'zpd' | 'schedule';
 
 function getInitialViewFromHash(): ActiveView {
   if (typeof window === 'undefined') return 'public';
   const hash = window.location.hash.toLowerCase();
   if (hash === '#backend' || hash === '#admin' || hash === '#cms') return 'backend';
   if (hash === '#zpd' || hash === '#classroom') return 'zpd';
+  if (hash === '#schedule' || hash === '#lich-hoc') return 'schedule';
   if (hash === '#operations' || hash === '#ops') return 'operations';
   return 'public';
 }
@@ -84,6 +88,8 @@ export default function App() {
   const [selectedPackageId, setSelectedPackageId] = useState<string>('secondary-mastery');
   const [prefilledGrade, setPrefilledGrade] = useState<string>('Lớp 8');
   const [prefilledNote, setPrefilledNote] = useState<string>('');
+  const [zpdLaunchRoomId, setZpdLaunchRoomId] = useState<string>('tks-zpd-room-1');
+  const [zpdLaunchRole, setZpdLaunchRole] = useState<ClassroomRole>('teacher');
 
   function navigateView(nextView: ActiveView) {
     setActiveView(nextView);
@@ -93,6 +99,8 @@ export default function App() {
           ? '#backend'
           : nextView === 'zpd'
           ? '#zpd'
+          : nextView === 'schedule'
+          ? '#schedule'
           : nextView === 'operations'
           ? '#operations'
           : '';
@@ -101,12 +109,20 @@ export default function App() {
       } else if (
         window.location.hash === '#backend' ||
         window.location.hash === '#zpd' ||
+        window.location.hash === '#schedule' ||
+        window.location.hash === '#lich-hoc' ||
         window.location.hash === '#operations'
       ) {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
+  }
+
+  function launchZpdClassroom(roomId?: string, role?: ClassroomRole) {
+    if (roomId) setZpdLaunchRoomId(roomId);
+    if (role) setZpdLaunchRole(role);
+    navigateView('zpd');
   }
 
   useEffect(() => {
@@ -372,8 +388,21 @@ export default function App() {
           cms={cms}
           onCmsUpdated={(next) => setCms(next)}
           onBackToHome={() => navigateView('public')}
-          onOpenZpdClassroom={() => navigateView('zpd')}
+          onOpenZpdClassroom={(roomId) => launchZpdClassroom(roomId, 'teacher')}
           onOpenOperationsPortal={() => navigateView('operations')}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (activeView === 'schedule') {
+    return (
+      <ErrorBoundary>
+        <ClassScheduleHub
+          lang={lang}
+          onBackToHome={() => navigateView('public')}
+          onJoinClassroom={(roomId, role) => launchZpdClassroom(roomId, role)}
+          onOpenBackendCms={() => navigateView('backend')}
         />
       </ErrorBoundary>
     );
@@ -384,7 +413,10 @@ export default function App() {
       <ErrorBoundary>
         <ZpdMultiBoardClassroom
           lang={lang}
+          initialRoomId={zpdLaunchRoomId}
+          initialRole={zpdLaunchRole}
           onBackToHome={() => navigateView('public')}
+          onOpenScheduleHub={() => navigateView('schedule')}
         />
       </ErrorBoundary>
     );
@@ -423,7 +455,14 @@ export default function App() {
             </a>
             <button
               type="button"
-              onClick={() => navigateView('zpd')}
+              onClick={() => navigateView('schedule')}
+              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Lịch học & Vào lớp' : 'Class Schedule'}
+            </button>
+            <button
+              type="button"
+              onClick={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
               className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {lang === 'vi' ? 'Lớp học ZPD' : 'ZPD Classroom'}
@@ -434,13 +473,6 @@ export default function App() {
             >
               {ui.nav.programs}
             </a>
-            <button
-              type="button"
-              onClick={() => navigateView('operations')}
-              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {lang === 'vi' ? 'Cổng Vận Hành' : 'Operations Portal'}
-            </button>
           </nav>
 
           {/* Zone 3: 1 primary action CTA (plus mobile menu button on <md) */}
@@ -486,7 +518,17 @@ export default function App() {
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
-                navigateView('zpd');
+                navigateView('schedule');
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#C8102E] hover:bg-slate-100 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Lịch học & Đăng nhập Gmail (Nhắc 10p)' : 'Class Schedule & Gmail Login'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                launchZpdClassroom('tks-zpd-room-1', 'teacher');
               }}
               className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
             >
@@ -498,7 +540,7 @@ export default function App() {
                 setMobileMenuOpen(false);
                 navigateView('operations');
               }}
-              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#C8102E] hover:bg-slate-100 cursor-pointer"
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
             >
               {lang === 'vi' ? 'Cổng Vận Hành (5 Vai Trò)' : 'Operations Portal (5 Roles)'}
             </button>
@@ -639,19 +681,20 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => navigateView('zpd')}
+                    onClick={() => navigateView('schedule')}
                     className="min-h-[48px] px-5 py-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Compass className="w-4 h-4" aria-hidden="true" />
-                    <span>{lang === 'vi' ? 'Lớp học Đa bảng ZPD' : 'ZPD Multi-Board Class'}</span>
+                    <Calendar className="w-4 h-4" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Lịch học & Vào lớp Gmail' : 'Schedule & Gmail Login'}</span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => scrollToSection('gia-su-ai')}
-                    className="min-h-[48px] px-5 py-3 rounded-lg border border-[#0F2D52]/25 hover:border-[#0F2D52] text-[#0F2D52] text-sm font-semibold transition-colors inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
+                    className="min-h-[48px] px-5 py-3 rounded-lg border border-[#0F2D52]/25 hover:border-[#0F2D52] text-[#0F2D52] text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {ui.hero.secondaryCta}
+                    <Compass className="w-4 h-4" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Lớp học Đa bảng ZPD' : 'ZPD Classroom'}</span>
                   </button>
                 </div>
               </div>

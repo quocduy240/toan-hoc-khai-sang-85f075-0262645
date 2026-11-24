@@ -22,7 +22,10 @@ import {
   Loader2,
   Crown,
   UserCog,
+  Calendar,
+  GraduationCap,
 } from 'lucide-react';
+import { AdminAcademyManager } from './AdminAcademyManager';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import type { CmsArticle, CmsCourse, CmsData, CmsFaculty, CmsFaq, Lang } from '../types/app';
@@ -45,7 +48,7 @@ interface BackendCmsPortalProps {
   cms: CmsData;
   onCmsUpdated: (next: CmsData) => void;
   onBackToHome: () => void;
-  onOpenZpdClassroom: () => void;
+  onOpenZpdClassroom: (roomId?: string) => void;
   onOpenOperationsPortal: () => void;
 }
 
@@ -56,6 +59,8 @@ type BackendTab =
   | 'articles'
   | 'faqs'
   | 'promo_seo'
+  | 'academy_roster'
+  | 'academy_schedule'
   | 'governance';
 
 export function BackendCmsPortal({
@@ -527,7 +532,9 @@ export function BackendCmsPortal({
   const navItems: Array<{ id: BackendTab; label: string; icon: typeof Layers }> = [
     { id: 'brand', label: 'Thương hiệu & Hero', icon: Sparkles },
     { id: 'courses', label: `Chương trình (${draft.courses.length})`, icon: BookOpen },
-    { id: 'faculty', label: `Giáo viên (${facultyList.length})`, icon: Users },
+    { id: 'faculty', label: `Giáo viên CMS (${facultyList.length})`, icon: Users },
+    { id: 'academy_roster', label: 'DS Giáo viên · HS · Nhóm', icon: GraduationCap },
+    { id: 'academy_schedule', label: 'Lịch học & Nhắc 10p', icon: Calendar },
     { id: 'articles', label: `Bài viết (${draft.articles.length})`, icon: FileText },
     { id: 'faqs', label: `FAQ (${draft.faqs.length})`, icon: HelpCircle },
     { id: 'promo_seo', label: 'Ưu đãi & SEO', icon: Megaphone },
@@ -566,7 +573,7 @@ export function BackendCmsPortal({
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={onOpenZpdClassroom}
+              onClick={() => onOpenZpdClassroom()}
               className="hidden md:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1351,6 +1358,13 @@ export function BackendCmsPortal({
                 )}
               </div>
             </section>
+          )}
+          {(activeTab === 'academy_roster' || activeTab === 'academy_schedule') && (
+            <AdminAcademyManager
+              initialSection={activeTab === 'academy_schedule' ? 'schedule' : 'roster'}
+              hasFirestoreWriteAccess={hasBackendAccess}
+              onOpenZpdClassroom={onOpenZpdClassroom}
+            />
           )}
         </main>
       </div>

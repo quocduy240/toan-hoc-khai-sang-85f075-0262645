@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { CheckCircle2, AlertCircle, Copy, Check, Calendar, Loader2, FileSpreadsheet } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Copy, Check, Calendar, Loader2, FileSpreadsheet, Mail, ExternalLink } from 'lucide-react';
 import type { BookingReceipt, CmsCourse, Lang } from '../types/app';
+import { isValidGmailAddress, normalizeEmail } from '../services/academyService';
 
 interface BookingWidgetProps {
   lang: Lang;
@@ -37,6 +38,8 @@ export function BookingWidget({
 }: BookingWidgetProps) {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [studentEmail, setStudentEmail] = useState('');
+  const [emailOwnerType, setEmailOwnerType] = useState<'student' | 'parent_guardian'>('student');
   const [grade, setGrade] = useState('Lớp 8');
   const [scheduleSlot, setScheduleSlot] = useState(SCHEDULE_SLOTS_VI[2]);
   const [note, setNote] = useState('');
@@ -85,6 +88,20 @@ export function BookingWidget({
       return;
     }
 
+    const normalizedGmail = normalizeEmail(studentEmail);
+    if (normalizedGmail && !isValidGmailAddress(normalizedGmail)) {
+      setError(
+        lang === 'vi'
+          ? 'Địa chỉ Gmail chưa đúng định dạng (ví dụ: hocsinh@gmail.com). Nếu con chưa có Gmail, có thể nhập Gmail của Phụ huynh.'
+          : 'Please enter a valid Gmail address (e.g., student@gmail.com) or parent Gmail.'
+      );
+      return;
+    }
+
+    const combinedNote = normalizedGmail
+      ? `[Gmail vào lớp (${emailOwnerType === 'parent_guardian' ? 'PH bảo trợ' : 'Học sinh'}): ${normalizedGmail}] ${note.trim()}`.trim()
+      : note.trim();
+
     setSubmitting(true);
     try {
       const res = await fetch('/api/booking', {
@@ -96,7 +113,7 @@ export function BookingWidget({
           grade,
           packageId: selectedPackageId,
           scheduleSlot,
-          note: note.trim(),
+          note: combinedNote,
           lang,
         }),
       });
@@ -372,6 +389,61 @@ export function BookingWidget({
                       placeholder="0912 345 678"
                       className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white font-mono text-sm text-[#0F2D52] placeholder:text-slate-400 focus:border-[#0F2D52] focus:outline-none"
                     />
+                  </div>
+                </div>
+
+                {/* Guided Gmail Account for Online Classroom Login & 10-Min Reminders */}
+                <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-7">
+                      <label htmlFor="bk-gmail" className="flex items-center gap-1.5 text-xs font-semibold text-[#0F2D52] mb-1">
+                        <Mail className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                        <span>
+                          {lang === 'vi'
+                            ? 'Gmail cấp tài khoản vào lớp & nhắc lịch trước 10p'
+                            : 'Gmail for Classroom Login & 10-Min Reminders'}
+                        </span>
+                      </label>
+                      <input
+                        id="bk-gmail"
+                        type="email"
+                        maxLength={120}
+                        value={studentEmail}
+                        onChange={(e) => setStudentEmail(e.target.value)}
+                        placeholder="hocsinh@gmail.com (hoặc Gmail Ba/Mẹ)"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-xs text-[#0F2D52] placeholder:text-slate-400 focus:border-[#0F2D52] focus:outline-none"
+                      />
+                    </div>
+                    <div className="sm:col-span-5">
+                      <label htmlFor="bk-gmail-owner" className="block text-xs font-semibold text-[#0F2D52] mb-1">
+                        {lang === 'vi' ? 'Chủ sở hữu Gmail' : 'Gmail Owner'}
+                      </label>
+                      <select
+                        id="bk-gmail-owner"
+                        value={emailOwnerType}
+                        onChange={(e) => setEmailOwnerType(e.target.value as 'student' | 'parent_guardian')}
+                        className="w-full h-10 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
+                      >
+                        <option value="student">Gmail riêng của Học sinh</option>
+                        <option value="parent_guardian">Gmail Phụ huynh bảo trợ (Lớp 4–6)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                    <span>
+                      {lang === 'vi'
+                        ? 'Học sinh cần có Gmail để đăng nhập phòng học trực tuyến ZPD.'
+                        : 'A Gmail account is required to sign into the ZPD online classroom.'}
+                    </span>
+                    <a
+                      href="https://accounts.google.com/signup"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#C8102E] hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>{lang === 'vi' ? 'Chưa có? Tạo Gmail miễn phí' : 'Create free Gmail'}</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
                   </div>
                 </div>
 

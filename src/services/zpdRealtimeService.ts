@@ -139,6 +139,14 @@ export function applyServerWsEvent(
       if (existingBoard.strokes.some((s) => s.id === stroke.id)) {
         return { ...prev, version, updatedAt };
       }
+      const nextPages =
+        Array.isArray(existingBoard.pages) && existingBoard.pages.length > 0
+          ? existingBoard.pages.map((pg, idx) =>
+              idx === Math.max(0, Math.min(existingBoard.pages!.length - 1, existingBoard.activePageIndex ?? 0))
+                ? { ...pg, strokes: [...pg.strokes.slice(-149), stroke] }
+                : pg
+            )
+          : existingBoard.pages;
       return {
         ...prev,
         version,
@@ -148,6 +156,7 @@ export function applyServerWsEvent(
           [boardId]: {
             ...existingBoard,
             strokes: [...existingBoard.strokes.slice(-149), stroke],
+            pages: nextPages,
           },
         },
       };
@@ -162,6 +171,14 @@ export function applyServerWsEvent(
       if (existingBoard.notes.some((n) => n.id === note.id)) {
         return { ...prev, version, updatedAt };
       }
+      const nextPages =
+        Array.isArray(existingBoard.pages) && existingBoard.pages.length > 0
+          ? existingBoard.pages.map((pg, idx) =>
+              idx === Math.max(0, Math.min(existingBoard.pages!.length - 1, existingBoard.activePageIndex ?? 0))
+                ? { ...pg, notes: [...pg.notes.slice(-29), note] }
+                : pg
+            )
+          : existingBoard.pages;
       return {
         ...prev,
         version,
@@ -171,6 +188,7 @@ export function applyServerWsEvent(
           [boardId]: {
             ...existingBoard,
             notes: [...existingBoard.notes.slice(-29), note],
+            pages: nextPages,
           },
         },
       };

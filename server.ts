@@ -3248,10 +3248,12 @@ async function startServer() {
                 name: targetReq.studentName,
                 grade: targetReq.grade,
                 boardId: assignedBoardId,
+                activeTier: 'zpd' as const,
                 zpdState: 'in_zpd' as const,
                 scaffoldLevel: 1 as const,
                 lastAttempt: 'Vừa được Hiệu trưởng ghép lớp',
                 stuckReasonVi: targetReq.topicStuck.slice(0, 120),
+                stuckReasonEn: targetReq.topicStuck.slice(0, 120),
                 inBridgeGroup: false,
               };
               room.state.students = [...room.state.students, newStudent];
@@ -3429,7 +3431,14 @@ async function startServer() {
           };
           // Idempotent duplicate check
           if (board.strokes.some((s) => s.id === stroke.id)) return;
-          board.strokes = [...board.strokes.slice(-149), stroke];
+          const nextStrokes = [...board.strokes.slice(-149), stroke];
+          board.strokes = nextStrokes;
+          if (Array.isArray(board.pages) && board.pages.length > 0) {
+            const pIdx = Math.max(0, Math.min(board.pages.length - 1, board.activePageIndex ?? 0));
+            board.pages = board.pages.map((pg, i) =>
+              i === pIdx ? { ...pg, strokes: [...pg.strokes.slice(-149), stroke] } : pg
+            );
+          }
           room.state.boardWhiteboards[boardId] = board;
           room.state.version += 1;
           room.state.updatedAt = nowIso;
@@ -3463,6 +3472,12 @@ async function startServer() {
           };
           if (board.notes.some((n) => n.id === note.id)) return;
           board.notes = [...board.notes.slice(-29), note];
+          if (Array.isArray(board.pages) && board.pages.length > 0) {
+            const pIdx = Math.max(0, Math.min(board.pages.length - 1, board.activePageIndex ?? 0));
+            board.pages = board.pages.map((pg, i) =>
+              i === pIdx ? { ...pg, notes: [...pg.notes.slice(-29), note] } : pg
+            );
+          }
           room.state.boardWhiteboards[boardId] = board;
           room.state.version += 1;
           room.state.updatedAt = nowIso;
@@ -3486,7 +3501,25 @@ async function startServer() {
             strokes: [],
             notes: [],
           };
-          if (board.strokes.length > 0) {
+          if (Array.isArray(board.pages) && board.pages.length > 0) {
+            const pIdx = Math.max(0, Math.min(board.pages.length - 1, board.activePageIndex ?? 0));
+            const curPg = board.pages[pIdx];
+            if (curPg.strokes.length > 0) {
+              const nextPgStrokes = curPg.strokes.slice(0, -1);
+              board.pages = board.pages.map((pg, i) =>
+                i === pIdx ? { ...pg, strokes: nextPgStrokes } : pg
+              );
+              board.strokes = nextPgStrokes;
+            } else if (curPg.notes.length > 0) {
+              const nextPgNotes = curPg.notes.slice(0, -1);
+              board.pages = board.pages.map((pg, i) =>
+                i === pIdx ? { ...pg, notes: nextPgNotes } : pg
+              );
+              board.notes = nextPgNotes;
+            } else {
+              return;
+            }
+          } else if (board.strokes.length > 0) {
             board.strokes = board.strokes.slice(0, -1);
           } else if (board.notes.length > 0) {
             board.notes = board.notes.slice(0, -1);
@@ -3512,7 +3545,34 @@ async function startServer() {
           if (conn.peer.role !== 'teacher') return;
           const boardId = cleanText(msg.payload?.boardId, 24);
           if (!ALLOWED_BOARD_IDS.has(boardId)) return;
-          const emptyBoard: BoardWhiteboardData = { strokes: [], notes: [] };
+          const prevBoard = room.state.boardWhiteboards[boardId];
+          let emptyBoard: BoardWhiteboardData = {
+            strokes: [],
+            notes: [],
+            activePageIndex: 0,
+            gridStyle: prevBoard?.gridStyle || 'dots',
+            pages: [
+              {
+                id: 'pg-1',
+                title: 'Trang 1 · Bảng chính',
+                gridStyle: prevBoard?.gridStyle || 'dots',
+                strokes: [],
+                notes: [],
+              },
+            ],
+          };
+          if (prevBoard && Array.isArray(prevBoard.pages) && prevBoard.pages.length > 0) {
+            const pIdx = Math.max(0, Math.min(prevBoard.pages.length - 1, prevBoard.activePageIndex ?? 0));
+            const clearedPages = prevBoard.pages.map((pg, i) =>
+              i === pIdx ? { ...pg, strokes: [], notes: [] } : pg
+            );
+            emptyBoard = {
+              ...prevBoard,
+              strokes: [],
+              notes: [],
+              pages: clearedPages,
+            };
+          }
           room.state.boardWhiteboards[boardId] = emptyBoard;
           room.state.version += 1;
           room.state.updatedAt = nowIso;
