@@ -1,9 +1,19 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Clock, ArrowRight, X, Bell, BellOff } from 'lucide-react';
+import {
+  AlertTriangle,
+  Clock,
+  ArrowRight,
+  X,
+  Bell,
+  BellOff,
+  BellRing,
+  Mail,
+} from 'lucide-react';
 import type { Lang } from '../types/app';
 import type { ProposalPriority } from '../types/operations';
 
-export type SlaToastSeverity = 'overdue' | 'approaching';
+export type SlaToastSeverity = 'overdue' | 'approaching' | 'high_priority';
+export type BrowserPushPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
 export interface SlaToastItem {
   id: string;
@@ -16,6 +26,7 @@ export interface SlaToastItem {
   hoursDelta: number;
   isTransition: boolean;
   createdAtMs: number;
+  channelSummary?: string;
 }
 
 interface SlaAlertToasterProps {
@@ -55,8 +66,10 @@ function SlaToastCard({
   onInspectTicket: (proposalCode: string, toastId: string) => void;
 }) {
   const [paused, setPaused] = useState(false);
+  const isHighPriority = toast.severity === 'high_priority';
   const isOverdue = toast.severity === 'overdue';
-  const durationMs = isOverdue ? 18000 : 12000;
+  const isUrgent = isHighPriority || isOverdue;
+  const durationMs = isHighPriority ? 22000 : isOverdue ? 18000 : 12000;
 
   useEffect(() => {
     if (paused) return;
@@ -68,44 +81,52 @@ function SlaToastCard({
 
   return (
     <div
-      role={isOverdue ? 'alert' : 'status'}
-      aria-live={isOverdue ? 'assertive' : 'polite'}
+      role={isUrgent ? 'alert' : 'status'}
+      aria-live={isUrgent ? 'assertive' : 'polite'}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       className={`pointer-events-auto bg-white rounded-xl border shadow-lg overflow-hidden transition-all ${
-        isOverdue ? 'border-red-300' : 'border-amber-300'
+        isUrgent ? 'border-red-300' : 'border-amber-300'
       }`}
     >
       {/* Top Semantic Header Bar */}
       <div
         className={`px-3.5 py-2 flex items-center justify-between gap-2 border-b ${
-          isOverdue
-            ? 'bg-red-50 border-red-200 text-[#991B1B]'
-            : 'bg-amber-50 border-amber-200 text-amber-950'
+          isHighPriority
+            ? 'bg-[#C8102E] border-[#A30D25] text-white'
+            : isOverdue
+              ? 'bg-red-50 border-red-200 text-[#991B1B]'
+              : 'bg-amber-50 border-amber-200 text-amber-950'
         }`}
       >
         <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-semibold">
-          {isOverdue ? (
+          {isHighPriority ? (
+            <BellRing className="w-3.5 h-3.5 text-white shrink-0" aria-hidden="true" />
+          ) : isOverdue ? (
             <AlertTriangle className="w-3.5 h-3.5 text-[#C8102E] shrink-0" aria-hidden="true" />
           ) : (
             <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
           )}
           <span className="truncate">
-            {isOverdue
-              ? toast.isTransition
-                ? lang === 'vi'
-                  ? 'Ticket vừa chuyển sang Quá hạn SLA'
-                  : 'Ticket Just Breached SLA'
-                : lang === 'vi'
-                  ? 'Cảnh báo Ticket Quá hạn SLA'
-                  : 'SLA Overdue Alert'
-              : toast.isTransition
-                ? lang === 'vi'
-                  ? 'Ticket vừa chạm ngưỡng Sắp đến hạn'
-                  : 'Ticket Approaching SLA Deadline'
-                : lang === 'vi'
-                  ? 'Nhắc hạn Ticket Sắp đến hạn SLA'
-                  : 'SLA Approaching Warning'}
+            {isHighPriority
+              ? lang === 'vi'
+                ? 'Ticket ưu tiên Cao (P1) mới · SLA 4h'
+                : 'New High-Priority (P1) Ticket · 4h SLA'
+              : isOverdue
+                ? toast.isTransition
+                  ? lang === 'vi'
+                    ? 'Ticket vừa chuyển sang Quá hạn SLA'
+                    : 'Ticket Just Breached SLA'
+                  : lang === 'vi'
+                    ? 'Cảnh báo Ticket Quá hạn SLA'
+                    : 'SLA Overdue Alert'
+                : toast.isTransition
+                  ? lang === 'vi'
+                    ? 'Ticket vừa chạm ngưỡng Sắp đến hạn'
+                    : 'Ticket Approaching SLA Deadline'
+                  : lang === 'vi'
+                    ? 'Nhắc hạn Ticket Sắp đến hạn SLA'
+                    : 'SLA Approaching Warning'}
           </span>
         </div>
 
@@ -113,7 +134,11 @@ function SlaToastCard({
           type="button"
           onClick={() => onDismiss(toast.id)}
           aria-label={lang === 'vi' ? 'Đóng thông báo' : 'Dismiss notification'}
-          className="w-6 h-6 rounded-md hover:bg-black/5 flex items-center justify-center text-slate-500 hover:text-[#0B192C] shrink-0 cursor-pointer"
+          className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 cursor-pointer ${
+            isHighPriority
+              ? 'hover:bg-white/15 text-white/90 hover:text-white'
+              : 'hover:bg-black/5 text-slate-500 hover:text-[#0B192C]'
+          }`}
         >
           <X className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
@@ -127,20 +152,30 @@ function SlaToastCard({
             <span className="text-slate-400 mx-1.5" aria-hidden="true">
               ·
             </span>
-            <span>{toast.priority}</span>
+            <span>
+              {toast.priority === 'P1'
+                ? lang === 'vi'
+                  ? 'Cao · P1'
+                  : 'High · P1'
+                : toast.priority}
+            </span>
           </span>
           <span
             className={`font-bold ${
-              isOverdue ? 'text-[#C8102E]' : 'text-amber-800'
+              isUrgent ? 'text-[#C8102E]' : 'text-amber-800'
             }`}
           >
-            {isOverdue
+            {isHighPriority
               ? lang === 'vi'
-                ? `Trễ ${formatDeltaCompact(toast.hoursDelta, lang)}`
-                : `Overdue ${formatDeltaCompact(toast.hoursDelta, lang)}`
-              : lang === 'vi'
-                ? `Còn ${formatDeltaCompact(toast.hoursDelta, lang)}`
-                : `${formatDeltaCompact(toast.hoursDelta, lang)} left`}
+                ? `Hạn SLA ${formatDeltaCompact(Math.max(0.1, toast.hoursDelta), lang)}`
+                : `${formatDeltaCompact(Math.max(0.1, toast.hoursDelta), lang)} SLA`
+              : isOverdue
+                ? lang === 'vi'
+                  ? `Trễ ${formatDeltaCompact(toast.hoursDelta, lang)}`
+                  : `Overdue ${formatDeltaCompact(toast.hoursDelta, lang)}`
+                : lang === 'vi'
+                  ? `Còn ${formatDeltaCompact(toast.hoursDelta, lang)}`
+                  : `${formatDeltaCompact(toast.hoursDelta, lang)} left`}
           </span>
         </div>
 
@@ -153,12 +188,19 @@ function SlaToastCard({
           <span className="font-medium text-slate-700">{toast.assigneeName}</span>
         </p>
 
+        {toast.channelSummary && (
+          <div className="flex items-start gap-1.5 rounded-md border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] text-slate-700 leading-snug">
+            <Mail className="w-3.5 h-3.5 text-[#0B192C] shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{toast.channelSummary}</span>
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-2 pt-1">
           <button
             type="button"
             onClick={() => onInspectTicket(toast.proposalCode, toast.id)}
             className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              isOverdue
+              isUrgent
                 ? 'bg-[#C8102E] hover:bg-[#A30D25] text-white'
                 : 'bg-[#0B192C] hover:bg-[#132844] text-white'
             }`}
@@ -195,7 +237,7 @@ export function SlaAlertToaster({
   return (
     <aside
       aria-label={lang === 'vi' ? 'Thông báo cảnh báo SLA thời gian thực' : 'Real-time SLA alerts'}
-      className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-[390px] space-y-2.5 pointer-events-none"
+      className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-[400px] space-y-2.5 pointer-events-none"
     >
       {toasts.length > 1 && (
         <div className="flex justify-end pointer-events-auto">
@@ -236,9 +278,12 @@ interface SlaNotificationTrayProps {
   lang: Lang;
   alerts: SlaToastItem[];
   toastsEnabled: boolean;
+  browserPushPermission: BrowserPushPermissionState;
+  browserPushEnabled: boolean;
   open: boolean;
   onToggleOpen: () => void;
   onToggleToastsEnabled: () => void;
+  onToggleBrowserPush: () => void;
   onResurfaceToasts: () => void;
   onSelectTicket: (proposalCode: string) => void;
 }
@@ -247,14 +292,20 @@ export function SlaNotificationBell({
   lang,
   alerts,
   toastsEnabled,
+  browserPushPermission,
+  browserPushEnabled,
   open,
   onToggleOpen,
   onToggleToastsEnabled,
+  onToggleBrowserPush,
   onResurfaceToasts,
   onSelectTicket,
 }: SlaNotificationTrayProps) {
-  const overdueCount = alerts.filter((a) => a.severity === 'overdue').length;
+  const overdueCount = alerts.filter(
+    (a) => a.severity === 'overdue' || a.severity === 'high_priority'
+  ).length;
   const totalCount = alerts.length;
+  const pushActive = browserPushPermission === 'granted' && browserPushEnabled;
 
   return (
     <div className="relative">
@@ -276,7 +327,11 @@ export function SlaNotificationBell({
         }`}
       >
         {toastsEnabled ? (
-          <Bell className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          pushActive ? (
+            <BellRing className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <Bell className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          )
         ) : (
           <BellOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         )}
@@ -309,8 +364,8 @@ export function SlaNotificationBell({
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
                 {lang === 'vi'
-                  ? `${overdueCount} quá hạn · ${totalCount - overdueCount} sắp đến hạn`
-                  : `${overdueCount} overdue · ${totalCount - overdueCount} approaching`}
+                  ? `${overdueCount} khẩn/quá hạn · ${totalCount - overdueCount} sắp đến hạn`
+                  : `${overdueCount} urgent/overdue · ${totalCount - overdueCount} approaching`}
               </p>
             </div>
             <button
@@ -332,6 +387,62 @@ export function SlaNotificationBell({
             </button>
           </div>
 
+          {/* High-Priority (P1) Auto-Escalation Channel Control */}
+          <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-[#0B192C] flex items-center gap-1.5">
+                <BellRing className="w-3.5 h-3.5 text-[#C8102E] shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {lang === 'vi'
+                    ? 'Cảnh báo tự động Ticket Cao (P1)'
+                    : 'Auto Alert for High-Priority (P1)'}
+                </span>
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {lang === 'vi'
+                  ? 'Tự động gửi Email & Push khi tạo ticket P1 mới'
+                  : 'Auto-dispatches Email & Browser Push on new P1 tickets'}
+              </p>
+            </div>
+
+            {browserPushPermission === 'unsupported' ? (
+              <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                {lang === 'vi' ? 'Chưa hỗ trợ Push' : 'No Push API'}
+              </span>
+            ) : browserPushPermission === 'denied' ? (
+              <span className="text-[11px] font-medium text-amber-800 whitespace-nowrap shrink-0">
+                {lang === 'vi' ? 'Trình duyệt chặn' : 'Push Blocked'}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={onToggleBrowserPush}
+                className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                  pushActive
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/70'
+                    : 'border-[#0B192C] bg-[#0B192C] text-white hover:bg-[#132844]'
+                }`}
+              >
+                {pushActive ? (
+                  <>
+                    <BellRing className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Push: Đang bật' : 'Push: On'}</span>
+                  </>
+                ) : browserPushPermission === 'granted' ? (
+                  <>
+                    <BellOff className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Push: Tạm tắt' : 'Push: Off'}</span>
+                  </>
+                ) : (
+                  <>
+                    <BellRing className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Bật Push' : 'Enable Push'}</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
           <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
             {alerts.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
@@ -341,7 +452,7 @@ export function SlaNotificationBell({
               </div>
             ) : (
               alerts.map((item) => {
-                const isOverdue = item.severity === 'overdue';
+                const isOverdue = item.severity === 'overdue' || item.severity === 'high_priority';
                 return (
                   <button
                     key={`${item.proposalId}-${item.severity}`}
@@ -373,7 +484,7 @@ export function SlaNotificationBell({
                           isOverdue ? 'text-[#C8102E]' : 'text-amber-800'
                         }`}
                       >
-                        {isOverdue
+                        {item.severity === 'overdue'
                           ? lang === 'vi'
                             ? `Quá hạn ${formatDeltaCompact(item.hoursDelta, lang)}`
                             : `Overdue ${formatDeltaCompact(item.hoursDelta, lang)}`
@@ -417,3 +528,4 @@ export function SlaNotificationBell({
     </div>
   );
 }
+

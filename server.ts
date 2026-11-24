@@ -1772,6 +1772,280 @@ Hãy phân tích khách quan, thực tế bằng tiếng Việt và trả về J
   }
 });
 
+// 13. Operations Hub — Automated High-Priority (P1) SLA Ticket Email Notification
+const HIGH_PRIORITY_NOTIFY_RATE_WINDOW_MS = 60_000;
+const HIGH_PRIORITY_NOTIFY_MAX_PER_WINDOW = 10;
+const highPriorityNotifyRateBuckets = new Map<string, number[]>();
+const recentlyDispatchedProposalCodes = new Map<string, number>();
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function maskEmailAddress(email: string): string {
+  const parts = email.split('@');
+  if (parts.length !== 2) return '***';
+  const [local, domain] = parts;
+  const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  return `${visible}***@${domain}`;
+}
+
+function isValidEmailAddress(email: string): boolean {
+  return /^[^\s@<>]{1,64}@[^\s@<>]{1,180}\.[^\s@<>]{2,24}$/.test(email);
+}
+
+app.post('/api/ops/notify-high-priority', async (req: Request, res: Response) => {
+  const clientIp =
+    (typeof req.headers['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0]?.trim()
+      : req.socket.remoteAddress) || 'unknown';
+  const nowMs = Date.now();
+
+  // Lightweight sliding-window rate limit per client IP
+  const recentHits = (highPriorityNotifyRateBuckets.get(clientIp) || []).filter(
+    (ts) => nowMs - ts < HIGH_PRIORITY_NOTIFY_RATE_WINDOW_MS
+  );
+  if (recentHits.length >= HIGH_PRIORITY_NOTIFY_MAX_PER_WINDOW) {
+    res.status(429).json({
+      ok: false,
+      emailSent: false,
+      provider: 'rate_limited',
+      error: 'Quá nhiều yêu cầu gửi cảnh báo P1 trong 1 phút. Vui lòng thử lại sau.',
+    });
+    return;
+  }
+  recentHits.push(nowMs);
+  highPriorityNotifyRateBuckets.set(clientIp, recentHits);
+
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const proposalCode = cleanText(body.proposalCode, 32).toUpperCase();
+  const priority = cleanText(body.priority, 8).toUpperCase();
+  const title = cleanText(body.title, 140);
+  const description = cleanText(body.description, 1000);
+  const category = cleanText(body.category, 32);
+  const submitterName = cleanText(body.submitterName, 80) || 'Thành viên';
+  const submitterRole = cleanText(body.submitterRole, 24) || 'applicant';
+  const assigneeName = cleanText(body.assigneeName, 80) || 'Quản lý Vận hành';
+  const slaDueAtIso = cleanText(body.slaDueAtIso, 48);
+
+  if (priority !== 'P1') {
+    res.status(400).json({
+      ok: false,
+      emailSent: false,
+      provider: 'validation_error',
+      error: 'Chỉ tự động gửi email khẩn cấp cho ticket có mức độ ưu tiên Cao (P1).',
+    });
+    return;
+  }
+
+  if (!/^[A-Z0-9-]{4,32}$/.test(proposalCode) || title.length < 4 || description.length < 6) {
+    res.status(400).json({
+      ok: false,
+      emailSent: false,
+      provider: 'validation_error',
+      error: 'Dữ liệu ticket P1 không hợp lệ hoặc thiếu tiêu đề/mã ticket.',
+    });
+    return;
+  }
+
+  const validCategories: Record<string, string> = {
+    webapp: 'Cải tiến Webapp',
+    pedagogy: 'Phương pháp & Bài giảng',
+    schedule_tuition: 'Lịch học & Học phí',
+    care_ops: 'Vận hành & Chăm sóc',
+  };
+  const validRoles: Record<string, string> = {
+    admin: 'Quản trị Web',
+    teacher: 'Giáo viên',
+    parent: 'Phụ huynh',
+    student: 'Người học',
+    applicant: 'Người đăng ký',
+  };
+
+  const categoryLabel = validCategories[category] || 'Vận hành & Chăm sóc';
+  const submitterRoleLabel = validRoles[submitterRole] || 'Thành viên';
+
+  // Deduplicate identical proposalCode within 5 minutes
+  const lastDispatchedAt = recentlyDispatchedProposalCodes.get(proposalCode);
+  if (lastDispatchedAt && nowMs - lastDispatchedAt < 5 * 60_000) {
+    const serverRecipient =
+      process.env.OPS_MANAGER_EMAIL?.trim() || 'duyvothucduong@gmail.com';
+    res.json({
+      ok: true,
+      emailSent: false,
+      provider: 'deduplicated',
+      recipientMasked: maskEmailAddress(serverRecipient),
+      notice: 'Cảnh báo cho ticket P1 này đã được gửi trước đó trong vòng 5 phút.',
+    });
+    return;
+  }
+
+  // Server-controlled recipient (never trust client-supplied target email)
+  const configuredRecipient = process.env.OPS_MANAGER_EMAIL?.trim() || '';
+  const opsManagerEmail = isValidEmailAddress(configuredRecipient)
+    ? configuredRecipient
+    : 'duyvothucduong@gmail.com';
+  const recipientMasked = maskEmailAddress(opsManagerEmail);
+
+  const dueDateObj = slaDueAtIso ? new Date(slaDueAtIso) : null;
+  const formattedDueAt =
+    dueDateObj && !Number.isNaN(dueDateObj.getTime())
+      ? dueDateObj.toLocaleString('vi-VN', {
+          timeZone: 'Asia/Ho_Chi_Minh',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : 'Trong vòng 4 giờ tới';
+
+  const resendApiKey = process.env.RESEND_API_KEY?.trim() || '';
+  const isResendConfigured =
+    resendApiKey.length >= 10 &&
+    !resendApiKey.startsWith('MY_') &&
+    !resendApiKey.includes('PLACEHOLDER');
+
+  if (!isResendConfigured) {
+    res.json({
+      ok: true,
+      emailSent: false,
+      provider: 'not_configured',
+      recipientMasked,
+      notice:
+        'Đã kích hoạt Push & cảnh báo trong Cổng Vận Hành. Để gửi email tự động ra hộp thư ngoài, hãy cấu hình RESEND_API_KEY trong Settings > Secrets.',
+    });
+    return;
+  }
+
+  const configuredFrom = process.env.RESEND_FROM_EMAIL?.trim() || '';
+  const fromAddress =
+    configuredFrom.length >= 5 && configuredFrom.includes('@') && !/[\r\n]/.test(configuredFrom)
+      ? configuredFrom
+      : 'Toan Hoc Khai Sang <onboarding@resend.dev>';
+
+  const subject = `[KHẨN CẤP · SLA P1 4H] Ticket ${proposalCode}: ${title.slice(0, 90)}`;
+  const safeCode = escapeHtml(proposalCode);
+  const safeTitle = escapeHtml(title);
+  const safeDescription = escapeHtml(description).replace(/\n/g, '<br/>');
+  const safeSubmitter = escapeHtml(submitterName);
+  const safeRole = escapeHtml(submitterRoleLabel);
+  const safeCategory = escapeHtml(categoryLabel);
+  const safeAssignee = escapeHtml(assigneeName);
+  const safeDue = escapeHtml(formattedDueAt);
+
+  const htmlBody = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; color: #0B192C; border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden;">
+      <div style="background: #C8102E; color: #FFFFFF; padding: 16px 20px;">
+        <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;">Toán Học Khai Sáng · Cảnh báo SLA ưu tiên Cao (P1)</div>
+        <h1 style="margin: 6px 0 0; font-size: 18px; line-height: 1.35;">Ticket ${safeCode}: ${safeTitle}</h1>
+      </div>
+      <div style="padding: 20px; background: #FFFFFF;">
+        <p style="margin: 0 0 14px; font-size: 14px; color: #334155;">
+          Một ticket SLA mới có mức độ ưu tiên <strong>Cao (P1 · SLA 4 giờ)</strong> vừa được tạo trong Cổng Vận Hành và cần Quản lý Vận hành kiểm tra ngay.
+        </p>
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 16px;">
+          <tr><td style="padding: 6px 0; color: #64748B; width: 150px;">Mã Ticket</td><td style="padding: 6px 0; font-weight: 700; color: #C8102E;">${safeCode}</td></tr>
+          <tr><td style="padding: 6px 0; color: #64748B;">Mức ưu tiên</td><td style="padding: 6px 0; font-weight: 700;">Cao (P1 · Hạn xử lý 4 giờ)</td></tr>
+          <tr><td style="padding: 6px 0; color: #64748B;">Hạn chót SLA</td><td style="padding: 6px 0; font-weight: 600;">${safeDue}</td></tr>
+          <tr><td style="padding: 6px 0; color: #64748B;">Nhóm vấn đề</td><td style="padding: 6px 0;">${safeCategory}</td></tr>
+          <tr><td style="padding: 6px 0; color: #64748B;">Người gửi</td><td style="padding: 6px 0;">${safeSubmitter} (${safeRole})</td></tr>
+          <tr><td style="padding: 6px 0; color: #64748B;">Phụ trách mặc định</td><td style="padding: 6px 0;">${safeAssignee}</td></tr>
+        </table>
+        <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px 14px; font-size: 13px; line-height: 1.55; color: #1E293B;">
+          <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: #64748B; margin-bottom: 6px;">Nội dung chi tiết</div>
+          ${safeDescription}
+        </div>
+      </div>
+      <div style="padding: 12px 20px; background: #F8FAFC; border-top: 1px solid #E2E8F0; font-size: 11px; color: #64748B;">
+        Thông báo tự động từ Cổng Vận Hành Toán Học Khai Sáng · Nhật ký kiểm toán đã được ghi nhận.
+      </div>
+    </div>
+  `.trim();
+
+  const textBody = [
+    `[KHẨN CẤP · SLA P1 4H] Ticket ${proposalCode}: ${title}`,
+    `Mức ưu tiên: Cao (P1 · SLA 4 giờ)`,
+    `Hạn chót SLA: ${formattedDueAt}`,
+    `Nhóm vấn đề: ${categoryLabel}`,
+    `Người gửi: ${submitterName} (${submitterRoleLabel})`,
+    `Phụ trách: ${assigneeName}`,
+    ``,
+    `Nội dung chi tiết:`,
+    description,
+  ].join('\n');
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const emailRes = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [opsManagerEmail],
+        subject,
+        html: htmlBody,
+        text: textBody,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!emailRes.ok) {
+      const errBody = await emailRes.text().catch(() => '');
+      console.error('Resend high-priority email failed:', emailRes.status, errBody.slice(0, 200));
+      res.json({
+        ok: true,
+        emailSent: false,
+        provider: 'resend_error',
+        recipientMasked,
+        notice:
+          'Không thể gửi email qua Resend (kiểm tra RESEND_API_KEY và địa chỉ gửi RESEND_FROM_EMAIL). Cảnh báo Push & trong ứng dụng vẫn đã hoạt động.',
+      });
+      return;
+    }
+
+    const emailData = (await emailRes.json().catch(() => ({}))) as { id?: string };
+    recentlyDispatchedProposalCodes.set(proposalCode, nowMs);
+    if (recentlyDispatchedProposalCodes.size > 200) {
+      for (const [k, ts] of recentlyDispatchedProposalCodes.entries()) {
+        if (nowMs - ts > 10 * 60_000) recentlyDispatchedProposalCodes.delete(k);
+      }
+    }
+
+    res.json({
+      ok: true,
+      emailSent: true,
+      provider: 'resend',
+      recipientMasked,
+      messageId: cleanText(emailData.id, 80),
+      notice: `Đã gửi email cảnh báo P1 tới Quản lý Vận hành (${recipientMasked}).`,
+    });
+  } catch (err: unknown) {
+    console.error(
+      'Resend high-priority email request error:',
+      err instanceof Error ? err.message : err
+    );
+    res.json({
+      ok: true,
+      emailSent: false,
+      provider: 'network_error',
+      recipientMasked,
+      notice: 'Kết nối máy chủ email tạm gián đoạn. Cảnh báo Push & trong ứng dụng vẫn đã được gửi.',
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

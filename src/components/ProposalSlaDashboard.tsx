@@ -19,6 +19,7 @@ import {
   Plus,
   Flag,
   FileJson,
+  UserCheck,
 } from 'lucide-react';
 import type { Lang } from '../types/app';
 import type {
@@ -29,6 +30,7 @@ import type {
   ProposalOwnerRole,
   ProposalPriority,
   ProposalStatus,
+  UserProfileRecord,
 } from '../types/operations';
 import { evaluateSla } from '../services/operationsService';
 import {
@@ -38,6 +40,7 @@ import {
   type SlaExportPayload,
 } from '../utils/slaReportExport';
 import { SlaWeeklyTrendChart } from './SlaWeeklyTrendChart';
+import { SlaMentorWorkloadChart } from './SlaMentorWorkloadChart';
 
 type SlaFilterBucket = 'all' | 'overdue' | 'approaching' | 'on_track' | 'closed';
 type SlaSearchScope = 'all' | 'ticket' | 'student';
@@ -64,6 +67,7 @@ export interface QuickCreateProposalInput {
   category: ProposalCategory;
   priority: ProposalPriority;
   ownerRole: ProposalOwnerRole;
+  assigneeName?: string;
 }
 
 interface ProposalSlaDashboardProps {
@@ -71,12 +75,14 @@ interface ProposalSlaDashboardProps {
   proposals: KnowledgeProposalRecord[];
   enrollments: EnrollmentRecord[];
   roadmaps: LearningRoadmapRecord[];
+  teachers?: UserProfileRecord[];
   currentUserUid: string;
   currentUserName: string;
   isAdmin: boolean;
   busyAction: string | null;
   missingSampleCount?: number;
   focusTicketRequest?: { code: string; nonce: number } | null;
+  focusMentorRequest?: { name: string; nonce: number } | null;
   onQuickAction: (
     proposal: KnowledgeProposalRecord,
     mode: 'progress' | 'resolve',
@@ -182,12 +188,14 @@ export function ProposalSlaDashboard({
   proposals,
   enrollments,
   roadmaps,
+  teachers = [],
   currentUserUid,
   currentUserName,
   isAdmin,
   busyAction,
   missingSampleCount = 0,
   focusTicketRequest,
+  focusMentorRequest,
   onQuickAction,
   onQuickCreateProposal,
   onSupplementSampleProposals,
@@ -199,6 +207,7 @@ export function ProposalSlaDashboard({
   const [bucketFilter, setBucketFilter] = useState<SlaFilterBucket>('all');
   const [statusFilter, setStatusFilter] = useState<SlaTicketStatusFilter>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | ProposalPriority>('all');
+  const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchScope, setSearchScope] = useState<SlaSearchScope>('all');
   const [resolvingId, setResolvingId] = useState<string | null>(null);
@@ -209,6 +218,7 @@ export function ProposalSlaDashboard({
   const [quickCategory, setQuickCategory] = useState<ProposalCategory>('webapp');
   const [quickPriority, setQuickPriority] = useState<ProposalPriority>('P2');
   const [quickOwnerRole, setQuickOwnerRole] = useState<ProposalOwnerRole>('admin');
+  const [quickMentorName, setQuickMentorName] = useState<string>('ThS. Trần Minh Khôi');
   const [quickError, setQuickError] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<
     'idle' | 'csv' | 'pdf' | 'json' | 'done-csv' | 'done-pdf' | 'done-json' | 'error'
@@ -226,9 +236,23 @@ export function ProposalSlaDashboard({
     setBucketFilter('all');
     setStatusFilter('all');
     setPriorityFilter('all');
+    setAssigneeFilter('all');
     setSearchScope('ticket');
     setSearchQuery(focusTicketRequest.code);
   }, [focusTicketRequest]);
+
+  // Deep-link focus when jumping from Accountability Scorecard for a specific mentor
+  useEffect(() => {
+    if (!focusMentorRequest?.name) return;
+    const key = normalizeSearchText(focusMentorRequest.name);
+    if (!key) return;
+    setBucketFilter('all');
+    setStatusFilter('all');
+    setPriorityFilter('all');
+    setSearchScope('all');
+    setSearchQuery('');
+    setAssigneeFilter(key);
+  }, [focusMentorRequest]);
 
   const enriched = useMemo<EnrichedProposalSla[]>(() => {
     return proposals
@@ -310,34 +334,163 @@ export function ProposalSlaDashboard({
       });
   }, [proposals, nowMs]);
 
+  // Build Mentor / Assignee directory across ALL proposals so dropdown stays complete when switching mentors
+  const mentorDirectory = useMemo(() => {
+    interface MentorEntry {
+      key: string;
+      name: string;
+      ownerRole: ProposalOwnerRole;
+      isTeacher: boolean;
+      total: number;
+      overdue: number;
+      approaching: number;
+      active: number;
+      closed: number;
+      closedOnTime: number;
+      complianceRate: number;
+      avgTurnaroundHours: number | null;
+      _turnaroundSum: number;
+      _turnaroundCount: number;
+    }
+
+    const map = new Map<string, MentorEntry>();
+    const ensure = (nameRaw: string, ownerRole: ProposalOwnerRole, forceTeacher = false) => {
+      const name = nameRaw.trim();
+      if (!name) return null;
+      const key = normalizeSearchText(name);
+      if (!key) return null;
+      const existing = map.get(key);
+      if (existing) {
+        if (forceTeacher || ownerRole === 'teacher') {
+          existing.isTeacher = true;
+          existing.ownerRole = 'teacher';
+        }
+        return existing;
+      }
+      const created: MentorEntry = {
+        key,
+        name,
+        ownerRole,
+        isTeacher: forceTeacher || ownerRole === 'teacher',
+        total: 0,
+        overdue: 0,
+        approaching: 0,
+        active: 0,
+        closed: 0,
+        closedOnTime: 0,
+        complianceRate: 100,
+        avgTurnaroundHours: null,
+        _turnaroundSum: 0,
+        _turnaroundCount: 0,
+      };
+      map.set(key, created);
+      return created;
+    };
+
+    for (const rm of roadmaps) {
+      if (rm.teacherName) ensure(rm.teacherName, 'teacher', true);
+    }
+    for (const u of teachers) {
+      if (u.displayName) ensure(u.displayName, 'teacher', true);
+    }
+
+    for (const item of enriched) {
+      const p = item.proposal;
+      const entry = ensure(p.assigneeName || OWNER_ROLE_TEXT[p.ownerRole].vi, p.ownerRole);
+      if (!entry) continue;
+      entry.total += 1;
+      if (item.bucket === 'overdue') {
+        entry.overdue += 1;
+        entry.active += 1;
+      } else if (item.bucket === 'approaching') {
+        entry.approaching += 1;
+        entry.active += 1;
+      } else if (item.bucket === 'on_track') {
+        entry.active += 1;
+      } else {
+        entry.closed += 1;
+        if (item.closedOnTime) entry.closedOnTime += 1;
+        if (item.elapsedHours >= 0.02) {
+          entry._turnaroundSum += item.elapsedHours;
+          entry._turnaroundCount += 1;
+        }
+      }
+    }
+
+    const allEntries = Array.from(map.values()).map((entry) => ({
+      ...entry,
+      complianceRate:
+        entry.total > 0 ? Math.round(((entry.total - entry.overdue) / entry.total) * 100) : 100,
+      avgTurnaroundHours:
+        entry._turnaroundCount > 0 ? entry._turnaroundSum / entry._turnaroundCount : null,
+    }));
+
+    const sortFn = (a: (typeof allEntries)[number], b: (typeof allEntries)[number]) => {
+      if (b.total !== a.total) return b.total - a.total;
+      return a.name.localeCompare(b.name, 'vi');
+    };
+
+    const teacherEntries = allEntries.filter((e) => e.isTeacher).sort(sortFn);
+    const otherEntries = allEntries.filter((e) => !e.isTeacher).sort(sortFn);
+    const teacherKeys = new Set(teacherEntries.map((e) => e.key));
+    const teacherTicketTotal = enriched.filter(
+      (item) =>
+        item.proposal.ownerRole === 'teacher' ||
+        teacherKeys.has(normalizeSearchText(item.proposal.assigneeName))
+    ).length;
+
+    return {
+      all: allEntries,
+      teachers: teacherEntries,
+      others: otherEntries,
+      teacherKeys,
+      teacherTicketTotal,
+      byKey: new Map(allEntries.map((e) => [e.key, e])),
+    };
+  }, [enriched, roadmaps, teachers]);
+
+  // Scope entire dashboard metrics (KPIs, Tier Breakdown, 7-Day Chart, and Table) to the selected mentor
+  const mentorScopedEnriched = useMemo(() => {
+    if (assigneeFilter === 'all') return enriched;
+    return enriched.filter((item) => {
+      const assigneeKey = normalizeSearchText(item.proposal.assigneeName);
+      if (assigneeFilter === '__teachers_only__') {
+        return (
+          item.proposal.ownerRole === 'teacher' || mentorDirectory.teacherKeys.has(assigneeKey)
+        );
+      }
+      return assigneeKey === assigneeFilter;
+    });
+  }, [enriched, assigneeFilter, mentorDirectory.teacherKeys]);
+
   const counts = useMemo(() => {
     let overdue = 0;
     let approaching = 0;
     let onTrack = 0;
     let closed = 0;
-    for (const item of enriched) {
+    for (const item of mentorScopedEnriched) {
       if (item.bucket === 'overdue') overdue += 1;
       else if (item.bucket === 'approaching') approaching += 1;
       else if (item.bucket === 'on_track') onTrack += 1;
       else closed += 1;
     }
-    const total = enriched.length;
+    const total = mentorScopedEnriched.length;
     const complianceRate = total > 0 ? Math.round(((total - overdue) / total) * 100) : 100;
     return { total, overdue, approaching, onTrack, closed, complianceRate };
-  }, [enriched]);
+  }, [mentorScopedEnriched]);
 
   const statusCounts = useMemo(() => {
     let pendingApproval = 0;
     let inProgress = 0;
     let completed = 0;
-    for (const item of enriched) {
+    for (const item of mentorScopedEnriched) {
       const s = item.proposal.status;
       if (s === 'new' || s === 'triaged') pendingApproval += 1;
       else if (s === 'in_progress') inProgress += 1;
       else if (s === 'resolved' || s === 'verified') completed += 1;
     }
     return { pendingApproval, inProgress, completed };
-  }, [enriched]);
+  }, [mentorScopedEnriched]);
 
   function handleStatusDropdownChange(next: SlaTicketStatusFilter) {
     setStatusFilter(next);
@@ -380,7 +533,7 @@ export function ProposalSlaDashboard({
   const tierStats = useMemo(() => {
     const tiers: ProposalPriority[] = ['P1', 'P2', 'P3'];
     return tiers.map((tier) => {
-      const items = enriched.filter((e) => e.proposal.priority === tier);
+      const items = mentorScopedEnriched.filter((e) => e.proposal.priority === tier);
       const overdue = items.filter((e) => e.bucket === 'overdue').length;
       const approaching = items.filter((e) => e.bucket === 'approaching').length;
       const closed = items.filter((e) => e.bucket === 'closed').length;
@@ -396,11 +549,13 @@ export function ProposalSlaDashboard({
         compliance,
       };
     });
-  }, [enriched]);
+  }, [mentorScopedEnriched]);
 
   const urgentSpotlight = useMemo(
-    () => enriched.find((e) => e.bucket === 'overdue' || e.bucket === 'approaching') ?? null,
-    [enriched]
+    () =>
+      mentorScopedEnriched.find((e) => e.bucket === 'overdue' || e.bucket === 'approaching') ??
+      null,
+    [mentorScopedEnriched]
   );
 
   // Cross-index student names & enrollment ticket codes by submitter UID / parent name for richer SLA lookup
@@ -432,9 +587,58 @@ export function ProposalSlaDashboard({
     return map;
   }, [enrollments, roadmaps]);
 
+  const selectedMentorSummary = useMemo(() => {
+    if (assigneeFilter === 'all') return null;
+    if (assigneeFilter === '__teachers_only__') {
+      const items = mentorScopedEnriched;
+      const total = items.length;
+      const overdue = items.filter((i) => i.bucket === 'overdue').length;
+      const approaching = items.filter((i) => i.bucket === 'approaching').length;
+      const closedItems = items.filter((i) => i.bucket === 'closed');
+      const active = total - closedItems.length;
+      const validTurnarounds = closedItems.map((i) => i.elapsedHours).filter((h) => h >= 0.02);
+      const avgTurnaroundHours =
+        validTurnarounds.length > 0
+          ? validTurnarounds.reduce((a, b) => a + b, 0) / validTurnarounds.length
+          : null;
+      return {
+        name: lang === 'vi' ? 'Tất cả Giáo viên / Mentor' : 'All Teachers / Mentors',
+        roleLabel:
+          lang === 'vi'
+            ? `${mentorDirectory.teachers.length} mentor chuyên môn`
+            : `${mentorDirectory.teachers.length} subject mentors`,
+        total,
+        overdue,
+        approaching,
+        active,
+        closed: closedItems.length,
+        complianceRate: total > 0 ? Math.round(((total - overdue) / total) * 100) : 100,
+        avgTurnaroundHours,
+      };
+    }
+
+    const entry = mentorDirectory.byKey.get(assigneeFilter);
+    if (!entry) return null;
+    return {
+      name: entry.name,
+      roleLabel: entry.isTeacher
+        ? lang === 'vi'
+          ? 'Giáo viên / Mentor phụ trách'
+          : 'Assigned Teacher / Mentor'
+        : OWNER_ROLE_TEXT[entry.ownerRole][lang],
+      total: entry.total,
+      overdue: entry.overdue,
+      approaching: entry.approaching,
+      active: entry.active,
+      closed: entry.closed,
+      complianceRate: entry.complianceRate,
+      avgTurnaroundHours: entry.avgTurnaroundHours,
+    };
+  }, [assigneeFilter, mentorScopedEnriched, mentorDirectory, lang]);
+
   const filtered = useMemo(() => {
     const q = normalizeSearchText(searchQuery);
-    return enriched.filter((item) => {
+    return mentorScopedEnriched.filter((item) => {
       if (bucketFilter !== 'all' && item.bucket !== bucketFilter) return false;
       if (priorityFilter !== 'all' && item.proposal.priority !== priorityFilter) return false;
       if (statusFilter !== 'all') {
@@ -486,7 +690,7 @@ export function ProposalSlaDashboard({
       return fullHaystack.includes(q);
     });
   }, [
-    enriched,
+    mentorScopedEnriched,
     bucketFilter,
     statusFilter,
     priorityFilter,
@@ -530,6 +734,7 @@ export function ProposalSlaDashboard({
         category: quickCategory,
         priority: quickPriority,
         ownerRole: quickOwnerRole,
+        assigneeName: quickOwnerRole === 'teacher' ? quickMentorName : undefined,
       });
       setQuickTitle('');
       setQuickDesc('');
@@ -570,6 +775,13 @@ export function ProposalSlaDashboard({
         lang === 'vi'
           ? `Ưu tiên ${PRIORITY_LABEL_TEXT[priorityFilter].vi} (${priorityFilter})`
           : `${PRIORITY_LABEL_TEXT[priorityFilter].en} Priority (${priorityFilter})`
+      );
+    }
+    if (selectedMentorSummary) {
+      parts.push(
+        lang === 'vi'
+          ? `Phụ trách: ${selectedMentorSummary.name}`
+          : `Assignee: ${selectedMentorSummary.name}`
       );
     }
     if (searchQuery.trim()) {
@@ -898,6 +1110,16 @@ export function ProposalSlaDashboard({
                     : 'Low · P3 — Improvement (72h SLA)'}
                 </option>
               </select>
+              {quickPriority === 'P1' && (
+                <p className="text-[11px] text-[#C8102E] font-medium flex items-center gap-1 pt-0.5">
+                  <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>
+                    {lang === 'vi'
+                      ? 'Sẽ tự động gửi Email & Push khẩn tới Quản lý Vận hành ngay khi tạo.'
+                      : 'Automatically dispatches urgent Email & Push to the Operations Manager on submit.'}
+                  </span>
+                </p>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -918,6 +1140,32 @@ export function ProposalSlaDashboard({
                 <option value="coordinator">{OWNER_ROLE_TEXT.coordinator[lang]}</option>
               </select>
             </div>
+
+            {quickOwnerRole === 'teacher' && (
+              <div className="md:col-span-3 space-y-1">
+                <label
+                  htmlFor="sla-quick-mentor"
+                  className="block text-xs font-semibold text-[#0B192C]"
+                >
+                  {lang === 'vi' ? 'Chọn Giáo viên / Mentor phụ trách' : 'Assign Specific Teacher / Mentor'}
+                </label>
+                <select
+                  id="sla-quick-mentor"
+                  value={quickMentorName}
+                  onChange={(e) => setQuickMentorName(e.target.value)}
+                  className="w-full sm:w-80 h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                >
+                  {(mentorDirectory.teachers.length > 0
+                    ? mentorDirectory.teachers.map((m) => m.name)
+                    : ['ThS. Trần Minh Khôi', 'Cô Phạm Bảo Ngọc']
+                  ).map((mentorName) => (
+                    <option key={mentorName} value={mentorName}>
+                      {mentorName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="md:col-span-3 space-y-1">
               <label
@@ -1055,6 +1303,177 @@ export function ProposalSlaDashboard({
         </div>
       ) : (
         <>
+          {/* TOP MENTOR / ASSIGNED TEACHER PERFORMANCE FILTER BAR */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3.5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-[#0B192C] text-white flex items-center justify-center shrink-0">
+                  <UserCheck className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <label
+                    htmlFor="sla-top-mentor-dropdown"
+                    className="block text-xs sm:text-sm font-bold text-[#0B192C]"
+                  >
+                    {lang === 'vi'
+                      ? 'Theo dõi hiệu suất theo Giáo viên / Mentor phụ trách'
+                      : 'Monitor SLA Performance by Assigned Teacher / Mentor'}
+                  </label>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {selectedMentorSummary
+                      ? lang === 'vi'
+                        ? `Đang lọc toàn bộ KPI, biểu đồ tuần và danh sách ticket cho: ${selectedMentorSummary.name}`
+                        : `Scoping KPIs, weekly trend chart, and ticket list to: ${selectedMentorSummary.name}`
+                      : lang === 'vi'
+                        ? 'Chọn một giáo viên/mentor từ dropdown để xem tỷ lệ đúng hạn SLA, biểu đồ tuần và danh sách ticket phụ trách cá nhân.'
+                        : 'Select a mentor from the dropdown to inspect individual SLA compliance, weekly trend, and assigned tickets.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                <div className="relative w-full sm:w-72">
+                  <UserCheck
+                    className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
+                      assigneeFilter !== 'all' ? 'text-[#C8102E]' : 'text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <select
+                    id="sla-top-mentor-dropdown"
+                    value={assigneeFilter}
+                    onChange={(e) => setAssigneeFilter(e.target.value)}
+                    aria-label={
+                      lang === 'vi'
+                        ? 'Chọn giáo viên phụ trách để theo dõi hiệu suất SLA'
+                        : 'Select assigned teacher to monitor SLA performance'
+                    }
+                    className={`w-full h-10 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                      assigneeFilter !== 'all'
+                        ? 'border-[#C8102E] text-[#0B192C]'
+                        : 'border-slate-300 text-[#0B192C]'
+                    }`}
+                  >
+                    <option value="all">
+                      {lang === 'vi'
+                        ? `Tất cả giáo viên / phụ trách (${enriched.length} ticket)`
+                        : `All Mentors / Assignees (${enriched.length} tickets)`}
+                    </option>
+                    {mentorDirectory.teachers.length > 0 && (
+                      <option value="__teachers_only__">
+                        {lang === 'vi'
+                          ? `Chỉ nhóm Giáo viên / Mentor (${mentorDirectory.teacherTicketTotal} ticket)`
+                          : `Teachers / Mentors Only (${mentorDirectory.teacherTicketTotal} tickets)`}
+                      </option>
+                    )}
+                    {mentorDirectory.teachers.length > 0 && (
+                      <optgroup
+                        label={
+                          lang === 'vi'
+                            ? 'Giáo viên / Mentor chuyên môn'
+                            : 'Subject Teachers & Mentors'
+                        }
+                      >
+                        {mentorDirectory.teachers.map((mentor) => (
+                          <option key={mentor.key} value={mentor.key}>
+                            {`${mentor.name} (${mentor.total} ticket · ${mentor.complianceRate}% SLA)`}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {mentorDirectory.others.length > 0 && (
+                      <optgroup
+                        label={
+                          lang === 'vi'
+                            ? 'Quản trị & Điều phối khác'
+                            : 'Admin & Operations Coordinators'
+                        }
+                      >
+                        {mentorDirectory.others.map((person) => (
+                          <option key={person.key} value={person.key}>
+                            {`${person.name} (${person.total} ticket · ${person.complianceRate}% SLA)`}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                  <ChevronDown
+                    className="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                </div>
+
+                {assigneeFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setAssigneeFilter('all')}
+                    className="h-10 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Xem tất cả' : 'Show All'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Quick Mentor Comparison Strip */}
+            {mentorDirectory.teachers.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {mentorDirectory.teachers.map((mentor) => {
+                  const isActive = assigneeFilter === mentor.key;
+                  return (
+                    <button
+                      key={mentor.key}
+                      type="button"
+                      onClick={() => setAssigneeFilter(isActive ? 'all' : mentor.key)}
+                      className={`text-left rounded-lg border px-3 py-2 transition-colors cursor-pointer ${
+                        isActive
+                          ? 'border-[#C8102E] bg-red-50/40'
+                          : 'border-slate-200 bg-[#F8FAFC] hover:border-[#0B192C]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#0B192C] truncate">
+                          {mentor.name}
+                        </span>
+                        <span
+                          className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+                            mentor.complianceRate >= 90
+                              ? 'text-emerald-700'
+                              : mentor.complianceRate >= 70
+                                ? 'text-amber-700'
+                                : 'text-[#C8102E]'
+                          }`}
+                        >
+                          {mentor.complianceRate}% SLA
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-600 tabular-nums">
+                        <span>
+                          {mentor.total} {lang === 'vi' ? 'ticket' : 'tickets'} · {mentor.closed}{' '}
+                          {lang === 'vi' ? 'xong' : 'done'}
+                        </span>
+                        <span
+                          className={
+                            mentor.overdue > 0 ? 'text-[#C8102E] font-semibold' : 'text-slate-500'
+                          }
+                        >
+                          {mentor.overdue > 0
+                            ? lang === 'vi'
+                              ? `${mentor.overdue} quá hạn`
+                              : `${mentor.overdue} overdue`
+                            : lang === 'vi'
+                              ? '0 quá hạn'
+                              : '0 overdue'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {/* VISUAL SLA ESCALATION ALERT BANNER */}
           {counts.overdue > 0 ? (
             <div
@@ -1389,19 +1808,39 @@ export function ProposalSlaDashboard({
             ))}
           </div>
 
-          {/* 7-DAY SLA STATUS TREND CHART (RECHARTS) */}
-          <SlaWeeklyTrendChart
-            lang={lang}
-            items={enriched.map((item) => ({
-              id: item.proposal.id,
-              bucket: item.bucket,
-              status: item.proposal.status,
-              createdAtIso: item.proposal.createdAtIso,
-              updatedAtIso: item.proposal.updatedAtIso,
-            }))}
-            activeBucket={bucketFilter}
-            onSelectBucket={handleBucketChange}
-          />
+          {/* VISUAL SLA ANALYTICS CHARTS (RECHARTS: 7-DAY TREND + MENTOR WORKLOAD DISTRIBUTION) */}
+          <div className="grid grid-cols-1 2xl:grid-cols-2 gap-6">
+            <SlaWeeklyTrendChart
+              lang={lang}
+              items={mentorScopedEnriched.map((item) => ({
+                id: item.proposal.id,
+                bucket: item.bucket,
+                status: item.proposal.status,
+                createdAtIso: item.proposal.createdAtIso,
+                updatedAtIso: item.proposal.updatedAtIso,
+              }))}
+              activeBucket={bucketFilter}
+              onSelectBucket={handleBucketChange}
+            />
+
+            <SlaMentorWorkloadChart
+              lang={lang}
+              mentors={mentorDirectory.all.map((m) => ({
+                key: m.key,
+                name: m.name,
+                ownerRole: m.ownerRole,
+                isTeacher: m.isTeacher,
+                total: m.total,
+                overdue: m.overdue,
+                approaching: m.approaching,
+                onTrack: Math.max(0, m.active - m.overdue - m.approaching),
+                closed: m.closed,
+                complianceRate: m.complianceRate,
+              }))}
+              activeAssigneeKey={assigneeFilter}
+              onSelectMentor={(mentorKey) => setAssigneeFilter(mentorKey)}
+            />
+          </div>
 
           {/* INTERACTIVE SEARCH & FILTER BAR */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1450,9 +1889,9 @@ export function ProposalSlaDashboard({
                   )}
                 </div>
 
-                {/* Status & Priority Filter Dropdowns */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
-                  <div className="relative w-full sm:w-52 shrink-0">
+                {/* Status, Priority & Mentor/Assignee Filter Dropdowns */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-center gap-2.5 shrink-0">
+                  <div className="relative w-full lg:w-48 shrink-0">
                     <label htmlFor="sla-ticket-status-dropdown" className="sr-only">
                       {lang === 'vi'
                         ? 'Lọc danh sách ticket theo trạng thái'
@@ -1481,7 +1920,7 @@ export function ProposalSlaDashboard({
                       aria-label={
                         lang === 'vi' ? 'Lọc ticket theo trạng thái' : 'Filter tickets by status'
                       }
-                      className={`w-full h-11 pl-9 pr-9 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
                         statusFilter === 'overdue'
                           ? 'border-red-300 text-[#991B1B]'
                           : statusFilter === 'approaching'
@@ -1525,13 +1964,13 @@ export function ProposalSlaDashboard({
                       </option>
                     </select>
                     <ChevronDown
-                      className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      className="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                       aria-hidden="true"
                     />
                   </div>
 
                   {/* Priority Filter Dropdown (Cao / Trung bình / Thấp) */}
-                  <div className="relative w-full sm:w-52 shrink-0">
+                  <div className="relative w-full lg:w-44 shrink-0">
                     <label htmlFor="sla-ticket-priority-dropdown" className="sr-only">
                       {lang === 'vi'
                         ? 'Lọc danh sách ticket theo mức độ ưu tiên'
@@ -1560,7 +1999,7 @@ export function ProposalSlaDashboard({
                           ? 'Lọc ticket theo mức độ ưu tiên'
                           : 'Filter tickets by priority'
                       }
-                      className={`w-full h-11 pl-9 pr-9 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
                         priorityFilter === 'P1'
                           ? 'border-red-300 text-[#991B1B]'
                           : priorityFilter === 'P2'
@@ -1584,12 +2023,179 @@ export function ProposalSlaDashboard({
                       ))}
                     </select>
                     <ChevronDown
-                      className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      className="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                  </div>
+
+                  {/* Assigned Teacher / Mentor Filter Dropdown */}
+                  <div className="relative w-full lg:w-56 shrink-0">
+                    <label htmlFor="sla-ticket-mentor-dropdown" className="sr-only">
+                      {lang === 'vi'
+                        ? 'Lọc danh sách ticket theo giáo viên / mentor phụ trách'
+                        : 'Filter tickets by assigned teacher / mentor'}
+                    </label>
+                    <UserCheck
+                      className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
+                        assigneeFilter !== 'all' ? 'text-[#C8102E]' : 'text-slate-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <select
+                      id="sla-ticket-mentor-dropdown"
+                      value={assigneeFilter}
+                      onChange={(e) => setAssigneeFilter(e.target.value)}
+                      aria-label={
+                        lang === 'vi'
+                          ? 'Lọc ticket theo giáo viên phụ trách'
+                          : 'Filter tickets by assigned mentor'
+                      }
+                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                        assigneeFilter !== 'all'
+                          ? 'border-[#0B192C] text-[#0B192C]'
+                          : 'border-slate-300 text-[#0B192C]'
+                      }`}
+                    >
+                      <option value="all">
+                        {lang === 'vi'
+                          ? `Giáo viên: Tất cả (${enriched.length})`
+                          : `Mentor: All (${enriched.length})`}
+                      </option>
+                      {mentorDirectory.teachers.length > 0 && (
+                        <option value="__teachers_only__">
+                          {lang === 'vi'
+                            ? `Chỉ nhóm Giáo viên / Mentor (${mentorDirectory.teacherTicketTotal})`
+                            : `Teachers / Mentors Only (${mentorDirectory.teacherTicketTotal})`}
+                        </option>
+                      )}
+                      {mentorDirectory.teachers.length > 0 && (
+                        <optgroup
+                          label={
+                            lang === 'vi'
+                              ? 'Giáo viên / Mentor chuyên môn'
+                              : 'Subject Teachers & Mentors'
+                          }
+                        >
+                          {mentorDirectory.teachers.map((mentor) => (
+                            <option key={mentor.key} value={mentor.key}>
+                              {lang === 'vi'
+                                ? `${mentor.name} (${mentor.total} · ${mentor.complianceRate}% SLA)`
+                                : `${mentor.name} (${mentor.total} · ${mentor.complianceRate}% SLA)`}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {mentorDirectory.others.length > 0 && (
+                        <optgroup
+                          label={
+                            lang === 'vi'
+                              ? 'Quản trị & Điều phối khác'
+                              : 'Admin & Operations Coordinators'
+                          }
+                        >
+                          {mentorDirectory.others.map((person) => (
+                            <option key={person.key} value={person.key}>
+                              {`${person.name} (${person.total} · ${person.complianceRate}% SLA)`}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                    <ChevronDown
+                      className="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                       aria-hidden="true"
                     />
                   </div>
                 </div>
               </div>
+
+              {/* Selected Mentor Individual Performance Strip */}
+              {selectedMentorSummary && (
+                <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-lg bg-[#0B192C] text-white flex items-center justify-center shrink-0">
+                      <UserCheck className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-[#0B192C] truncate">
+                        {selectedMentorSummary.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {selectedMentorSummary.roleLabel}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 lg:gap-4 text-xs font-mono tabular-nums">
+                    <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5">
+                      <p className="text-[10px] font-sans text-slate-500">
+                        {lang === 'vi' ? 'Tổng ticket' : 'Assigned'}
+                      </p>
+                      <p className="text-sm font-bold text-[#0B192C]">
+                        {selectedMentorSummary.total}
+                      </p>
+                    </div>
+                    <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5">
+                      <p className="text-[10px] font-sans text-slate-500">
+                        {lang === 'vi' ? 'Đúng hạn SLA' : 'SLA On-Time'}
+                      </p>
+                      <p
+                        className={`text-sm font-bold ${
+                          selectedMentorSummary.complianceRate >= 90
+                            ? 'text-emerald-700'
+                            : selectedMentorSummary.complianceRate >= 70
+                              ? 'text-amber-700'
+                              : 'text-[#C8102E]'
+                        }`}
+                      >
+                        {selectedMentorSummary.complianceRate}%
+                      </p>
+                    </div>
+                    <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5">
+                      <p className="text-[10px] font-sans text-slate-500">
+                        {lang === 'vi' ? 'Đang mở' : 'Open'}
+                      </p>
+                      <p className="text-sm font-bold text-[#0B192C]">
+                        {selectedMentorSummary.active}
+                      </p>
+                    </div>
+                    <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5">
+                      <p className="text-[10px] font-sans text-slate-500">
+                        {lang === 'vi' ? 'Quá hạn' : 'Overdue'}
+                      </p>
+                      <p
+                        className={`text-sm font-bold ${
+                          selectedMentorSummary.overdue > 0 ? 'text-[#C8102E]' : 'text-emerald-700'
+                        }`}
+                      >
+                        {selectedMentorSummary.overdue}
+                      </p>
+                    </div>
+                    <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 col-span-2 sm:col-span-1">
+                      <p className="text-[10px] font-sans text-slate-500">
+                        {lang === 'vi' ? 'Hoàn tất / TB' : 'Closed / Avg'}
+                      </p>
+                      <p className="text-sm font-bold text-emerald-700">
+                        {selectedMentorSummary.closed}
+                        {selectedMentorSummary.avgTurnaroundHours !== null && (
+                          <span className="text-[11px] font-normal text-slate-500 ml-1">
+                            · {formatDurationCompact(selectedMentorSummary.avgTurnaroundHours, lang)}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setAssigneeFilter('all')}
+                    className="h-8 px-2.5 rounded-lg border border-slate-200 hover:border-[#0B192C] text-[11px] font-semibold text-slate-600 hover:text-[#0B192C] inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Bỏ lọc mentor' : 'Clear Mentor'}</span>
+                  </button>
+                </div>
+              )}
 
               {/* Status Segmented Tabs + Search Scope + Result Count */}
               <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
@@ -1677,6 +2283,7 @@ export function ProposalSlaDashboard({
                   {(bucketFilter !== 'all' ||
                     statusFilter !== 'all' ||
                     priorityFilter !== 'all' ||
+                    assigneeFilter !== 'all' ||
                     searchScope !== 'all' ||
                     searchQuery.trim()) && (
                     <button
@@ -1685,6 +2292,7 @@ export function ProposalSlaDashboard({
                         setBucketFilter('all');
                         setStatusFilter('all');
                         setPriorityFilter('all');
+                        setAssigneeFilter('all');
                         setSearchScope('all');
                         setSearchQuery('');
                       }}
@@ -1781,7 +2389,19 @@ export function ProposalSlaDashboard({
                               {p.title}
                             </p>
                             <p className="text-[11px] text-slate-500 mt-1">
-                              {p.assigneeName} ({OWNER_ROLE_TEXT[p.ownerRole][lang]}) ·{' '}
+                              <button
+                                type="button"
+                                onClick={() => setAssigneeFilter(normalizeSearchText(p.assigneeName))}
+                                title={
+                                  lang === 'vi'
+                                    ? `Lọc các ticket do ${p.assigneeName} phụ trách`
+                                    : `Filter tickets assigned to ${p.assigneeName}`
+                                }
+                                className="font-medium text-slate-700 hover:text-[#C8102E] hover:underline cursor-pointer"
+                              >
+                                {p.assigneeName}
+                              </button>{' '}
+                              ({OWNER_ROLE_TEXT[p.ownerRole][lang]}) ·{' '}
                               {lang === 'vi' ? 'Từ: ' : 'By: '}
                               {p.submitterName}
                             </p>

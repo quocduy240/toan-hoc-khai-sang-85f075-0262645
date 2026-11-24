@@ -50,6 +50,7 @@ import {
   convertEnrollmentToRoadmapAndAudit,
   createEnrollmentAndAudit,
   createProposalAndAudit,
+  dispatchHighPriorityTicketAlert,
   ensureUserProfile,
   evaluateSla,
   fetchProcessAiInsights,
@@ -68,6 +69,7 @@ import { ProposalSlaDashboard, type QuickCreateProposalInput } from './ProposalS
 import {
   SlaAlertToaster,
   SlaNotificationBell,
+  type BrowserPushPermissionState,
   type SlaToastItem,
   type SlaToastSeverity,
 } from './SlaAlertToaster';
@@ -249,6 +251,7 @@ export function OperationsPortal({
   const [triaging, setTriaging] = useState(false);
   const [propFilterStatus, setPropFilterStatus] = useState<string>('all');
   const [propFilterCategory, setPropFilterCategory] = useState<string>('all');
+  const [propFilterAssignee, setPropFilterAssignee] = useState<string>('all');
   const [resolutionDrafts, setResolutionDrafts] = useState<Record<string, string>>({});
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [ratingDrafts, setRatingDrafts] = useState<Record<string, number>>({});
@@ -264,13 +267,31 @@ export function OperationsPortal({
   // Action busy indicator
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  // Live SLA Toast Notifications & Bell Tray
+  // Live SLA Toast Notifications, Browser Push & Bell Tray
   const [slaClockMs, setSlaClockMs] = useState<number>(() => Date.now());
   const [slaToasts, setSlaToasts] = useState<SlaToastItem[]>([]);
   const [slaToastsEnabled, setSlaToastsEnabled] = useState<boolean>(true);
   const [slaTrayOpen, setSlaTrayOpen] = useState<boolean>(false);
+  const [browserPushPermission, setBrowserPushPermission] = useState<BrowserPushPermissionState>(
+    () => {
+      if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+      return Notification.permission as BrowserPushPermissionState;
+    }
+  );
+  const [browserPushEnabled, setBrowserPushEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('thks_ops_p1_push_enabled');
+      return saved !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [focusTicketRequest, setFocusTicketRequest] = useState<{
     code: string;
+    nonce: number;
+  } | null>(null);
+  const [focusMentorRequest, setFocusMentorRequest] = useState<{
+    name: string;
     nonce: number;
   } | null>(null);
   const prevSlaBucketsRef = useRef<Map<string, 'on_track' | 'approaching' | 'overdue' | 'closed'>>(
@@ -278,6 +299,8 @@ export function OperationsPortal({
   );
   const slaWatcherInitializedRef = useRef<boolean>(false);
   const seenToastKeysRef = useRef<Set<string>>(new Set());
+  const knownProposalIdsRef = useRef<Set<string>>(new Set());
+  const notifiedHighPriorityIdsRef = useRef<Set<string>>(new Set());
 
   // Auth Listener
   useEffect(() => {
@@ -471,19 +494,124 @@ export function OperationsPortal({
     return { overdue, approaching, urgentTotal: overdue + approaching };
   }, [liveProposalSlaAlerts]);
 
-  // Trigger real-time toasts on initial urgent load (up to 2) & every live SLA state transition
+  const handleDismissSlaToast = useCallback((toastId: string) => {
+    setSlaToasts((prev) => prev.filter((t) => t.id !== toastId));
+  }, []);
+
+  const handleDismissAllSlaToasts = useCallback(() => {
+    setSlaToasts([]);
+  }, []);
+
+  const handleInspectTicketFromToast = useCallback((proposalCode: string, toastId?: string) => {
+    if (toastId) {
+      setSlaToasts((prev) => prev.filter((t) => t.id !== toastId));
+    }
+    setSlaTrayOpen(false);
+    setActiveTab('sla');
+    setFocusTicketRequest({ code: proposalCode, nonce: Date.now() });
+  }, []);
+
+  const sendBrowserPushNotification = useCallback(
+    (params: { title: string; body: string; tag: string; proposalCode: string }): boolean => {
+      if (
+        typeof window === 'undefined' ||
+        !('Notification' in window) ||
+        Notification.permission !== 'granted' ||
+        !browserPushEnabled
+      ) {
+        return false;
+      }
+      try {
+        const notification = new Notification(params.title, {
+          body: params.body,
+          tag: params.tag,
+        });
+        notification.onclick = () => {
+          window.focus();
+          handleInspectTicketFromToast(params.proposalCode);
+          notification.close();
+        };
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [browserPushEnabled, handleInspectTicketFromToast]
+  );
+
+  const handleToggleBrowserPush = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserPushPermission('unsupported');
+      return;
+    }
+
+    if (Notification.permission === 'granted') {
+      setBrowserPushEnabled((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem('thks_ops_p1_push_enabled', String(next));
+        } catch {
+          // Ignore storage restrictions
+        }
+        return next;
+      });
+      return;
+    }
+
+    if (Notification.permission === 'denied') {
+      setBrowserPushPermission('denied');
+      return;
+    }
+
+    try {
+      const permission = (await Notification.requestPermission()) as BrowserPushPermissionState;
+      setBrowserPushPermission(permission);
+      if (permission === 'granted') {
+        setBrowserPushEnabled(true);
+        try {
+          window.localStorage.setItem('thks_ops_p1_push_enabled', 'true');
+        } catch {
+          // Ignore storage restrictions
+        }
+        try {
+          new Notification(
+            lang === 'vi'
+              ? 'Đã bật thông báo Push cho Ticket Cao (P1)'
+              : 'High-Priority (P1) Push Alerts Enabled',
+            {
+              body:
+                lang === 'vi'
+                  ? 'Quản lý Vận hành sẽ nhận thông báo tức thì mỗi khi có ticket SLA ưu tiên Cao (P1).'
+                  : 'Operations Manager will receive immediate push alerts whenever a new High-Priority (P1) SLA ticket is created.',
+              tag: 'thks-ops-push-enabled',
+            }
+          );
+        } catch {
+          // Ignore restricted iframe notification instantiation
+        }
+      }
+    } catch {
+      setBrowserPushPermission('unsupported');
+    }
+  }, [lang]);
+
+  // Trigger real-time toasts on initial urgent load (up to 2), live SLA state transitions,
+  // and incoming High-Priority (P1) tickets created by other stakeholders
   useEffect(() => {
     if (!profile) {
       prevSlaBucketsRef.current.clear();
       slaWatcherInitializedRef.current = false;
       seenToastKeysRef.current.clear();
+      knownProposalIdsRef.current.clear();
+      notifiedHighPriorityIdsRef.current.clear();
       setSlaToasts([]);
       return;
     }
 
     const priorityTargetHours: Record<ProposalPriority, number> = { P1: 4, P2: 24, P3: 72 };
     const nextBuckets = new Map<string, 'on_track' | 'approaching' | 'overdue' | 'closed'>();
-    const closedOrHealthyIds = new Set<string>();
+    const closedIds = new Set<string>();
+    const healthyIds = new Set<string>();
     const newlyTriggered: SlaToastItem[] = [];
 
     for (const prop of proposals) {
@@ -499,6 +627,48 @@ export function OperationsPortal({
         ? evaluateSla(prop.slaDueAtIso, isClosed).hoursDelta
         : (dueMs - slaClockMs) / 3600000;
 
+      // Real-time detection of brand-new High-Priority (P1) tickets arriving in Firestore
+      if (
+        slaWatcherInitializedRef.current &&
+        !isClosed &&
+        prop.priority === 'P1' &&
+        !knownProposalIdsRef.current.has(prop.id) &&
+        !notifiedHighPriorityIdsRef.current.has(prop.id)
+      ) {
+        notifiedHighPriorityIdsRef.current.add(prop.id);
+        const isOpsManager = isRealAdmin || effectiveRole === 'admin';
+        if (isOpsManager) {
+          const pushed = sendBrowserPushNotification({
+            title:
+              lang === 'vi'
+                ? `[KHẨN · P1] Ticket mới ${prop.proposalCode}`
+                : `[URGENT · P1] New Ticket ${prop.proposalCode}`,
+            body: `${prop.title} (${prop.submitterName}) · SLA 4h`,
+            tag: `sla-p1-${prop.id}`,
+            proposalCode: prop.proposalCode,
+          });
+          newlyTriggered.push({
+            id: `p1-incoming-${prop.id}-${Date.now()}`,
+            proposalId: prop.id,
+            proposalCode: prop.proposalCode,
+            title: prop.title,
+            assigneeName: prop.assigneeName,
+            priority: 'P1',
+            severity: 'high_priority',
+            hoursDelta: Math.max(0.1, hoursDelta),
+            isTransition: true,
+            createdAtMs: Date.now(),
+            channelSummary: pushed
+              ? lang === 'vi'
+                ? 'Đã gửi Push trình duyệt & cảnh báo khẩn tới Quản lý Vận hành'
+                : 'Browser Push & urgent in-portal alert delivered to Operations Manager'
+              : lang === 'vi'
+                ? 'Cảnh báo khẩn thời gian thực tới Quản lý Vận hành'
+                : 'Real-time urgent alert delivered to Operations Manager',
+          });
+        }
+      }
+
       let bucket: 'on_track' | 'approaching' | 'overdue' | 'closed';
       if (isClosed) bucket = 'closed';
       else if (hoursDelta < 0) bucket = 'overdue';
@@ -507,8 +677,12 @@ export function OperationsPortal({
 
       nextBuckets.set(prop.id, bucket);
 
-      if (bucket === 'closed' || bucket === 'on_track') {
-        closedOrHealthyIds.add(prop.id);
+      if (bucket === 'closed') {
+        closedIds.add(prop.id);
+        continue;
+      }
+      if (bucket === 'on_track') {
+        healthyIds.add(prop.id);
         continue;
       }
 
@@ -538,9 +712,12 @@ export function OperationsPortal({
       }
     }
 
-    // First populated snapshot: surface up to 2 most urgent existing SLA alerts once
+    // First populated snapshot: record baseline IDs and surface up to 2 most urgent existing SLA alerts once
     if (!slaWatcherInitializedRef.current && proposals.length > 0) {
       slaWatcherInitializedRef.current = true;
+      for (const prop of proposals) {
+        knownProposalIdsRef.current.add(prop.id);
+      }
       const initialUrgent = liveProposalSlaAlerts.slice(0, 2);
       for (const item of initialUrgent) {
         const toastKey = `${item.proposalId}:${item.severity}`;
@@ -553,15 +730,24 @@ export function OperationsPortal({
           });
         }
       }
+    } else {
+      for (const prop of proposals) {
+        knownProposalIdsRef.current.add(prop.id);
+      }
     }
 
     prevSlaBucketsRef.current = nextBuckets;
 
     setSlaToasts((prev) => {
-      // Remove toasts for tickets that have since been closed or recovered
+      // Remove toasts for closed tickets, and remove non-P1 toasts for recovered tickets
       const activePrev = prev
-        .filter((t) => !closedOrHealthyIds.has(t.proposalId))
+        .filter((t) => {
+          if (closedIds.has(t.proposalId)) return false;
+          if (t.severity !== 'high_priority' && healthyIds.has(t.proposalId)) return false;
+          return true;
+        })
         .map((t) => {
+          if (t.severity === 'high_priority') return t;
           const live = liveProposalSlaAlerts.find((a) => a.proposalId === t.proposalId);
           return live ? { ...t, hoursDelta: live.hoursDelta, severity: live.severity } : t;
         });
@@ -578,24 +764,17 @@ export function OperationsPortal({
 
       return [...uniqueNew, ...activePrev].slice(0, 6);
     });
-  }, [proposals, slaClockMs, profile, slaToastsEnabled, liveProposalSlaAlerts]);
-
-  const handleDismissSlaToast = useCallback((toastId: string) => {
-    setSlaToasts((prev) => prev.filter((t) => t.id !== toastId));
-  }, []);
-
-  const handleDismissAllSlaToasts = useCallback(() => {
-    setSlaToasts([]);
-  }, []);
-
-  const handleInspectTicketFromToast = useCallback((proposalCode: string, toastId?: string) => {
-    if (toastId) {
-      setSlaToasts((prev) => prev.filter((t) => t.id !== toastId));
-    }
-    setSlaTrayOpen(false);
-    setActiveTab('sla');
-    setFocusTicketRequest({ code: proposalCode, nonce: Date.now() });
-  }, []);
+  }, [
+    proposals,
+    slaClockMs,
+    profile,
+    slaToastsEnabled,
+    liveProposalSlaAlerts,
+    isRealAdmin,
+    effectiveRole,
+    lang,
+    sendBrowserPushNotification,
+  ]);
 
   const handleResurfaceSlaToasts = useCallback(() => {
     setSlaToastsEnabled(true);
@@ -615,6 +794,26 @@ export function OperationsPortal({
     [enrollments, roadmaps, proposals]
   );
 
+  const proposalAssigneeOptions = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; isTeacher: boolean }>();
+    for (const p of proposals) {
+      const name = p.assigneeName.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (p.ownerRole === 'teacher') existing.isTeacher = true;
+      } else {
+        map.set(key, { name, count: 1, isTeacher: p.ownerRole === 'teacher' });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.isTeacher !== b.isTeacher) return a.isTeacher ? -1 : 1;
+      return b.count - a.count;
+    });
+  }, [proposals]);
+
   const filteredProposals = useMemo(() => {
     return proposals.filter((p) => {
       if (propFilterStatus === 'overdue') {
@@ -624,9 +823,15 @@ export function OperationsPortal({
         return false;
       }
       if (propFilterCategory !== 'all' && p.category !== propFilterCategory) return false;
+      if (
+        propFilterAssignee !== 'all' &&
+        p.assigneeName.trim().toLowerCase() !== propFilterAssignee.toLowerCase()
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [proposals, propFilterStatus, propFilterCategory]);
+  }, [proposals, propFilterStatus, propFilterCategory, propFilterAssignee]);
 
   const filteredAuditLogs = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
@@ -715,6 +920,84 @@ export function OperationsPortal({
     }
   }
 
+  async function triggerHighPriorityEscalation(params: {
+    proposalId: string;
+    proposalCode: string;
+    slaDueAtIso: string;
+    title: string;
+    description: string;
+    category: ProposalCategory;
+    assigneeName: string;
+  }): Promise<string> {
+    if (!profile) return '';
+    notifiedHighPriorityIdsRef.current.add(params.proposalId);
+    knownProposalIdsRef.current.add(params.proposalId);
+
+    const pushDelivered = sendBrowserPushNotification({
+      title:
+        lang === 'vi'
+          ? `[KHẨN · P1] Ticket mới ${params.proposalCode}`
+          : `[URGENT · P1] New Ticket ${params.proposalCode}`,
+      body: `${params.title} · SLA 4h (${params.assigneeName})`,
+      tag: `sla-p1-${params.proposalId}`,
+      proposalCode: params.proposalCode,
+    });
+
+    const dispatchResult = await dispatchHighPriorityTicketAlert({
+      actor: profile,
+      submitterRole: effectiveRole,
+      proposalId: params.proposalId,
+      proposalCode: params.proposalCode,
+      title: params.title,
+      description: params.description,
+      category: params.category,
+      assigneeName: params.assigneeName,
+      slaDueAtIso: params.slaDueAtIso,
+      pushDelivered,
+    });
+
+    const channelSummary = dispatchResult.emailSent
+      ? lang === 'vi'
+        ? `Email đã gửi tới ${dispatchResult.recipientMasked}${pushDelivered ? ' · Đã bắn Push trình duyệt' : ''}`
+        : `Email sent to ${dispatchResult.recipientMasked}${pushDelivered ? ' · Browser Push delivered' : ''}`
+      : dispatchResult.provider === 'not_configured'
+        ? lang === 'vi'
+          ? `${pushDelivered ? 'Đã bắn Push trình duyệt · ' : ''}Email chờ cấu hình RESEND_API_KEY trong Secrets`
+          : `${pushDelivered ? 'Browser Push delivered · ' : ''}Email awaiting RESEND_API_KEY in Secrets`
+        : lang === 'vi'
+          ? `${pushDelivered ? 'Đã bắn Push trình duyệt · ' : ''}Đã cảnh báo khẩn trong Cổng Vận Hành`
+          : `${pushDelivered ? 'Browser Push delivered · ' : ''}Urgent in-portal alert triggered`;
+
+    const dueMs = Date.parse(params.slaDueAtIso);
+    const hoursLeft = Number.isNaN(dueMs) ? 4 : Math.max(0.1, (dueMs - Date.now()) / 3600000);
+
+    if (slaToastsEnabled) {
+      const urgentToast: SlaToastItem = {
+        id: `p1-created-${params.proposalId}-${Date.now()}`,
+        proposalId: params.proposalId,
+        proposalCode: params.proposalCode,
+        title: params.title,
+        assigneeName: params.assigneeName,
+        priority: 'P1',
+        severity: 'high_priority',
+        hoursDelta: hoursLeft,
+        isTransition: true,
+        createdAtMs: Date.now(),
+        channelSummary,
+      };
+      setSlaToasts((prev) =>
+        [
+          urgentToast,
+          ...prev.filter((t) => !(t.proposalId === params.proposalId && t.severity === 'high_priority')),
+        ].slice(0, 6)
+      );
+    }
+
+    return lang === 'vi'
+      ? `Đã tạo ticket ưu tiên Cao (P1) ${params.proposalCode} và tự động báo Quản lý Vận hành (${channelSummary}).`
+      : `Created High-Priority (P1) ticket ${params.proposalCode} and notified Operations Manager (${channelSummary}).`;
+  }
+
   async function handleQuickCreateProposalFromSla(input: QuickCreateProposalInput) {
     if (!profile) return;
     setBusyAction('create-prop');
@@ -725,9 +1008,9 @@ export function OperationsPortal({
         input.ownerRole === 'admin'
           ? profile.displayName || 'Quản trị Web'
           : input.ownerRole === 'teacher'
-            ? 'ThS. Trần Minh Khôi'
+            ? input.assigneeName?.trim() || 'ThS. Trần Minh Khôi'
             : 'Giáo vụ Tuyển sinh';
-      await createProposalAndAudit({
+      const created = await createProposalAndAudit({
         actor: profile,
         submitterRole: effectiveRole,
         title: input.title,
@@ -740,11 +1023,25 @@ export function OperationsPortal({
         slaHours: slaHoursMap[input.priority] ?? 24,
         aiRationale: `Tạo trực tiếp từ Bảng điều khiển SLA theo nhóm ${CATEGORY_LABELS[input.category].vi}.`,
       });
-      flashSuccess(
-        lang === 'vi'
-          ? 'Đã bổ sung đề xuất mới vào bảng SLA và ghi nhận nhật ký kiểm toán.'
-          : 'Added new proposal to SLA dashboard and recorded audit log.'
-      );
+
+      if (input.priority === 'P1') {
+        const alertMsg = await triggerHighPriorityEscalation({
+          proposalId: created.id,
+          proposalCode: created.proposalCode,
+          slaDueAtIso: created.slaDueAtIso,
+          title: input.title,
+          description: input.description,
+          category: input.category,
+          assigneeName: defaultAssigneeName,
+        });
+        flashSuccess(alertMsg);
+      } else {
+        flashSuccess(
+          lang === 'vi'
+            ? 'Đã bổ sung đề xuất mới vào bảng SLA và ghi nhận nhật ký kiểm toán.'
+            : 'Added new proposal to SLA dashboard and recorded audit log.'
+        );
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Không thể tạo đề xuất mới.';
       setBannerError(message);
@@ -989,31 +1286,49 @@ export function OperationsPortal({
     }
     setBusyAction('create-prop');
     try {
+      const trimmedTitle = propTitle.trim();
+      const trimmedDesc = propDesc.trim();
+      const submittedPriority = propPriority;
+      const submittedCategory = propCategory;
       const defaultAssigneeName =
         propOwnerRole === 'admin'
           ? profile.displayName || 'Quản trị Web'
           : propOwnerRole === 'teacher'
             ? 'ThS. Trần Minh Khôi'
             : 'Giáo vụ Tuyển sinh';
-      await createProposalAndAudit({
+      const created = await createProposalAndAudit({
         actor: profile,
         submitterRole: effectiveRole,
-        title: propTitle.trim(),
-        description: propDesc.trim(),
-        category: propCategory,
-        priority: propPriority,
+        title: trimmedTitle,
+        description: trimmedDesc,
+        category: submittedCategory,
+        priority: submittedPriority,
         ownerRole: propOwnerRole,
         assigneeUid: profile.uid,
         assigneeName: defaultAssigneeName,
         slaHours: propSlaHours,
         aiRationale:
           aiTriagePreview?.aiRationale ||
-          `Phân luồng trực tiếp theo chủ đề ${CATEGORY_LABELS[propCategory].vi}.`,
+          `Phân luồng trực tiếp theo chủ đề ${CATEGORY_LABELS[submittedCategory].vi}.`,
       });
       setPropTitle('');
       setPropDesc('');
       setAiTriagePreview(null);
-      flashSuccess('Đã gửi đề xuất vào Kho Thông tin và tự động phân luồng đến người phụ trách.');
+
+      if (submittedPriority === 'P1') {
+        const alertMsg = await triggerHighPriorityEscalation({
+          proposalId: created.id,
+          proposalCode: created.proposalCode,
+          slaDueAtIso: created.slaDueAtIso,
+          title: trimmedTitle,
+          description: trimmedDesc,
+          category: submittedCategory,
+          assigneeName: defaultAssigneeName,
+        });
+        flashSuccess(alertMsg);
+      } else {
+        flashSuccess('Đã gửi đề xuất vào Kho Thông tin và tự động phân luồng đến người phụ trách.');
+      }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Không thể gửi đề xuất.');
     } finally {
@@ -1419,6 +1734,8 @@ export function OperationsPortal({
               lang={lang}
               alerts={liveProposalSlaAlerts}
               toastsEnabled={slaToastsEnabled}
+              browserPushPermission={browserPushPermission}
+              browserPushEnabled={browserPushEnabled}
               open={slaTrayOpen}
               onToggleOpen={() => setSlaTrayOpen((prev) => !prev)}
               onToggleToastsEnabled={() => {
@@ -1428,6 +1745,7 @@ export function OperationsPortal({
                   return next;
                 });
               }}
+              onToggleBrowserPush={() => void handleToggleBrowserPush()}
               onResurfaceToasts={handleResurfaceSlaToasts}
               onSelectTicket={(code) => handleInspectTicketFromToast(code)}
             />
@@ -2562,6 +2880,19 @@ export function OperationsPortal({
                     </option>
                   ))}
                 </select>
+                <select
+                  value={propFilterAssignee}
+                  onChange={(e) => setPropFilterAssignee(e.target.value)}
+                  aria-label="Lọc đề xuất theo giáo viên hoặc người phụ trách"
+                  className="h-9 px-3 rounded-lg border border-slate-300 bg-white font-medium"
+                >
+                  <option value="all">Tất cả giáo viên / phụ trách</option>
+                  {proposalAssigneeOptions.map((opt) => (
+                    <option key={opt.name} value={opt.name}>
+                      {opt.name} ({opt.count})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Proposals List */}
@@ -2772,12 +3103,14 @@ export function OperationsPortal({
               proposals={proposals}
               enrollments={enrollments}
               roadmaps={roadmaps}
+              teachers={usersList.filter((u) => u.role === 'teacher')}
               currentUserUid={profile.uid}
               currentUserName={profile.displayName}
               isAdmin={isRealAdmin}
               busyAction={busyAction}
               missingSampleCount={missingSampleProposalCount}
               focusTicketRequest={focusTicketRequest}
+              focusMentorRequest={focusMentorRequest}
               onQuickAction={(prop, mode, resolutionNote) =>
                 handleProposalAction(prop, mode, resolutionNote)
               }
@@ -2912,7 +3245,18 @@ export function OperationsPortal({
                         scorecards.map((row) => (
                           <tr key={row.key} className="hover:bg-[#F8FAFC]">
                             <td className="py-3 px-4 font-sans font-semibold text-[#0B192C]">
-                              {row.personName}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab('sla');
+                                  setFocusMentorRequest({ name: row.personName, nonce: Date.now() });
+                                }}
+                                title={`Mở bảng SLA lọc theo ${row.personName}`}
+                                className="inline-flex items-center gap-1.5 text-left hover:text-[#C8102E] hover:underline cursor-pointer"
+                              >
+                                <span>{row.personName}</span>
+                                <ArrowRight className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                              </button>
                             </td>
                             <td className="py-3 px-4 font-sans text-slate-600">{row.roleLabel}</td>
                             <td className="py-3 px-4 text-right">{row.assignedCount}</td>

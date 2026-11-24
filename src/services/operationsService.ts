@@ -1024,6 +1024,26 @@ export async function requestAiProposalTriage(params: {
   };
 }
 
+export interface CreatedProposalResult {
+  id: string;
+  proposalCode: string;
+  slaDueAtIso: string;
+}
+
+export interface HighPriorityAlertDispatchResult {
+  emailSent: boolean;
+  provider:
+    | 'resend'
+    | 'not_configured'
+    | 'resend_error'
+    | 'deduplicated'
+    | 'rate_limited'
+    | 'network_error'
+    | 'validation_error';
+  recipientMasked: string;
+  notice: string;
+}
+
 export async function createProposalAndAudit(params: {
   actor: UserProfileRecord;
   submitterRole: OpsRole;
@@ -1036,10 +1056,11 @@ export async function createProposalAndAudit(params: {
   assigneeName: string;
   slaHours: number;
   aiRationale: string;
-}): Promise<string> {
+}): Promise<CreatedProposalResult> {
   const { actor } = params;
   const proposalId = makeDocId('kb');
   const proposalCode = makeCode('KB');
+  const slaDueAtIso = addHoursIso(Math.max(2, Math.min(168, params.slaHours || 24)));
   const batch = writeBatch(db);
 
   batch.set(doc(db, 'knowledge_proposals', proposalId), {
@@ -1055,7 +1076,7 @@ export async function createProposalAndAudit(params: {
     assigneeUid: clampString(params.assigneeUid, 1, 128, actor.uid),
     assigneeName: clampString(params.assigneeName, 2, 80, 'Quản trị Web'),
     aiRationale: clampOptionalString(params.aiRationale, 400),
-    slaDueAtIso: addHoursIso(Math.max(2, Math.min(168, params.slaHours || 24))),
+    slaDueAtIso,
     status: 'triaged',
     resolutionNote: '',
     satisfactionRating: 0,
@@ -1085,10 +1106,114 @@ export async function createProposalAndAudit(params: {
 
   try {
     await batch.commit();
-    return proposalId;
+    return { id: proposalId, proposalCode, slaDueAtIso };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `knowledge_proposals/${proposalId}`);
   }
+}
+
+export async function dispatchHighPriorityTicketAlert(params: {
+  actor: UserProfileRecord;
+  submitterRole: OpsRole;
+  proposalId: string;
+  proposalCode: string;
+  title: string;
+  description: string;
+  category: ProposalCategory;
+  assigneeName: string;
+  slaDueAtIso: string;
+  pushDelivered: boolean;
+}): Promise<HighPriorityAlertDispatchResult> {
+  let result: HighPriorityAlertDispatchResult = {
+    emailSent: false,
+    provider: 'network_error',
+    recipientMasked: 'du***@gmail.com',
+    notice: 'Không thể kết nối máy chủ gửi email. Cảnh báo trong ứng dụng vẫn đã được kích hoạt.',
+  };
+
+  try {
+    const res = await fetch('/api/ops/notify-high-priority', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        proposalCode: params.proposalCode,
+        priority: 'P1',
+        title: params.title,
+        description: params.description,
+        category: params.category,
+        submitterName: params.actor.displayName,
+        submitterRole: params.submitterRole,
+        assigneeName: params.assigneeName,
+        slaDueAtIso: params.slaDueAtIso,
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as Partial<HighPriorityAlertDispatchResult> & {
+      error?: string;
+    };
+    result = {
+      emailSent: Boolean(data.emailSent),
+      provider: (data.provider as HighPriorityAlertDispatchResult['provider']) || 'not_configured',
+      recipientMasked: String(data.recipientMasked || 'du***@gmail.com'),
+      notice: String(data.notice || data.error || result.notice),
+    };
+  } catch {
+    // Keep graceful fallback result when offline/transient network error
+  }
+
+  // Record immutable audit trail for high-priority alert dispatch
+  const channels: string[] = [];
+  if (result.emailSent) channels.push(`Email→${result.recipientMasked}`);
+  if (params.pushDelivered) channels.push('Push trình duyệt');
+  channels.push('Toast Cổng Vận Hành');
+
+  const emailNote = result.emailSent
+    ? `Email đã gửi tới ${result.recipientMasked}`
+    : result.provider === 'not_configured'
+      ? 'Email chờ cấu hình RESEND_API_KEY'
+      : 'Email chưa gửi được';
+
+  const summary = clampString(
+    `Cảnh báo khẩn ticket P1 ${params.proposalCode}: ${emailNote} · ${
+      params.pushDelivered ? 'Đã bắn Push trình duyệt' : 'Đã hiển thị cảnh báo khẩn trong cổng'
+    }`,
+    3,
+    260,
+    'Đã kích hoạt cảnh báo ticket ưu tiên Cao (P1)'
+  );
+
+  const nextState = clampString(
+    result.emailSent
+      ? params.pushDelivered
+        ? 'alert:email+push'
+        : 'alert:email+inapp'
+      : params.pushDelivered
+        ? 'alert:push+inapp'
+        : 'alert:inapp',
+    1,
+    80,
+    'alert:inapp'
+  );
+
+  try {
+    const logId = makeDocId('log');
+    await setDoc(doc(db, 'audit_logs', logId), {
+      actorUid: params.actor.uid,
+      actorName: clampString(params.actor.displayName, 1, 80, 'Thành viên'),
+      actorRole: params.submitterRole,
+      actionType: 'HIGH_PRIORITY_ALERT_DISPATCHED',
+      targetCollection: 'knowledge_proposals',
+      targetId: clampString(params.proposalId, 1, 128, params.proposalCode),
+      summary: clampString(`${summary} [${channels.join(' · ')}]`, 3, 260, summary),
+      previousState: 'triaged:P1',
+      nextState,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('High-priority alert audit log skipped:', err);
+  }
+
+  return result;
 }
 
 export async function updateProposalActionAndAudit(params: {
