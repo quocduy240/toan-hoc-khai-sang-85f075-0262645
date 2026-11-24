@@ -953,7 +953,7 @@ export function ProposalSlaDashboard({
               ? 'Giám sát tiến độ xử lý & Cảnh báo trễ hạn thời gian thực'
               : 'Real-Time Proposal SLA Progress & Escalation Monitor'}
           </p>
-          <h2 id="sla-dashboard-heading" className="text-xl font-bold text-[#0B192C] mt-0.5">
+          <h2 id="sla-dashboard-heading" className="text-xl font-bold text-[#0F2D52] mt-0.5">
             {lang === 'vi'
               ? '04. Bảng điều khiển SLA xử lý đề xuất'
               : '04. Proposal SLA Control Dashboard'}
@@ -966,7 +966,7 @@ export function ProposalSlaDashboard({
               type="button"
               disabled={busyAction === 'supplement-sla'}
               onClick={() => void onSupplementSampleProposals()}
-              className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] disabled:opacity-50 text-[#0B192C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] disabled:opacity-50 text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {busyAction === 'supplement-sla' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8102E]" aria-hidden="true" />
@@ -987,7 +987,7 @@ export function ProposalSlaDashboard({
                 type="button"
                 disabled={filtered.length === 0 || exportStatus === 'csv'}
                 onClick={handleExportCsv}
-                className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] disabled:opacity-50 text-[#0B192C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] disabled:opacity-50 text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                 <span>
@@ -1005,7 +1005,7 @@ export function ProposalSlaDashboard({
                 type="button"
                 disabled={filtered.length === 0 || exportStatus === 'pdf'}
                 onClick={() => void handleExportPdf()}
-                className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] disabled:opacity-50 text-[#0B192C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] disabled:opacity-50 text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {exportStatus === 'pdf' ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8102E]" aria-hidden="true" />
@@ -1036,9 +1036,9 @@ export function ProposalSlaDashboard({
                     ? `Xuất toàn bộ ${enriched.length} ticket SLA sang tệp JSON lưu trữ & phân tích`
                     : `Export all ${enriched.length} SLA tickets as structured JSON archive`
                 }
-                className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] disabled:opacity-50 text-[#0B192C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] disabled:opacity-50 text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <FileJson className="w-3.5 h-3.5 text-[#0B192C]" aria-hidden="true" />
+                <FileJson className="w-3.5 h-3.5 text-[#0F2D52]" aria-hidden="true" />
                 <span>
                   {exportStatus === 'done-json'
                     ? lang === 'vi'
@@ -1057,7 +1057,7 @@ export function ProposalSlaDashboard({
             onClick={() =>
               onQuickCreateProposal ? setShowQuickCreate((prev) => !prev) : onGoCreateProposal()
             }
-            className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {showQuickCreate ? (
               <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1085,7 +1085,7 @@ export function ProposalSlaDashboard({
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
             <div>
-              <h3 className="text-sm font-bold text-[#0B192C]">
+              <h3 className="text-sm font-bold text-[#0F2D52]">
                 {lang === 'vi'
                   ? 'Tạo nhanh đề xuất mới gắn định mức SLA'
                   : 'Quick-Create SLA-Tracked Proposal'}
@@ -1115,7 +1115,7 @@ export function ProposalSlaDashboard({
             <div className="md:col-span-3 space-y-1">
               <label
                 htmlFor="sla-quick-title"
-                className="block text-xs font-semibold text-[#0B192C]"
+                className="block text-xs font-semibold text-[#0F2D52]"
               >
                 {lang === 'vi' ? 'Tiêu đề đề xuất' : 'Proposal Title'}
               </label>
@@ -1132,14 +1132,14 @@ export function ProposalSlaDashboard({
                     ? 'VD: Bổ sung nhắc lịch buổi học bù qua Zalo trước 2 giờ...'
                     : 'e.g., Add automated 2-hour reminder before makeup classes...'
                 }
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
               />
             </div>
 
             <div className="space-y-1">
               <label
                 htmlFor="sla-quick-category"
-                className="block text-xs font-semibold text-[#0B192C]"
+                className="block text-xs font-semibold text-[#0F2D52]"
               >
                 {lang === 'vi' ? 'Nhóm chủ đề' : 'Category'}
               </label>
@@ -1153,7 +1153,7 @@ export function ProposalSlaDashboard({
                   else if (nextCat === 'pedagogy') setQuickOwnerRole('teacher');
                   else setQuickOwnerRole('coordinator');
                 }}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
               >
                 <option value="webapp">{CATEGORY_TEXT.webapp[lang]}</option>
                 <option value="pedagogy">{CATEGORY_TEXT.pedagogy[lang]}</option>
@@ -1165,7 +1165,7 @@ export function ProposalSlaDashboard({
             <div className="space-y-1">
               <label
                 htmlFor="sla-quick-priority"
-                className="block text-xs font-semibold text-[#0B192C]"
+                className="block text-xs font-semibold text-[#0F2D52]"
               >
                 {lang === 'vi' ? 'Mức ưu tiên & Hạn SLA' : 'Priority & SLA Target'}
               </label>
@@ -1173,7 +1173,7 @@ export function ProposalSlaDashboard({
                 id="sla-quick-priority"
                 value={quickPriority}
                 onChange={(e) => setQuickPriority(e.target.value as ProposalPriority)}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
               >
                 <option value="P1">
                   {lang === 'vi'
@@ -1206,7 +1206,7 @@ export function ProposalSlaDashboard({
             <div className="space-y-1">
               <label
                 htmlFor="sla-quick-owner"
-                className="block text-xs font-semibold text-[#0B192C]"
+                className="block text-xs font-semibold text-[#0F2D52]"
               >
                 {lang === 'vi' ? 'Bộ phận phụ trách' : 'Assigned Team'}
               </label>
@@ -1214,7 +1214,7 @@ export function ProposalSlaDashboard({
                 id="sla-quick-owner"
                 value={quickOwnerRole}
                 onChange={(e) => setQuickOwnerRole(e.target.value as ProposalOwnerRole)}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
               >
                 <option value="admin">{OWNER_ROLE_TEXT.admin[lang]}</option>
                 <option value="teacher">{OWNER_ROLE_TEXT.teacher[lang]}</option>
@@ -1226,7 +1226,7 @@ export function ProposalSlaDashboard({
               <div className="md:col-span-3 space-y-1">
                 <label
                   htmlFor="sla-quick-mentor"
-                  className="block text-xs font-semibold text-[#0B192C]"
+                  className="block text-xs font-semibold text-[#0F2D52]"
                 >
                   {lang === 'vi' ? 'Chọn Giáo viên / Mentor phụ trách' : 'Assign Specific Teacher / Mentor'}
                 </label>
@@ -1234,7 +1234,7 @@ export function ProposalSlaDashboard({
                   id="sla-quick-mentor"
                   value={quickMentorName}
                   onChange={(e) => setQuickMentorName(e.target.value)}
-                  className="w-full sm:w-80 h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                  className="w-full sm:w-80 h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
                 >
                   {(mentorDirectory.teachers.length > 0
                     ? mentorDirectory.teachers.map((m) => m.name)
@@ -1251,7 +1251,7 @@ export function ProposalSlaDashboard({
             <div className="md:col-span-3 space-y-1">
               <label
                 htmlFor="sla-quick-desc"
-                className="block text-xs font-semibold text-[#0B192C]"
+                className="block text-xs font-semibold text-[#0F2D52]"
               >
                 {lang === 'vi' ? 'Nội dung chi tiết & Kỳ vọng cải tiến' : 'Details & Expected Outcome'}
               </label>
@@ -1268,7 +1268,7 @@ export function ProposalSlaDashboard({
                     ? 'Mô tả rõ vướng mắc hiện tại, học sinh/lớp liên quan và kết quả mong muốn...'
                     : 'Describe the issue, related student/class, and expected resolution...'
                 }
-                className="w-full p-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                className="w-full p-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
               />
             </div>
           </div>
@@ -1280,7 +1280,7 @@ export function ProposalSlaDashboard({
                 setShowQuickCreate(false);
                 setQuickError(null);
               }}
-              className="min-h-[38px] px-3.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-600 hover:text-[#0B192C] cursor-pointer"
+              className="min-h-[38px] px-3.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-600 hover:text-[#0F2D52] cursor-pointer"
             >
               {lang === 'vi' ? 'Hủy' : 'Cancel'}
             </button>
@@ -1342,11 +1342,11 @@ export function ProposalSlaDashboard({
       {/* Empty Global State */}
       {proposals.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
-          <div className="w-11 h-11 rounded-lg bg-[#F8FAFC] border border-slate-200 flex items-center justify-center mx-auto text-[#0B192C]">
+          <div className="w-11 h-11 rounded-lg bg-[#F8FAFC] border border-slate-200 flex items-center justify-center mx-auto text-[#0F2D52]">
             <Clock className="w-5 h-5" aria-hidden="true" />
           </div>
           <div className="max-w-md mx-auto space-y-1.5">
-            <h3 className="text-base font-bold text-[#0B192C]">
+            <h3 className="text-base font-bold text-[#0F2D52]">
               {lang === 'vi'
                 ? 'Chưa có đề xuất nào để theo dõi SLA'
                 : 'No proposals to monitor yet'}
@@ -1370,7 +1370,7 @@ export function ProposalSlaDashboard({
                 type="button"
                 disabled={busyAction === 'seed'}
                 onClick={onSeedSample}
-                className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-2 cursor-pointer"
               >
                 {busyAction === 'seed' ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -1388,13 +1388,13 @@ export function ProposalSlaDashboard({
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3.5">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="flex items-start sm:items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-lg bg-[#0B192C] text-white flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-[#0F2D52] text-white flex items-center justify-center shrink-0">
                   <UserCheck className="w-4 h-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
                   <label
                     htmlFor="sla-top-mentor-dropdown"
-                    className="block text-xs sm:text-sm font-bold text-[#0B192C]"
+                    className="block text-xs sm:text-sm font-bold text-[#0F2D52]"
                   >
                     {lang === 'vi'
                       ? 'Theo dõi hiệu suất theo Giáo viên / Mentor phụ trách'
@@ -1429,10 +1429,10 @@ export function ProposalSlaDashboard({
                         ? 'Chọn giáo viên phụ trách để theo dõi hiệu suất SLA'
                         : 'Select assigned teacher to monitor SLA performance'
                     }
-                    className={`w-full h-10 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                    className={`w-full h-10 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0F2D52] focus:outline-none ${
                       assigneeFilter !== 'all'
-                        ? 'border-[#C8102E] text-[#0B192C]'
-                        : 'border-slate-300 text-[#0B192C]'
+                        ? 'border-[#C8102E] text-[#0F2D52]'
+                        : 'border-slate-300 text-[#0F2D52]'
                     }`}
                   >
                     <option value="all">
@@ -1488,7 +1488,7 @@ export function ProposalSlaDashboard({
                   <button
                     type="button"
                     onClick={() => setAssigneeFilter('all')}
-                    className="h-10 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-10 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{lang === 'vi' ? 'Xem tất cả' : 'Show All'}</span>
@@ -1510,11 +1510,11 @@ export function ProposalSlaDashboard({
                       className={`text-left rounded-lg border px-3 py-2 transition-colors cursor-pointer ${
                         isActive
                           ? 'border-[#C8102E] bg-red-50/40'
-                          : 'border-slate-200 bg-[#F8FAFC] hover:border-[#0B192C]'
+                          : 'border-slate-200 bg-[#F8FAFC] hover:border-[#0F2D52]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#0B192C] truncate">
+                        <span className="text-xs font-bold text-[#0F2D52] truncate">
                           {mentor.name}
                         </span>
                         <span
@@ -1772,7 +1772,7 @@ export function ProposalSlaDashboard({
                 {counts.onTrack > 0 && (
                   <div
                     style={{ width: `${(counts.onTrack / counts.total) * 100}%` }}
-                    className="bg-[#0B192C] h-full"
+                    className="bg-[#0F2D52] h-full"
                     title={`Trong hạn: ${counts.onTrack}`}
                   />
                 )}
@@ -1793,7 +1793,7 @@ export function ProposalSlaDashboard({
                   {lang === 'vi' ? 'Sắp hạn' : 'Approaching'}: {counts.approaching}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="text-[#0B192C]">
+                <span className="text-[#0F2D52]">
                   {lang === 'vi' ? 'Trong hạn' : 'On Track'}: {counts.onTrack}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -1815,7 +1815,7 @@ export function ProposalSlaDashboard({
                 }
                 className={`text-left bg-white border rounded-xl p-4 space-y-2.5 transition-colors cursor-pointer ${
                   priorityFilter === tier.tier
-                    ? 'border-[#0B192C] bg-[#F8FAFC]'
+                    ? 'border-[#0F2D52] bg-[#F8FAFC]'
                     : 'border-slate-200 hover:border-slate-400'
                 }`}
               >
@@ -1827,7 +1827,7 @@ export function ProposalSlaDashboard({
                           ? 'text-[#C8102E]'
                           : tier.tier === 'P2'
                             ? 'text-amber-800'
-                            : 'text-[#0B192C]'
+                            : 'text-[#0F2D52]'
                       }`}
                     >
                       {PRIORITY_LABEL_TEXT[tier.tier][lang]} ({tier.tier})
@@ -1956,14 +1956,14 @@ export function ProposalSlaDashboard({
                             ? 'Tìm nhanh theo mã ticket (KB-901A), tên học sinh, tiêu đề hoặc người xử lý...'
                             : 'Search by ticket code (KB-901A), student name, title, or assignee...'
                     }
-                    className="w-full h-11 pl-10 pr-9 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] placeholder:text-slate-400 focus:border-[#0B192C] focus:outline-none"
+                    className="w-full h-11 pl-10 pr-9 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0F2D52] placeholder:text-slate-400 focus:border-[#0F2D52] focus:outline-none"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label={lang === 'vi' ? 'Xóa từ khóa tìm kiếm' : 'Clear search query'}
-                      className="w-7 h-7 rounded-md hover:bg-slate-100 text-slate-500 hover:text-[#0B192C] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                      className="w-7 h-7 rounded-md hover:bg-slate-100 text-slate-500 hover:text-[#0F2D52] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -1987,7 +1987,7 @@ export function ProposalSlaDashboard({
                             : statusFilter === 'completed'
                               ? 'text-emerald-700'
                               : statusFilter !== 'all'
-                                ? 'text-[#0B192C]'
+                                ? 'text-[#0F2D52]'
                                 : 'text-slate-400'
                       }`}
                       aria-hidden="true"
@@ -2001,7 +2001,7 @@ export function ProposalSlaDashboard({
                       aria-label={
                         lang === 'vi' ? 'Lọc ticket theo trạng thái' : 'Filter tickets by status'
                       }
-                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0F2D52] focus:outline-none ${
                         statusFilter === 'overdue'
                           ? 'border-red-300 text-[#991B1B]'
                           : statusFilter === 'approaching'
@@ -2009,8 +2009,8 @@ export function ProposalSlaDashboard({
                             : statusFilter === 'completed'
                               ? 'border-emerald-300 text-emerald-800'
                               : statusFilter !== 'all'
-                                ? 'border-[#0B192C] text-[#0B192C]'
-                                : 'border-slate-300 text-[#0B192C]'
+                                ? 'border-[#0F2D52] text-[#0F2D52]'
+                                : 'border-slate-300 text-[#0F2D52]'
                       }`}
                     >
                       <option value="all">
@@ -2064,7 +2064,7 @@ export function ProposalSlaDashboard({
                           : priorityFilter === 'P2'
                             ? 'text-amber-700'
                             : priorityFilter === 'P3'
-                              ? 'text-[#0B192C]'
+                              ? 'text-[#0F2D52]'
                               : 'text-slate-400'
                       }`}
                       aria-hidden="true"
@@ -2080,14 +2080,14 @@ export function ProposalSlaDashboard({
                           ? 'Lọc ticket theo mức độ ưu tiên'
                           : 'Filter tickets by priority'
                       }
-                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0F2D52] focus:outline-none ${
                         priorityFilter === 'P1'
                           ? 'border-red-300 text-[#991B1B]'
                           : priorityFilter === 'P2'
                             ? 'border-amber-300 text-amber-900'
                             : priorityFilter === 'P3'
-                              ? 'border-[#0B192C] text-[#0B192C]'
-                              : 'border-slate-300 text-[#0B192C]'
+                              ? 'border-[#0F2D52] text-[#0F2D52]'
+                              : 'border-slate-300 text-[#0F2D52]'
                       }`}
                     >
                       <option value="all">
@@ -2131,10 +2131,10 @@ export function ProposalSlaDashboard({
                           ? 'Lọc ticket theo giáo viên phụ trách'
                           : 'Filter tickets by assigned mentor'
                       }
-                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                      className={`w-full h-11 pl-9 pr-8 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0F2D52] focus:outline-none ${
                         assigneeFilter !== 'all'
-                          ? 'border-[#0B192C] text-[#0B192C]'
-                          : 'border-slate-300 text-[#0B192C]'
+                          ? 'border-[#0F2D52] text-[#0F2D52]'
+                          : 'border-slate-300 text-[#0F2D52]'
                       }`}
                     >
                       <option value="all">
@@ -2194,11 +2194,11 @@ export function ProposalSlaDashboard({
               {selectedMentorSummary && (
                 <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-lg bg-[#0B192C] text-white flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-lg bg-[#0F2D52] text-white flex items-center justify-center shrink-0">
                       <UserCheck className="w-4 h-4" aria-hidden="true" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-bold text-[#0B192C] truncate">
+                      <p className="text-xs sm:text-sm font-bold text-[#0F2D52] truncate">
                         {selectedMentorSummary.name}
                       </p>
                       <p className="text-[11px] text-slate-500 truncate">
@@ -2212,7 +2212,7 @@ export function ProposalSlaDashboard({
                       <p className="text-[10px] font-sans text-slate-500">
                         {lang === 'vi' ? 'Tổng ticket' : 'Assigned'}
                       </p>
-                      <p className="text-sm font-bold text-[#0B192C]">
+                      <p className="text-sm font-bold text-[#0F2D52]">
                         {selectedMentorSummary.total}
                       </p>
                     </div>
@@ -2236,7 +2236,7 @@ export function ProposalSlaDashboard({
                       <p className="text-[10px] font-sans text-slate-500">
                         {lang === 'vi' ? 'Đang mở' : 'Open'}
                       </p>
-                      <p className="text-sm font-bold text-[#0B192C]">
+                      <p className="text-sm font-bold text-[#0F2D52]">
                         {selectedMentorSummary.active}
                       </p>
                     </div>
@@ -2270,7 +2270,7 @@ export function ProposalSlaDashboard({
                   <button
                     type="button"
                     onClick={() => setAssigneeFilter('all')}
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 hover:border-[#0B192C] text-[11px] font-semibold text-slate-600 hover:text-[#0B192C] inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-8 px-2.5 rounded-lg border border-slate-200 hover:border-[#0F2D52] text-[11px] font-semibold text-slate-600 hover:text-[#0F2D52] inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <X className="w-3 h-3" aria-hidden="true" />
                     <span>{lang === 'vi' ? 'Bỏ lọc mentor' : 'Clear Mentor'}</span>
@@ -2318,8 +2318,8 @@ export function ProposalSlaDashboard({
                       onClick={() => handleBucketChange(tab.id)}
                       className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         bucketFilter === tab.id
-                          ? 'bg-white text-[#0B192C] shadow-xs'
-                          : 'text-slate-600 hover:text-[#0B192C]'
+                          ? 'bg-white text-[#0F2D52] shadow-xs'
+                          : 'text-slate-600 hover:text-[#0F2D52]'
                       }`}
                     >
                       {lang === 'vi' ? tab.labelVi : tab.labelEn}
@@ -2347,8 +2347,8 @@ export function ProposalSlaDashboard({
                         onClick={() => setSearchScope(opt.id)}
                         className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           searchScope === opt.id
-                            ? 'bg-[#0B192C] text-white'
-                            : 'text-slate-600 hover:text-[#0B192C]'
+                            ? 'bg-[#0F2D52] text-white'
+                            : 'text-slate-600 hover:text-[#0F2D52]'
                         }`}
                       >
                         {lang === 'vi' ? opt.vi : opt.en}
@@ -2377,7 +2377,7 @@ export function ProposalSlaDashboard({
                         setSearchScope('all');
                         setSearchQuery('');
                       }}
-                      className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] whitespace-nowrap shrink-0 cursor-pointer"
+                      className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {lang === 'vi' ? 'Xóa bộ lọc' : 'Reset Filters'}
                     </button>
@@ -2481,7 +2481,7 @@ export function ProposalSlaDashboard({
                                     : CATEGORY_TEXT[p.category].en}
                                 </span>
                               </div>
-                              <p className="font-semibold text-[#0B192C] mt-1 leading-snug">
+                              <p className="font-semibold text-[#0F2D52] mt-1 leading-snug">
                                 {p.title}
                               </p>
                               <p className="text-[11px] text-slate-500 mt-1">
@@ -2506,14 +2506,14 @@ export function ProposalSlaDashboard({
                                 <button
                                   type="button"
                                   onClick={() => toggleCommentThread(p.id)}
-                                  className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-600 hover:text-[#0B192C] text-left cursor-pointer max-w-full"
+                                  className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-600 hover:text-[#0F2D52] text-left cursor-pointer max-w-full"
                                 >
                                   <CornerDownRight
                                     className="w-3 h-3 text-slate-400 shrink-0"
                                     aria-hidden="true"
                                   />
                                   <span className="truncate">
-                                    <span className="font-semibold text-[#0B192C]">
+                                    <span className="font-semibold text-[#0F2D52]">
                                       {latestComment.authorName}:
                                     </span>{' '}
                                     {latestComment.text}
@@ -2556,7 +2556,7 @@ export function ProposalSlaDashboard({
 
                           {/* 4-Step Workflow Progress */}
                           <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                            <p className="font-medium text-[#0B192C]">
+                            <p className="font-medium text-[#0F2D52]">
                               {p.status === 'verified'
                                 ? lang === 'vi'
                                   ? 'Đã nghiệm thu (4/4)'
@@ -2578,7 +2578,7 @@ export function ProposalSlaDashboard({
                                 <span
                                   key={step}
                                   className={`h-1.5 w-6 rounded-xs ${
-                                    stageIdx >= step ? 'bg-[#0B192C]' : 'bg-slate-200'
+                                    stageIdx >= step ? 'bg-[#0F2D52]' : 'bg-slate-200'
                                   }`}
                                 />
                               ))}
@@ -2739,7 +2739,7 @@ export function ProposalSlaDashboard({
                                     type="button"
                                     disabled={busyAction === `prop-${p.id}-progress`}
                                     onClick={() => void onQuickAction(p, 'progress')}
-                                    className="h-8 px-2.5 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                                    className="h-8 px-2.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                                   >
                                     <Play className="w-3 h-3" aria-hidden="true" />
                                     <span>{lang === 'vi' ? 'Nhận xử lý' : 'Start'}</span>
@@ -2772,10 +2772,10 @@ export function ProposalSlaDashboard({
                                 }
                                 className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                                   isThreadOpen
-                                    ? 'bg-[#0B192C] border-[#0B192C] text-white'
+                                    ? 'bg-[#0F2D52] border-[#0F2D52] text-white'
                                     : commentCount > 0
-                                      ? 'bg-white border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
-                                      : 'bg-white border-slate-200 text-slate-600 hover:border-[#0B192C] hover:text-[#0B192C]'
+                                      ? 'bg-white border-slate-300 text-[#0F2D52] hover:border-[#0F2D52]'
+                                      : 'bg-white border-slate-200 text-slate-600 hover:border-[#0F2D52] hover:text-[#0F2D52]'
                                 }`}
                               >
                                 <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2785,7 +2785,7 @@ export function ProposalSlaDashboard({
                                     isThreadOpen
                                       ? 'bg-white/15 text-white'
                                       : commentCount > 0
-                                        ? 'bg-slate-100 text-[#0B192C]'
+                                        ? 'bg-slate-100 text-[#0F2D52]'
                                         : 'bg-slate-100 text-slate-500'
                                   }`}
                                 >
@@ -2796,7 +2796,7 @@ export function ProposalSlaDashboard({
                               <button
                                 type="button"
                                 onClick={() => onOpenProposalInHub(p)}
-                                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] text-[#0B192C] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[#0F2D52] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                               >
                                 <span>{lang === 'vi' ? 'Chi tiết' : 'Details'}</span>
                                 <ArrowRight className="w-3 h-3" aria-hidden="true" />
@@ -2814,10 +2814,10 @@ export function ProposalSlaDashboard({
                                 <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex flex-wrap items-center gap-2 text-xs">
                                     <MessageSquare
-                                      className="w-3.5 h-3.5 text-[#0B192C]"
+                                      className="w-3.5 h-3.5 text-[#0F2D52]"
                                       aria-hidden="true"
                                     />
-                                    <span className="font-semibold text-[#0B192C]">
+                                    <span className="font-semibold text-[#0F2D52]">
                                       {lang === 'vi'
                                         ? 'Luồng trao đổi xử lý vướng mắc'
                                         : 'Roadblock Collaboration Thread'}
@@ -2832,7 +2832,7 @@ export function ProposalSlaDashboard({
                                   <button
                                     type="button"
                                     onClick={() => toggleCommentThread(p.id)}
-                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-[#0B192C] cursor-pointer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-[#0F2D52] cursor-pointer"
                                   >
                                     <span>{lang === 'vi' ? 'Thu gọn' : 'Collapse'}</span>
                                     <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2870,7 +2870,7 @@ export function ProposalSlaDashboard({
                                       const isSelf = cmt.authorUid === currentUserUid;
                                       const roleStyle =
                                         cmt.authorRole === 'admin'
-                                          ? 'bg-[#0B192C] text-white'
+                                          ? 'bg-[#0F2D52] text-white'
                                           : cmt.authorRole === 'teacher'
                                             ? 'bg-red-50 text-[#C8102E] border border-red-200'
                                             : 'bg-slate-100 text-slate-700 border border-slate-200';
@@ -2885,7 +2885,7 @@ export function ProposalSlaDashboard({
                                         >
                                           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                                             <div className="flex flex-wrap items-center gap-1.5">
-                                              <span className="font-semibold text-[#0B192C]">
+                                              <span className="font-semibold text-[#0F2D52]">
                                                 {cmt.authorName}
                                               </span>
                                               {isSelf && (
@@ -2931,7 +2931,7 @@ export function ProposalSlaDashboard({
                                               key={label}
                                               type="button"
                                               onClick={() => insertRoadblockTag(p.id, label)}
-                                              className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:border-[#0B192C] text-[11px] font-medium text-slate-700 cursor-pointer transition-colors"
+                                              className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:border-[#0F2D52] text-[11px] font-medium text-slate-700 cursor-pointer transition-colors"
                                             >
                                               {label.trim()}
                                             </button>
@@ -2966,7 +2966,7 @@ export function ProposalSlaDashboard({
                                             ? `Ghi nhận vướng mắc, yêu cầu hỗ trợ hoặc cập nhật tiến độ cho ${p.proposalCode}...`
                                             : `Log roadblocks, ask for support, or share progress on ${p.proposalCode}...`
                                         }
-                                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0B192C] resize-y"
+                                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0F2D52] resize-y"
                                       />
 
                                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2997,7 +2997,7 @@ export function ProposalSlaDashboard({
                                           <button
                                             type="submit"
                                             disabled={isPostingComment || !commentDraft.trim()}
-                                            className="h-8 px-3.5 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                            className="h-8 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                                           >
                                             {isPostingComment ? (
                                               <Loader2

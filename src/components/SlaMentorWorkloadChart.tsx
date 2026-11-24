@@ -93,7 +93,7 @@ function MentorWorkloadTooltip({
   return (
     <div className="bg-white border border-slate-200 rounded-lg shadow-lg px-3.5 py-2.5 text-xs min-w-[225px]">
       <div className="border-b border-slate-100 pb-1.5 mb-1.5">
-        <p className="font-bold text-[#0B192C]">{row.name}</p>
+        <p className="font-bold text-[#0F2D52]">{row.name}</p>
         <p className="text-[11px] text-slate-500">{row.roleLabel}</p>
       </div>
 
@@ -103,34 +103,34 @@ function MentorWorkloadTooltip({
             <span className="w-2 h-2 rounded-xs bg-[#C8102E]" aria-hidden="true" />
             {lang === 'vi' ? 'Quá hạn SLA' : 'Overdue'}
           </span>
-          <span className="font-bold text-[#0B192C]">{row.overdue}</span>
+          <span className="font-bold text-[#0F2D52]">{row.overdue}</span>
         </div>
         <div className="flex items-center justify-between gap-4">
           <span className="inline-flex items-center gap-1.5 text-amber-800 font-semibold">
             <span className="w-2 h-2 rounded-xs bg-amber-500" aria-hidden="true" />
             {lang === 'vi' ? 'Sắp đến hạn' : 'Approaching'}
           </span>
-          <span className="font-bold text-[#0B192C]">{row.approaching}</span>
+          <span className="font-bold text-[#0F2D52]">{row.approaching}</span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="inline-flex items-center gap-1.5 text-[#0B192C]">
-            <span className="w-2 h-2 rounded-xs bg-[#0B192C]" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1.5 text-[#0F2D52]">
+            <span className="w-2 h-2 rounded-xs bg-[#0F2D52]" aria-hidden="true" />
             {lang === 'vi' ? 'Trong hạn' : 'On Track'}
           </span>
-          <span className="font-bold text-[#0B192C]">{row.onTrack}</span>
+          <span className="font-bold text-[#0F2D52]">{row.onTrack}</span>
         </div>
         <div className="flex items-center justify-between gap-4">
           <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
             <span className="w-2 h-2 rounded-xs bg-emerald-600" aria-hidden="true" />
             {lang === 'vi' ? 'Hoàn thành' : 'Completed'}
           </span>
-          <span className="font-bold text-[#0B192C]">{row.closed}</span>
+          <span className="font-bold text-[#0F2D52]">{row.closed}</span>
         </div>
 
         <div className="border-t border-slate-100 pt-1.5 mt-1.5 space-y-1">
           <div className="flex items-center justify-between gap-4">
             <span className="text-slate-600">{lang === 'vi' ? 'Tổng phụ trách' : 'Total Assigned'}</span>
-            <span className="font-bold text-[#0B192C]">
+            <span className="font-bold text-[#0F2D52]">
               {row.total} ({row.complianceRate}% SLA)
             </span>
           </div>
@@ -209,11 +209,11 @@ export function SlaMentorWorkloadChart({
       {/* Header */}
       <div className="px-4 py-3.5 border-b border-slate-200 bg-[#F8FAFC] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg border border-slate-200 bg-white flex items-center justify-center text-[#0B192C] shrink-0 mt-0.5">
+          <div className="w-8 h-8 rounded-lg border border-slate-200 bg-white flex items-center justify-center text-[#0F2D52] shrink-0 mt-0.5">
             <Scale className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-[#0B192C]">
+            <h3 className="text-sm font-bold text-[#0F2D52]">
               {lang === 'vi'
                 ? 'Phân bổ khối lượng ticket theo Giáo viên / Mentor phụ trách'
                 : 'Ticket Workload Distribution by Assigned Mentor'}
@@ -243,8 +243,8 @@ export function SlaMentorWorkloadChart({
                 onClick={() => setScope('all')}
                 className={`px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   scope === 'all'
-                    ? 'bg-[#0B192C] text-white'
-                    : 'text-slate-600 hover:text-[#0B192C]'
+                    ? 'bg-[#0F2D52] text-white'
+                    : 'text-slate-600 hover:text-[#0F2D52]'
                 }`}
               >
                 <Users className="w-3.5 h-3.5" aria-hidden="true" />
@@ -259,8 +259,8 @@ export function SlaMentorWorkloadChart({
                 onClick={() => setScope('teachers')}
                 className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   scope === 'teachers'
-                    ? 'bg-[#0B192C] text-white'
-                    : 'text-slate-600 hover:text-[#0B192C]'
+                    ? 'bg-[#0F2D52] text-white'
+                    : 'text-slate-600 hover:text-[#0F2D52]'
                 }`}
               >
                 {lang === 'vi'
@@ -280,8 +280,8 @@ export function SlaMentorWorkloadChart({
               onClick={() => setMetricMode('stacked')}
               className={`px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 metricMode === 'stacked'
-                  ? 'bg-[#0B192C] text-white'
-                  : 'text-slate-600 hover:text-[#0B192C]'
+                  ? 'bg-[#0F2D52] text-white'
+                  : 'text-slate-600 hover:text-[#0F2D52]'
               }`}
             >
               <BarChart2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -292,8 +292,8 @@ export function SlaMentorWorkloadChart({
               onClick={() => setMetricMode('total')}
               className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 metricMode === 'total'
-                  ? 'bg-[#0B192C] text-white'
-                  : 'text-slate-600 hover:text-[#0B192C]'
+                  ? 'bg-[#0F2D52] text-white'
+                  : 'text-slate-600 hover:text-[#0F2D52]'
               }`}
             >
               {lang === 'vi' ? 'Tổng tải' : 'Total Load'}
@@ -368,7 +368,7 @@ export function SlaMentorWorkloadChart({
                       dataKey="onTrack"
                       stackId="workload"
                       name={lang === 'vi' ? 'Trong hạn' : 'On Track'}
-                      fill="#0B192C"
+                      fill="#0F2D52"
                       maxBarSize={52}
                       className="cursor-pointer"
                       onClick={(data) => handleBarClick(data)}
@@ -413,7 +413,7 @@ export function SlaMentorWorkloadChart({
                           ? '#C8102E'
                           : entry.deltaFromAvg > 0.5
                             ? '#D97706'
-                            : '#0B192C';
+                            : '#0F2D52';
                       return (
                         <Cell
                           key={entry.key}
@@ -442,7 +442,7 @@ export function SlaMentorWorkloadChart({
                   className={`px-2.5 py-1 rounded-md border text-[11px] font-mono tabular-nums inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     selected
                       ? 'border-[#C8102E] bg-[#C8102E] text-white font-semibold'
-                      : 'border-slate-200 bg-[#F8FAFC] text-slate-700 hover:border-[#0B192C]'
+                      : 'border-slate-200 bg-[#F8FAFC] text-slate-700 hover:border-[#0F2D52]'
                   }`}
                 >
                   <span className="font-sans font-medium truncate max-w-[140px]">

@@ -34,14 +34,30 @@ import type {
   UserProfileRecord,
 } from '../types/operations';
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'duyvothucduong@gmail.com';
+import type { CmsData } from '../types/app';
+
+export const SUPER_ADMIN_EMAIL = 'duyvothucduong@gmail.com';
+export const OFFICIAL_ADMIN_EMAIL = 'toankhaisang@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL = SUPER_ADMIN_EMAIL;
+export const BOOTSTRAPPED_ADMIN_EMAILS = [SUPER_ADMIN_EMAIL, OFFICIAL_ADMIN_EMAIL] as const;
+
+export function isSuperAdminUser(user: User | null): boolean {
+  return Boolean(
+    user &&
+      user.emailVerified &&
+      user.email &&
+      user.email.toLowerCase() === SUPER_ADMIN_EMAIL
+  );
+}
 
 export function isBootstrappedAdminUser(user: User | null): boolean {
   return Boolean(
     user &&
       user.emailVerified &&
       user.email &&
-      user.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
+      BOOTSTRAPPED_ADMIN_EMAILS.includes(
+        user.email.toLowerCase() as (typeof BOOTSTRAPPED_ADMIN_EMAILS)[number]
+      )
   );
 }
 
@@ -1797,3 +1813,215 @@ export async function seedSampleOperationsData(actor: UserProfileRecord): Promis
     handleFirestoreError(error, OperationType.WRITE, 'operations/seed');
   }
 }
+
+export function subscribeSiteCms(
+  onUpdate: (cms: CmsData | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const cmsRef = doc(db, 'site_cms', 'main');
+  return onSnapshot(
+    cmsRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const d = snap.data() as Record<string, unknown>;
+      const mapped: CmsData = {
+        brandName: typeof d.brandName === 'string' ? d.brandName : 'Toán Học Khai Sáng',
+        brandShortName: typeof d.brandShortName === 'string' ? d.brandShortName : 'TKS',
+        domain: typeof d.domain === 'string' ? d.domain : 'toankhaisang.app',
+        sloganVi: typeof d.sloganVi === 'string' ? d.sloganVi : 'Trao Trí Thức - Gửi Yêu Thương',
+        sloganEn:
+          typeof d.sloganEn === 'string'
+            ? d.sloganEn
+            : 'Trao Trí Thức - Gửi Yêu Thương · Sharing Knowledge, Sending Love',
+        philosophyVi:
+          typeof d.philosophyVi === 'string'
+            ? d.philosophyVi
+            : 'Khai sáng cho trẻ - Hạnh phúc của thầy.',
+        philosophyEn:
+          typeof d.philosophyEn === 'string'
+            ? d.philosophyEn
+            : 'Enlightening the child — The joy of the teacher.',
+        announcementVi: String(d.announcementVi ?? ''),
+        announcementEn: String(d.announcementEn ?? ''),
+        heroHeadlineVi: String(d.heroHeadlineVi ?? ''),
+        heroHeadlineEn: String(d.heroHeadlineEn ?? ''),
+        heroSubheadVi: String(d.heroSubheadVi ?? ''),
+        heroSubheadEn: String(d.heroSubheadEn ?? ''),
+        courses: Array.isArray(d.courses) ? (d.courses as CmsData['courses']) : [],
+        faculty: Array.isArray(d.faculty) ? (d.faculty as CmsData['faculty']) : undefined,
+        faqs: Array.isArray(d.faqs) ? (d.faqs as CmsData['faqs']) : [],
+        articles: Array.isArray(d.articles) ? (d.articles as CmsData['articles']) : [],
+        seo: (d.seo as CmsData['seo']) || {
+          metaTitle: 'Toán Học Khai Sáng (TKS) — Trao Trí Thức - Gửi Yêu Thương',
+          metaDescription: '',
+          keywords: [],
+          schemaType: 'EducationalOrganization',
+          schemaSummary: '',
+          lastOptimizedAt: new Date().toISOString(),
+        },
+        promotion: (d.promotion as CmsData['promotion']) || {
+          active: true,
+          headlineVi: '',
+          headlineEn: '',
+          detailVi: '',
+          detailEn: '',
+          validUntil: '',
+        },
+        updatedAt: timestampToIso(d.updatedAt),
+      };
+      onUpdate(mapped);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function saveSiteCmsAndAudit(params: {
+  actor: UserProfileRecord;
+  cms: CmsData;
+  summary: string;
+}): Promise<void> {
+  const { actor, cms, summary } = params;
+  const batch = writeBatch(db);
+  const cmsRef = doc(db, 'site_cms', 'main');
+
+  batch.set(cmsRef, {
+    brandName: clampString(cms.brandName || 'Toán Học Khai Sáng', 2, 100, 'Toán Học Khai Sáng'),
+    brandShortName: clampString(cms.brandShortName || 'TKS', 2, 20, 'TKS'),
+    domain: clampString(cms.domain || 'toankhaisang.app', 4, 100, 'toankhaisang.app'),
+    sloganVi: clampString(
+      cms.sloganVi || 'Trao Trí Thức - Gửi Yêu Thương',
+      2,
+      160,
+      'Trao Trí Thức - Gửi Yêu Thương'
+    ),
+    sloganEn: clampString(
+      cms.sloganEn || 'Trao Trí Thức - Gửi Yêu Thương · Sharing Knowledge, Sending Love',
+      2,
+      160,
+      'Trao Trí Thức - Gửi Yêu Thương'
+    ),
+    philosophyVi: clampString(
+      cms.philosophyVi || 'Khai sáng cho trẻ - Hạnh phúc của thầy.',
+      2,
+      200,
+      'Khai sáng cho trẻ - Hạnh phúc của thầy.'
+    ),
+    philosophyEn: clampString(
+      cms.philosophyEn || 'Enlightening the child — The joy of the teacher.',
+      2,
+      200,
+      'Enlightening the child — The joy of the teacher.'
+    ),
+    announcementVi: clampString(
+      cms.announcementVi,
+      2,
+      240,
+      'toankhaisang.app · Trao Trí Thức - Gửi Yêu Thương'
+    ),
+    announcementEn: clampString(
+      cms.announcementEn,
+      2,
+      240,
+      'toankhaisang.app · Sharing Knowledge, Sending Love'
+    ),
+    heroHeadlineVi: clampString(
+      cms.heroHeadlineVi,
+      4,
+      180,
+      'Khai sáng trí tuệ qua từng bước giải Toán'
+    ),
+    heroHeadlineEn: clampString(
+      cms.heroHeadlineEn,
+      4,
+      180,
+      'Awaken clear thinking through every mathematical proof'
+    ),
+    heroSubheadVi: clampString(
+      cms.heroSubheadVi,
+      8,
+      600,
+      'Triết lý Khai sáng cho trẻ - Hạnh phúc của thầy.'
+    ),
+    heroSubheadEn: clampString(
+      cms.heroSubheadEn,
+      8,
+      600,
+      'Enlightening the child — The joy of the teacher.'
+    ),
+    courses: (cms.courses || []).slice(0, 12),
+    faculty: (cms.faculty || []).slice(0, 12),
+    faqs: (cms.faqs || []).slice(0, 25),
+    articles: (cms.articles || []).slice(0, 20),
+    seo: cms.seo || {},
+    promotion: cms.promotion || {},
+    updatedByUid: actor.uid,
+    updatedByName: clampString(actor.displayName, 1, 80, 'Quản trị TKS'),
+    updatedAt: serverTimestamp(),
+  });
+
+  const logId = makeDocId('log');
+  batch.set(doc(db, 'audit_logs', logId), {
+    actorUid: actor.uid,
+    actorName: clampString(actor.displayName, 1, 80, 'Quản trị TKS'),
+    actorRole: 'admin',
+    actionType: 'SITE_CMS_UPDATED',
+    targetCollection: 'site_cms',
+    targetId: 'main',
+    summary: clampString(summary, 3, 260, 'Cập nhật nội dung website chính thức TKS Phase 2'),
+    previousState: 'published',
+    nextState: 'published_updated',
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'site_cms/main');
+  }
+}
+
+export function subscribeUsers(
+  actorUid: string,
+  fullAccess: boolean,
+  onUsers: (users: UserProfileRecord[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const ref = fullAccess
+    ? collection(db, 'users')
+    : query(collection(db, 'users'), where('uid', '==', actorUid));
+  return onSnapshot(
+    ref,
+    (snap) => {
+      onUsers(snap.docs.map((d) => mapUserProfile(d.id, d.data())));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeAuditLogs(
+  actorUid: string,
+  fullAccess: boolean,
+  onLogs: (logs: AuditLogRecord[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const ref = fullAccess
+    ? collection(db, 'audit_logs')
+    : query(collection(db, 'audit_logs'), where('actorUid', '==', actorUid));
+  return onSnapshot(
+    ref,
+    (snap) => {
+      onLogs(sortByCreatedDesc(snap.docs.map((d) => mapAuditLog(d.id, d.data()))));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+

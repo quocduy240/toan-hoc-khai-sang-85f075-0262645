@@ -16,8 +16,15 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isBootstrappedAdmin() {
+    function isSuperAdmin() {
       return isVerifiedUser() && request.auth.token.email == 'duyvothucduong@gmail.com';
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'duyvothucduong@gmail.com' ||
+        request.auth.token.email == 'toankhaisang@gmail.com'
+      );
     }
 
     function isAdmin() {
@@ -194,12 +201,81 @@ service cloud.firestore {
         isValidString(data.actorName, 1, 80) &&
         isValidRole(data.actorRole) &&
         isValidString(data.actionType, 2, 60) &&
-        data.targetCollection in ['users', 'enrollments', 'roadmaps', 'knowledge_proposals'] &&
+        data.targetCollection in ['users', 'enrollments', 'roadmaps', 'knowledge_proposals', 'site_cms', 'zpd_sessions'] &&
         isValidId(data.targetId) &&
         isValidString(data.summary, 3, 260) &&
         isValidString(data.previousState, 0, 80) &&
         isValidString(data.nextState, 1, 80) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidSiteCms(data) {
+      return data.keys().hasAll([
+          'brandName', 'brandShortName', 'domain', 'sloganVi', 'sloganEn',
+          'philosophyVi', 'philosophyEn', 'announcementVi', 'announcementEn',
+          'heroHeadlineVi', 'heroHeadlineEn', 'heroSubheadVi', 'heroSubheadEn',
+          'courses', 'faculty', 'faqs', 'articles', 'seo', 'promotion',
+          'updatedByUid', 'updatedByName', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'brandName', 'brandShortName', 'domain', 'sloganVi', 'sloganEn',
+          'philosophyVi', 'philosophyEn', 'announcementVi', 'announcementEn',
+          'heroHeadlineVi', 'heroHeadlineEn', 'heroSubheadVi', 'heroSubheadEn',
+          'courses', 'faculty', 'faqs', 'articles', 'seo', 'promotion',
+          'updatedByUid', 'updatedByName', 'updatedAt'
+        ]) &&
+        isValidString(data.brandName, 2, 100) &&
+        isValidString(data.brandShortName, 2, 20) &&
+        isValidString(data.domain, 4, 100) &&
+        isValidString(data.sloganVi, 2, 160) &&
+        isValidString(data.sloganEn, 2, 160) &&
+        isValidString(data.philosophyVi, 2, 200) &&
+        isValidString(data.philosophyEn, 2, 200) &&
+        isValidString(data.announcementVi, 2, 240) &&
+        isValidString(data.announcementEn, 2, 240) &&
+        isValidString(data.heroHeadlineVi, 4, 180) &&
+        isValidString(data.heroHeadlineEn, 4, 180) &&
+        isValidString(data.heroSubheadVi, 8, 600) &&
+        isValidString(data.heroSubheadEn, 8, 600) &&
+        isBoundedMapList(data.courses, 12) &&
+        isBoundedMapList(data.faculty, 12) &&
+        isBoundedMapList(data.faqs, 25) &&
+        isBoundedMapList(data.articles, 20) &&
+        data.seo is map &&
+        data.promotion is map &&
+        isValidId(data.updatedByUid) &&
+        isValidString(data.updatedByName, 1, 80) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidZpdSession(data) {
+      return data.keys().hasAll([
+          'roomId', 'teacherUid', 'teacherName', 'bridgeActive', 'bridgeScaffoldStep',
+          'slopeParam', 'interceptParam', 'tangentX', 'boardTiers', 'zpdDistribution',
+          'boardWhiteboards', 'studentsState', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomId', 'teacherUid', 'teacherName', 'bridgeActive', 'bridgeScaffoldStep',
+          'slopeParam', 'interceptParam', 'tangentX', 'boardTiers', 'zpdDistribution',
+          'boardWhiteboards', 'studentsState', 'updatedAt'
+        ]) &&
+        isValidId(data.roomId) &&
+        data.roomId.size() >= 2 &&
+        data.roomId.size() <= 64 &&
+        isValidId(data.teacherUid) &&
+        isValidString(data.teacherName, 1, 80) &&
+        data.bridgeActive is bool &&
+        data.bridgeScaffoldStep is int &&
+        data.bridgeScaffoldStep >= 0 &&
+        data.bridgeScaffoldStep <= 3 &&
+        data.slopeParam is number &&
+        data.interceptParam is number &&
+        data.tangentX is number &&
+        data.boardTiers is map &&
+        data.zpdDistribution is map &&
+        data.boardWhiteboards is map &&
+        isBoundedMapList(data.studentsState, 24) &&
+        data.updatedAt is timestamp;
     }
 
     // 4. Startup Connection Check Document (Non-sensitive probe)
@@ -216,8 +292,8 @@ service cloud.firestore {
         isValidAdminRecord(incoming()) &&
         incoming().uid == adminUid &&
         incoming().createdAt == request.time &&
-        isAdmin();
-      allow update, delete: if isValidId(adminUid) && isBootstrappedAdmin();
+        isSuperAdmin();
+      allow update, delete: if isValidId(adminUid) && isSuperAdmin();
     }
 
     // 6. User Profiles (Strict PII Isolation: owner or admin only)
@@ -436,6 +512,42 @@ service cloud.firestore {
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // 11. Official Phase 2 Website CMS (Public Non-PII Read, SuperAdmin & Admin Write)
+    match /site_cms/{docId} {
+      allow get: if isValidId(docId) && docId == 'main';
+      allow list: if false;
+      allow create, update: if isVerifiedUser() &&
+        isValidId(docId) &&
+        docId == 'main' &&
+        isValidSiteCms(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(docId) && docId == 'main' && isSuperAdmin();
+    }
+
+    // 12. Shared Real-Time ZPD Multi-Board Classroom Sessions (No PII; Verified Classroom Sync)
+    match /zpd_sessions/{sessionId} {
+      allow get: if isVerifiedUser() && isValidId(sessionId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(sessionId) &&
+        isValidZpdSession(incoming()) &&
+        incoming().roomId == sessionId &&
+        incoming().teacherUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(sessionId) &&
+        isValidZpdSession(incoming()) &&
+        incoming().roomId == existing().roomId &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          existing().teacherUid == request.auth.uid
+        );
+      allow delete: if isValidId(sessionId) && (isAdmin() || existing().teacherUid == request.auth.uid);
     }
   }
 }

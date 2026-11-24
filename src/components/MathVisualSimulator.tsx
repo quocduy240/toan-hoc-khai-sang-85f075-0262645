@@ -77,7 +77,7 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
     <div className="flex flex-col h-full">
       {/* Sub-mode switcher */}
       <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-[#0D1E34] flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1 p-1 bg-[#0B192C] border border-white/10 rounded-lg">
+        <div className="inline-flex items-center gap-1 p-1 bg-[#0F2D52] border border-white/10 rounded-lg">
           <button
             type="button"
             onClick={() => setSimMode('parabola')}
@@ -116,7 +116,7 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
       <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
           {/* Interactive SVG Coordinate Canvas (7 cols) */}
-          <div className="md:col-span-7 bg-[#0B192C] border border-white/12 rounded-lg p-3">
+          <div className="md:col-span-7 bg-[#0F2D52] border border-white/12 rounded-lg p-3">
             {simMode === 'parabola' ? (
               <svg
                 viewBox="0 0 360 260"
@@ -179,7 +179,7 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
                       cy={quadStats.toSvgY(quadStats.vy)}
                       r="4.5"
                       fill="#38BDF8"
-                      stroke="#0B192C"
+                      stroke="#0F2D52"
                       strokeWidth="1.5"
                     />
                     <text
@@ -289,7 +289,7 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
           <div className="md:col-span-5 space-y-4">
             {simMode === 'parabola' ? (
               <>
-                <div className="p-3 bg-[#0B192C] border border-white/10 rounded-lg font-mono text-xs space-y-1.5 tabular-nums">
+                <div className="p-3 bg-[#0F2D52] border border-white/10 rounded-lg font-mono text-xs space-y-1.5 tabular-nums">
                   <p className="text-white font-semibold">
                     y = {quadStats.safeA.toFixed(1)}x² {b >= 0 ? '+' : '-'} {Math.abs(b).toFixed(1)}x{' '}
                     {c >= 0 ? '+' : '-'} {Math.abs(c).toFixed(1)}
@@ -372,7 +372,7 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
               </>
             ) : (
               <>
-                <div className="p-3 bg-[#0B192C] border border-white/10 rounded-lg font-mono text-xs space-y-1.5 tabular-nums">
+                <div className="p-3 bg-[#0F2D52] border border-white/10 rounded-lg font-mono text-xs space-y-1.5 tabular-nums">
                   <p className="text-white font-semibold">
                     S = ½ · BC · AH = <span className="text-[#E8455E]">{triStats.area.toFixed(2)}</span> đvdt
                   </p>
@@ -448,7 +448,7 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
         </div>
 
         {/* Conceptual Takeaway Callout */}
-        <div className="p-3.5 rounded-lg bg-[#0B192C] border border-white/10 text-xs text-slate-200 leading-relaxed">
+        <div className="p-3.5 rounded-lg bg-[#0F2D52] border border-white/10 text-xs text-slate-200 leading-relaxed">
           <span className="font-semibold text-white">
             {lang === 'vi' ? 'Bản chất khai sáng: ' : 'Conceptual insight: '}
           </span>

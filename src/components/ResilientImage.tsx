@@ -23,7 +23,7 @@ export function ResilientImage({
       <div
         role="img"
         aria-label={alt}
-        className={`flex flex-col items-center justify-center bg-gradient-to-br from-[#0B192C] via-[#132844] to-[#1E3A5F] text-white/90 p-6 ${className}`}
+        className={`flex flex-col items-center justify-center bg-gradient-to-br from-[#0F2D52] via-[#163B6B] to-[#1E3A5F] text-white/90 p-6 ${className}`}
       >
         <Compass className="w-8 h-8 text-white/60 mb-3" strokeWidth={1.5} aria-hidden="true" />
         <p className="text-sm font-medium text-center max-w-xs">{fallbackTitle || alt}</p>

@@ -88,9 +88,9 @@ export function StudioCompanionDock({
           onClick={() => setOpenPanel(openPanel === 'companion' ? 'none' : 'companion')}
           aria-expanded={openPanel === 'companion'}
           aria-label={lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}
-          className="h-11 px-3 sm:px-3.5 rounded-lg bg-white hover:border-[#0B192C] text-[#0B192C] border border-slate-300 shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          className="h-11 px-3 sm:px-3.5 rounded-lg bg-white hover:border-[#0F2D52] text-[#0F2D52] border border-slate-300 shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Layers className="w-4 h-4 text-[#0B192C]" aria-hidden="true" />
+          <Layers className="w-4 h-4 text-[#0F2D52]" aria-hidden="true" />
           <span className="hidden sm:inline">
             {lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}
           </span>
@@ -130,7 +130,7 @@ export function StudioCompanionDock({
           aria-expanded={openPanel === 'messenger'}
           className={`h-11 px-3.5 sm:px-4 rounded-lg shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
             openPanel === 'messenger' && supportChannel !== 'whatsapp'
-              ? 'bg-[#0B192C] text-white border border-[#0B192C]'
+              ? 'bg-[#0F2D52] text-white border border-[#0F2D52]'
               : 'bg-[#C8102E] hover:bg-[#A30D25] text-white border border-[#C8102E]'
           }`}
         >
@@ -161,7 +161,7 @@ export function StudioCompanionDock({
           className="fixed bottom-18 right-4 left-4 sm:left-auto sm:w-[470px] max-h-[80vh] z-40 bg-white border border-slate-200 rounded-xl shadow-lg flex flex-col overflow-hidden"
         >
           {/* Header */}
-          <div className="px-5 py-4 bg-[#0B192C] text-white flex items-center justify-between gap-3">
+          <div className="px-5 py-4 bg-[#0F2D52] text-white flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="font-mono text-[11px] text-slate-300 truncate">
                 toankhaisang.app · Trao Trí Thức - Gửi Yêu Thương
@@ -199,8 +199,8 @@ export function StudioCompanionDock({
                   onClick={() => setActiveTab(tab.id)}
                   className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeTab === tab.id
-                      ? 'bg-white text-[#0B192C] shadow-sm'
-                      : 'text-slate-600 hover:text-[#0B192C]'
+                      ? 'bg-white text-[#0F2D52] shadow-sm'
+                      : 'text-slate-600 hover:text-[#0F2D52]'
                   }`}
                 >
                   {lang === 'vi' ? tab.vi : tab.en}
@@ -215,7 +215,7 @@ export function StudioCompanionDock({
               <div className="space-y-4">
                 {STUDIO_COMPANION_DATA.rationales.map((r) => (
                   <div key={r.index} className="pb-4 border-b border-slate-200 last:border-b-0 last:pb-0">
-                    <p className="text-xs font-semibold text-[#0B192C]">
+                    <p className="text-xs font-semibold text-[#0F2D52]">
                       <span className="font-mono text-[#C8102E] mr-2">{r.index}.</span>
                       {lang === 'vi' ? r.titleVi : r.titleEn}
                     </p>
@@ -231,7 +231,7 @@ export function StudioCompanionDock({
                       setOpenPanel('none');
                       onOpenCms();
                     }}
-                    className="min-h-[40px] px-3 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] transition-colors cursor-pointer"
+                    className="min-h-[40px] px-3 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] transition-colors cursor-pointer"
                   >
                     {lang === 'vi' ? 'Mở Quản trị CMS' : 'Open CMS'}
                   </button>
@@ -241,7 +241,7 @@ export function StudioCompanionDock({
                       setOpenPanel('none');
                       onOpenAutopilot();
                     }}
-                    className="min-h-[40px] px-3 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-xs font-semibold text-white transition-colors cursor-pointer"
+                    className="min-h-[40px] px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-xs font-semibold text-white transition-colors cursor-pointer"
                   >
                     {lang === 'vi' ? 'Mở AI Auto-Pilot' : 'Open AI Auto-Pilot'}
                   </button>
@@ -258,7 +258,7 @@ export function StudioCompanionDock({
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-[#0B192C]">
+                        <p className="text-xs font-semibold text-[#0F2D52]">
                           {lang === 'vi' ? item.phaseVi : item.phaseEn}
                         </p>
                         <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap shrink-0">
@@ -278,7 +278,7 @@ export function StudioCompanionDock({
               <div className="space-y-4">
                 {/* Domain & 5-10M VND Budget Advisory */}
                 <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#0B192C]">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#0F2D52]">
                     <Globe className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
                     <span>
                       {lang === 'vi'
@@ -289,7 +289,7 @@ export function StudioCompanionDock({
                   <div className="divide-y divide-slate-200 text-xs">
                     {STUDIO_COMPANION_DATA.budgetAndDomain.suggestedDomains.map((d) => (
                       <div key={d.domain} className="py-1.5 flex items-center justify-between gap-2">
-                        <span className="font-mono font-semibold text-[#0B192C]">{d.domain}</span>
+                        <span className="font-mono font-semibold text-[#0F2D52]">{d.domain}</span>
                         <span className="text-[11px] text-slate-600 text-right">
                           {lang === 'vi' ? d.noteVi : d.noteEn}
                         </span>
@@ -308,9 +308,9 @@ export function StudioCompanionDock({
                     key={idx}
                     className="flex items-start gap-3 pb-3 border-b border-slate-200 last:border-b-0 last:pb-0"
                   >
-                    <ShieldCheck className="w-4 h-4 text-[#0B192C] shrink-0 mt-0.5" aria-hidden="true" />
+                    <ShieldCheck className="w-4 h-4 text-[#0F2D52] shrink-0 mt-0.5" aria-hidden="true" />
                     <div>
-                      <p className="text-xs font-semibold text-[#0B192C]">
+                      <p className="text-xs font-semibold text-[#0F2D52]">
                         {lang === 'vi' ? g.titleVi : g.titleEn}
                       </p>
                       <p className="text-xs text-slate-600 mt-1 leading-relaxed">
@@ -326,7 +326,7 @@ export function StudioCompanionDock({
               <div>
                 {ticketCode ? (
                   <div className="p-4 bg-[#F8FAFC] border border-slate-200 rounded-lg space-y-3">
-                    <div className="flex items-center gap-2 text-[#0B192C]">
+                    <div className="flex items-center gap-2 text-[#0F2D52]">
                       <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
                       <p className="text-sm font-bold">
                         {lang === 'vi' ? 'Đã ghi nhận yêu cầu của bạn' : 'Request Recorded'}
@@ -339,7 +339,7 @@ export function StudioCompanionDock({
                     <button
                       type="button"
                       onClick={() => setTicketCode(null)}
-                      className="text-xs font-semibold text-[#0B192C] underline underline-offset-4 cursor-pointer"
+                      className="text-xs font-semibold text-[#0F2D52] underline underline-offset-4 cursor-pointer"
                     >
                       {lang === 'vi' ? 'Gửi yêu cầu khác' : 'Submit another note'}
                     </button>
@@ -352,7 +352,7 @@ export function StudioCompanionDock({
                         onClick={() => setRequestType('proposal')}
                         className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                           requestType === 'proposal'
-                            ? 'bg-white text-[#0B192C] shadow-sm'
+                            ? 'bg-white text-[#0F2D52] shadow-sm'
                             : 'text-slate-600'
                         }`}
                       >
@@ -363,7 +363,7 @@ export function StudioCompanionDock({
                         onClick={() => setRequestType('revision')}
                         className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                           requestType === 'revision'
-                            ? 'bg-white text-[#0B192C] shadow-sm'
+                            ? 'bg-white text-[#0F2D52] shadow-sm'
                             : 'text-slate-600'
                         }`}
                       >
@@ -379,7 +379,7 @@ export function StudioCompanionDock({
                     )}
 
                     <div>
-                      <label htmlFor="st-name" className="block text-xs font-semibold text-[#0B192C] mb-1">
+                      <label htmlFor="st-name" className="block text-xs font-semibold text-[#0F2D52] mb-1">
                         {lang === 'vi' ? 'Tên người phụ trách *' : 'Your Name *'}
                       </label>
                       <input
@@ -389,12 +389,12 @@ export function StudioCompanionDock({
                         value={contactName}
                         onChange={(e) => setContactName(e.target.value)}
                         placeholder={lang === 'vi' ? 'Ví dụ: Thầy Minh Quân' : 'e.g., Minh Quan'}
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0B192C]"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
                       />
                     </div>
 
                     <div>
-                      <label htmlFor="st-channel" className="block text-xs font-semibold text-[#0B192C] mb-1">
+                      <label htmlFor="st-channel" className="block text-xs font-semibold text-[#0F2D52] mb-1">
                         {lang === 'vi'
                           ? 'Zalo, WhatsApp hoặc Email nhận phản hồi *'
                           : 'Zalo, WhatsApp or Email *'}
@@ -410,12 +410,12 @@ export function StudioCompanionDock({
                             ? 'Số Zalo / WhatsApp (+84...) hoặc email'
                             : 'WhatsApp (+...), Zalo or email'
                         }
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0B192C]"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
                       />
                     </div>
 
                     <div>
-                      <label htmlFor="st-details" className="block text-xs font-semibold text-[#0B192C] mb-1">
+                      <label htmlFor="st-details" className="block text-xs font-semibold text-[#0F2D52] mb-1">
                         {requestType === 'proposal'
                           ? lang === 'vi'
                             ? 'Mục tiêu ưu tiên & nhu cầu tên miền khi triển khai'
@@ -430,14 +430,14 @@ export function StudioCompanionDock({
                         maxLength={500}
                         value={details}
                         onChange={(e) => setDetails(e.target.value)}
-                        className="w-full p-2.5 rounded-lg border border-slate-300 text-xs text-[#0B192C] resize-none"
+                        className="w-full p-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52] resize-none"
                       />
                     </div>
 
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full min-h-[42px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full min-h-[42px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-60 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
                       {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                       <span>

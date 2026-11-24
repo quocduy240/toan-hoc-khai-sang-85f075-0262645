@@ -44,7 +44,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <div className="flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" aria-hidden="true" />
               <div>
-                <h2 className="text-base font-bold text-[#0B192C]">
+                <h2 className="text-base font-bold text-[#0F2D52]">
                   Tạm gián đoạn hiển thị dữ liệu
                 </h2>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">
@@ -55,7 +55,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, message: '' })}
-              className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Thử tải lại khung làm việc</span>

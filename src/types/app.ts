@@ -70,7 +70,28 @@ export interface CmsPromotion {
   validUntil: string;
 }
 
+export interface CmsFaculty {
+  id: string;
+  initials?: string;
+  name: string;
+  roleVi: string;
+  roleEn: string;
+  credentialsVi: string;
+  credentialsEn: string;
+  focusVi: string;
+  focusEn: string;
+  philosophyVi: string;
+  philosophyEn: string;
+}
+
 export interface CmsData {
+  brandName?: string;
+  brandShortName?: string;
+  domain?: string;
+  sloganVi?: string;
+  sloganEn?: string;
+  philosophyVi?: string;
+  philosophyEn?: string;
   announcementVi: string;
   announcementEn: string;
   heroHeadlineVi: string;
@@ -78,6 +99,7 @@ export interface CmsData {
   heroSubheadVi: string;
   heroSubheadEn: string;
   courses: CmsCourse[];
+  faculty?: CmsFaculty[];
   faqs: CmsFaq[];
   articles: CmsArticle[];
   seo: CmsSeo;

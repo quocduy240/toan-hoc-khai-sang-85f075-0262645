@@ -1,0 +1,2068 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Users,
+  GitMerge,
+  Split,
+  AlertTriangle,
+  CheckCircle2,
+  Compass,
+  Maximize2,
+  Minimize2,
+  Send,
+  Sparkles,
+  Loader2,
+  BookOpen,
+  Lightbulb,
+  Calculator,
+  UserCheck,
+  GraduationCap,
+  Radio,
+  CloudUpload,
+  CloudDownload,
+  PenTool,
+  SlidersHorizontal,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
+import { ComputeEngine } from '@cortex-js/compute-engine';
+import type { Lang } from '../types/app';
+import {
+  CROSS_GRADE_BRIDGES,
+  INITIAL_ZPD_BOARDS,
+  type StudentZpdState,
+  type ZpdBoardConfig,
+  type ZpdZone,
+} from '../data/zpdClassroomData';
+import type {
+  BoardWhiteboardData,
+  ClassroomPeer,
+  DistributionTargetBoardId,
+  SharedClassroomState,
+  WhiteboardNote,
+  WhiteboardStroke,
+  ZpdDistributionMap,
+  ZpdDistributionRule,
+} from '../types/zpdWhiteboard';
+import {
+  ZpdRealtimeClient,
+  applyServerWsEvent,
+  createDefaultSharedClassroomState,
+  loadZpdSessionFromFirestore,
+  saveZpdSessionToFirestore,
+  type RealtimeConnectionStatus,
+} from '../services/zpdRealtimeService';
+import { MathFormula } from './MathFormula';
+import { SharedWhiteboardCanvas } from './SharedWhiteboardCanvas';
+import { ZpdDistributionMatrix } from './ZpdDistributionMatrix';
+
+interface ZpdMultiBoardClassroomProps {
+  lang: Lang;
+  onBackToHome: () => void;
+}
+
+interface ZpdAiMessage {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+}
+
+let sharedComputeEngine: ComputeEngine | null = null;
+function getComputeEngine(): ComputeEngine {
+  if (!sharedComputeEngine) {
+    sharedComputeEngine = new ComputeEngine();
+  }
+  return sharedComputeEngine;
+}
+
+function normalizeUserMathInput(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[yY]\s*=\s*/, '')
+    .replace(/×/g, '*')
+    .replace(/·/g, '*')
+    .replace(/−/g, '-')
+    .replace(/²/g, '^2');
+}
+
+function verifyAlgebraicAnswer(
+  userRaw: string,
+  expectedCanonical: string
+): { valid: boolean; simplified: string; messageVi: string; messageEn: string } {
+  const cleaned = normalizeUserMathInput(userRaw);
+  if (!cleaned) {
+    return {
+      valid: false,
+      simplified: '',
+      messageVi: 'Vui lòng nhập biểu thức toán học để kiểm chứng.',
+      messageEn: 'Please enter a mathematical expression to verify.',
+    };
+  }
+  try {
+    const ce = getComputeEngine();
+    const userExpr = ce.parse(cleaned);
+    const expectedExpr = ce.parse(expectedCanonical);
+    const diffSimplified = ce.box(['Subtract', userExpr, expectedExpr]).simplify();
+    const isZero =
+      diffSimplified.isSame(ce.box(0)) ||
+      (typeof diffSimplified.N().valueOf() === 'number' &&
+        Math.abs(Number(diffSimplified.N().valueOf())) < 1e-6);
+    const exactMatch = Boolean(userExpr.isEqual(expectedExpr)) || isZero;
+    const simpLatex = userExpr.simplify().latex || cleaned;
+
+    return exactMatch
+      ? {
+          valid: true,
+          simplified: simpLatex,
+          messageVi:
+            'Chính xác! ComputeEngine xác nhận biểu thức tương đương đại số với đáp án chuẩn.',
+          messageEn:
+            'Correct! ComputeEngine verified algebraic equivalence with the target expression.',
+        }
+      : {
+          valid: false,
+          simplified: simpLatex,
+          messageVi: `Chưa khớp về đại số (biểu thức rút gọn: ${simpLatex}). Hãy mở thêm 1 nấc Giàn giáo ZPD hoặc hỏi Gia sư AI!`,
+          messageEn: `Not algebraically equivalent yet (simplified: ${simpLatex}). Try unlocking the next ZPD scaffold!`,
+        };
+  } catch {
+    return {
+      valid: false,
+      simplified: cleaned,
+      messageVi:
+        'Không thể phân tích cú pháp biểu thức. Hãy thử viết dạng chuẩn như 2x - 1 hoặc -1.',
+      messageEn: 'Could not parse expression. Try standard notation such as 2x - 1 or -1.',
+    };
+  }
+}
+
+function InteractiveBoardMafs({
+  kind,
+  height = 190,
+  interactive = true,
+  slopeParam,
+  interceptParam,
+  tangentX,
+  onTangentXChange,
+}: {
+  kind: ZpdBoardConfig['graphKind'] | 'bridge';
+  height?: number;
+  interactive?: boolean;
+  slopeParam: number;
+  interceptParam: number;
+  tangentX: number;
+  onTangentXChange?: (nextX: number) => void;
+}) {
+  const dragPoint = useMovablePoint([tangentX, tangentX * tangentX], {
+    constrain: ([x]) => {
+      const clampedX = Math.max(-2.5, Math.min(2.5, Math.round(x * 2) / 2));
+      return [clampedX, clampedX * clampedX];
+    },
+  });
+
+  // Sync external remote tangentX updates into dragPoint without triggering loop
+  const lastRemoteXRef = useRef<number>(tangentX);
+  useEffect(() => {
+    if (tangentX !== lastRemoteXRef.current) {
+      lastRemoteXRef.current = tangentX;
+      if (dragPoint.x !== tangentX) {
+        dragPoint.setPoint([tangentX, tangentX * tangentX]);
+      }
+    }
+  }, [tangentX, dragPoint]);
+
+  // Emit local drag changes upward only when user moves dragPoint
+  useEffect(() => {
+    if (
+      interactive &&
+      (kind === 'tangent' || kind === 'bridge') &&
+      onTangentXChange &&
+      dragPoint.x !== lastRemoteXRef.current
+    ) {
+      lastRemoteXRef.current = dragPoint.x;
+      onTangentXChange(dragPoint.x);
+    }
+  }, [dragPoint.x, interactive, kind, onTangentXChange]);
+
+  const activeX = interactive && (kind === 'tangent' || kind === 'bridge') ? dragPoint.x : tangentX;
+  const activeY = activeX * activeX;
+  const derivAtX = 2 * activeX;
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+      <Mafs
+        height={height}
+        viewBox={{ x: [-4, 4], y: [-3, 6] }}
+        pan={interactive}
+        zoom={false}
+      >
+        <Coordinates.Cartesian subdivisions={2} />
+
+        {kind === 'proportional' && (
+          <>
+            <Plot.OfX y={(x) => slopeParam * x} color="#0F2D52" weight={2.5} />
+            <Point x={0} y={0} color="#0F2D52" />
+            <Point x={2} y={slopeParam * 2} color="#C8102E" />
+            <Line.Segment point1={[0, 0]} point2={[2, 0]} style="dashed" color="#64748B" />
+            <Line.Segment
+              point1={[2, 0]}
+              point2={[2, slopeParam * 2]}
+              style="dashed"
+              color="#C8102E"
+            />
+          </>
+        )}
+
+        {kind === 'linear' && (
+          <>
+            <Plot.OfX y={(x) => slopeParam * x + interceptParam} color="#0F2D52" weight={2.5} />
+            <Point x={1} y={slopeParam * 1 + interceptParam} color="#059669" />
+            <Point x={3} y={slopeParam * 3 + interceptParam} color="#C8102E" />
+            <Line.Segment
+              point1={[1, slopeParam * 1 + interceptParam]}
+              point2={[3, slopeParam * 1 + interceptParam]}
+              style="dashed"
+              color="#64748B"
+            />
+            <Line.Segment
+              point1={[3, slopeParam * 1 + interceptParam]}
+              point2={[3, slopeParam * 3 + interceptParam]}
+              style="dashed"
+              color="#C8102E"
+            />
+          </>
+        )}
+
+        {kind === 'parabola' && (
+          <>
+            <Plot.OfX y={(x) => x * x} color="#0F2D52" weight={2.5} />
+            <Plot.OfX y={(x) => 2 * x + interceptParam} color="#C8102E" weight={2} />
+            <Point x={1} y={1} color="#059669" />
+          </>
+        )}
+
+        {(kind === 'tangent' || kind === 'bridge') && (
+          <>
+            <Plot.OfX y={(x) => x * x} color="#0F2D52" weight={2.5} />
+            <Plot.OfX
+              y={(x) => derivAtX * (x - activeX) + activeY}
+              color="#C8102E"
+              weight={2.2}
+            />
+            {kind === 'bridge' && (
+              <Plot.OfX y={(x) => derivAtX * x} color="#059669" style="dashed" weight={1.6} />
+            )}
+            {interactive ? dragPoint.element : <Point x={activeX} y={activeY} color="#C8102E" />}
+          </>
+        )}
+      </Mafs>
+    </div>
+  );
+}
+
+const ZPD_STATE_META: Record<StudentZpdState, { vi: string; en: string; cls: string }> = {
+  independent: {
+    vi: 'Độc lập (Vùng hiện tại)',
+    en: 'Independent (Current)',
+    cls: 'text-emerald-800 bg-emerald-50 border-emerald-200',
+  },
+  in_zpd: {
+    vi: 'Đang trong ZPD',
+    en: 'In ZPD',
+    cls: 'text-amber-900 bg-amber-50 border-amber-200',
+  },
+  stuck: {
+    vi: 'Đang bế tắc · Cần hỗ trợ',
+    en: 'Stuck · Needs Bridge',
+    cls: 'text-[#C8102E] bg-red-50 border-red-200',
+  },
+};
+
+const EMPTY_WHITEBOARD: BoardWhiteboardData = { strokes: [], notes: [] };
+
+export function ZpdMultiBoardClassroom({ lang, onBackToHome }: ZpdMultiBoardClassroomProps) {
+  const [roleView, setRoleView] = useState<'teacher' | 'student'>('teacher');
+  const [boards] = useState<ZpdBoardConfig[]>(INITIAL_ZPD_BOARDS);
+
+  // Real-time room & shared authoritative state
+  const [roomId, setRoomId] = useState<string>('tks-zpd-room-1');
+  const [roomInput, setRoomInput] = useState<string>('tks-zpd-room-1');
+  const [sharedState, setSharedState] = useState<SharedClassroomState>(() =>
+    createDefaultSharedClassroomState('tks-zpd-room-1')
+  );
+  const [wsStatus, setWsStatus] = useState<RealtimeConnectionStatus>('connecting');
+  const [peers, setPeers] = useState<ClassroomPeer[]>([]);
+  const [syncNotice, setSyncNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [cloudBusy, setCloudBusy] = useState<'idle' | 'saving' | 'loading'>('idle');
+  const clientRef = useRef<ZpdRealtimeClient | null>(null);
+
+  // Local UI preferences (not forced globally)
+  const [showDistributionPanel, setShowDistributionPanel] = useState<boolean>(true);
+  const [boardSurfaceModes, setBoardSurfaceModes] = useState<
+    Record<string, 'mafs' | 'whiteboard' | 'split'>
+  >({
+    'board-1': 'mafs',
+    'board-2': 'whiteboard',
+    'board-3': 'mafs',
+    'board-4': 'mafs',
+  });
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([
+    'stu-1',
+    'stu-3',
+    'stu-5',
+  ]);
+
+  // Student Desk local input state
+  const [activeStudentId, setActiveStudentId] = useState<string>('stu-3');
+  const [studentInput, setStudentInput] = useState<string>('');
+  const [verificationResult, setVerificationResult] = useState<{
+    valid: boolean;
+    simplified: string;
+    messageVi: string;
+    messageEn: string;
+  } | null>(null);
+
+  // Connected 24/7 Socratic AI Tutor state (JSON-State-synced)
+  const [aiOpen, setAiOpen] = useState(true);
+  const [aiInput, setAiInput] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiMessages, setAiMessages] = useState<ZpdAiMessage[]>([
+    {
+      id: 'welcome-zpd',
+      role: 'model',
+      text:
+        lang === 'vi'
+          ? 'Xin chào! Gia sư AI ZPD 24/7 đã đồng bộ JSON State với hệ thống Bảng Trắng Thời Gian Thực và Ma trận Phân phối ZPD 3 nhóm. Hãy hỏi cách gỡ bế tắc hoặc kịch bản giảng liên thông xuyên cấp bất cứ lúc nào.'
+          : 'Hello! The 24/7 ZPD AI Tutor is live-synced with the real-time whiteboard and 3-tier ZPD distribution matrix via JSON State.',
+    },
+  ]);
+
+  const {
+    students,
+    boardTiers,
+    focusedBoardId,
+    bridgeActive,
+    bridgeScaffoldStep,
+    slopeParam,
+    interceptParam,
+    tangentX,
+    zpdDistribution,
+    boardWhiteboards,
+  } = sharedState;
+
+  const activeBridge = CROSS_GRADE_BRIDGES[0];
+  const activeStudent = useMemo(
+    () => students.find((s) => s.id === activeStudentId) || students[0],
+    [students, activeStudentId]
+  );
+  const activeStudentOwnBoard = useMemo(
+    () => boards.find((b) => b.id === activeStudent.boardId) || boards[0],
+    [boards, activeStudent]
+  );
+
+  // Resolve active student's view from Teacher's ZPD-level distribution rules!
+  const activeStudentRule: ZpdDistributionRule = zpdDistribution[activeStudent.zpdState];
+  const studentShowingBridge =
+    activeStudentRule.targetBoardId === 'bridge' ||
+    (activeStudent.inBridgeGroup && bridgeActive);
+
+  const studentResolvedBoard: ZpdBoardConfig = useMemo(() => {
+    if (
+      activeStudentRule.targetBoardId === 'board-1' ||
+      activeStudentRule.targetBoardId === 'board-2' ||
+      activeStudentRule.targetBoardId === 'board-3' ||
+      activeStudentRule.targetBoardId === 'board-4'
+    ) {
+      return boards.find((b) => b.id === activeStudentRule.targetBoardId) || activeStudentOwnBoard;
+    }
+    return activeStudentOwnBoard;
+  }, [activeStudentRule.targetBoardId, boards, activeStudentOwnBoard]);
+
+  const studentResolvedTier: ZpdZone =
+    activeStudentRule.forcedTier === 'auto'
+      ? boardTiers[studentResolvedBoard.id] || 'zpd'
+      : activeStudentRule.forcedTier;
+
+  const studentEffectiveScaffold = Math.max(
+    activeStudent.scaffoldLevel,
+    activeStudentRule.minScaffoldLevel
+  ) as 0 | 1 | 2 | 3;
+
+  const studentWhiteboardId = studentShowingBridge ? 'bridge' : studentResolvedBoard.id;
+
+  const stuckStudents = useMemo(
+    () => students.filter((s) => s.zpdState === 'stuck'),
+    [students]
+  );
+  const bridgeMembers = useMemo(
+    () => students.filter((s) => s.inBridgeGroup),
+    [students]
+  );
+
+  // Establish Real-Time WebSocket Connection to Server-Authoritative Room
+  useEffect(() => {
+    const client = new ZpdRealtimeClient(
+      roomId,
+      {
+        role: roleView,
+        displayName: roleView === 'teacher' ? 'Giáo viên TKS' : activeStudent.name,
+        studentId: roleView === 'student' ? activeStudent.id : undefined,
+        zpdLevel: roleView === 'student' ? activeStudent.zpdState : undefined,
+      },
+      {
+        onStatus: setWsStatus,
+        onEvent: (evt) => {
+          setSharedState((prev) => applyServerWsEvent(prev, evt));
+        },
+        onPeers: (nextPeers) => {
+          setPeers(nextPeers);
+        },
+        onError: (msg) => {
+          setSyncNotice({ type: 'err', text: msg });
+        },
+      }
+    );
+    clientRef.current = client;
+    client.connect();
+
+    return () => {
+      client.disconnect();
+      clientRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomId]);
+
+  // Update peer presence identity whenever role or active simulated student changes
+  useEffect(() => {
+    clientRef.current?.send({
+      type: 'presence:identify',
+      payload: {
+        role: roleView,
+        displayName: roleView === 'teacher' ? 'Giáo viên TKS' : activeStudent.name,
+        studentId: roleView === 'student' ? activeStudent.id : undefined,
+        zpdLevel: roleView === 'student' ? activeStudent.zpdState : undefined,
+      },
+    });
+  }, [roleView, activeStudent.id, activeStudent.name, activeStudent.zpdState]);
+
+  // Helper: Optimistic + Server-Authoritative Classroom Patch
+  const dispatchClassroomPatch = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          SharedClassroomState,
+          | 'focusedBoardId'
+          | 'bridgeActive'
+          | 'bridgeScaffoldStep'
+          | 'slopeParam'
+          | 'interceptParam'
+          | 'tangentX'
+          | 'boardTiers'
+          | 'students'
+        >
+      >
+    ) => {
+      setSharedState((prev) => ({
+        ...prev,
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      }));
+      clientRef.current?.send({
+        type: 'classroom:patch',
+        payload: patch,
+      });
+    },
+    []
+  );
+
+  // Teacher Distribution Handlers
+  const handleUpdateDistributionRule = useCallback(
+    (zpdLevel: StudentZpdState, patch: Partial<ZpdDistributionRule>) => {
+      setSharedState((prev) => {
+        const nextRule = { ...prev.zpdDistribution[zpdLevel], ...patch };
+        return {
+          ...prev,
+          bridgeActive: nextRule.targetBoardId === 'bridge' ? true : prev.bridgeActive,
+          zpdDistribution: {
+            ...prev.zpdDistribution,
+            [zpdLevel]: nextRule,
+          },
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      clientRef.current?.send({
+        type: 'distribution:update',
+        payload: { zpdLevel, patch },
+      });
+    },
+    []
+  );
+
+  const handleReplaceAllDistribution = useCallback(
+    (nextMap: ZpdDistributionMap, nextBridgeActive?: boolean) => {
+      setSharedState((prev) => ({
+        ...prev,
+        zpdDistribution: nextMap,
+        bridgeActive:
+          typeof nextBridgeActive === 'boolean' ? nextBridgeActive : prev.bridgeActive,
+        updatedAt: new Date().toISOString(),
+      }));
+      clientRef.current?.send({
+        type: 'distribution:replace_all',
+        payload: { zpdDistribution: nextMap, bridgeActive: nextBridgeActive },
+      });
+    },
+    []
+  );
+
+  const handleQuickDistributeBoardToZpd = useCallback(
+    (boardId: DistributionTargetBoardId, boardLabel: string, zpdLevel: StudentZpdState) => {
+      handleUpdateDistributionRule(zpdLevel, {
+        targetBoardId: boardId,
+        syncMode: 'follow-teacher',
+        broadcastNote: `Giáo viên vừa đồng bộ góc nhìn ${boardLabel} tới toàn bộ nhóm ${ZPD_STATE_META[zpdLevel].vi}.`,
+      });
+      setSyncNotice({
+        type: 'ok',
+        text: `Đã phân phối góc nhìn ${boardLabel} theo thời gian thực tới nhóm ${ZPD_STATE_META[zpdLevel].vi}.`,
+      });
+    },
+    [handleUpdateDistributionRule]
+  );
+
+  // Real-time Whiteboard Stroke & Note Handlers
+  const handleAddWhiteboardStroke = useCallback(
+    (boardId: string, stroke: WhiteboardStroke) => {
+      setSharedState((prev) => {
+        const cur = prev.boardWhiteboards[boardId] || EMPTY_WHITEBOARD;
+        if (cur.strokes.some((s) => s.id === stroke.id)) return prev;
+        return {
+          ...prev,
+          boardWhiteboards: {
+            ...prev.boardWhiteboards,
+            [boardId]: { ...cur, strokes: [...cur.strokes.slice(-149), stroke] },
+          },
+        };
+      });
+      clientRef.current?.send({
+        type: 'whiteboard:add_stroke',
+        payload: { boardId, stroke },
+      });
+    },
+    []
+  );
+
+  const handleAddWhiteboardNote = useCallback((boardId: string, note: WhiteboardNote) => {
+    setSharedState((prev) => {
+      const cur = prev.boardWhiteboards[boardId] || EMPTY_WHITEBOARD;
+      if (cur.notes.some((n) => n.id === note.id)) return prev;
+      return {
+        ...prev,
+        boardWhiteboards: {
+          ...prev.boardWhiteboards,
+          [boardId]: { ...cur, notes: [...cur.notes.slice(-29), note] },
+        },
+      };
+    });
+    clientRef.current?.send({
+      type: 'whiteboard:add_note',
+      payload: { boardId, note },
+    });
+  }, []);
+
+  const handleUndoWhiteboard = useCallback((boardId: string) => {
+    clientRef.current?.send({
+      type: 'whiteboard:undo',
+      payload: { boardId },
+    });
+  }, []);
+
+  const handleClearWhiteboard = useCallback((boardId: string) => {
+    clientRef.current?.send({
+      type: 'whiteboard:clear',
+      payload: { boardId },
+    });
+  }, []);
+
+  // Cloud Firestore Persistence Handlers
+  async function handleSaveCloudSnapshot() {
+    setCloudBusy('saving');
+    setSyncNotice(null);
+    try {
+      await saveZpdSessionToFirestore({
+        state: sharedState,
+        summary: `Lưu snapshot phòng ${roomId} (v${sharedState.version}) gồm ma trận phân phối ZPD & nét vẽ 5 bảng`,
+      });
+      setSyncNotice({
+        type: 'ok',
+        text: `Đã lưu bản ghi bảng trắng & ma trận phân phối ZPD phòng "${roomId}" lên Cloud Firestore.`,
+      });
+    } catch (err) {
+      setSyncNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể lưu lên Cloud Firestore.',
+      });
+    } finally {
+      setCloudBusy('idle');
+    }
+  }
+
+  async function handleLoadCloudSnapshot() {
+    setCloudBusy('loading');
+    setSyncNotice(null);
+    try {
+      const loaded = await loadZpdSessionFromFirestore(roomId);
+      if (!loaded) {
+        setSyncNotice({
+          type: 'err',
+          text: `Chưa có bản lưu Firestore nào cho phòng "${roomId}".`,
+        });
+        return;
+      }
+      setSharedState(loaded);
+      clientRef.current?.send({
+        type: 'session:hydrate',
+        payload: { state: loaded },
+      });
+      setSyncNotice({
+        type: 'ok',
+        text: `Đã tải bản lưu Firestore của phòng "${roomId}" và đồng bộ tới tất cả thiết bị đang kết nối.`,
+      });
+    } catch (err) {
+      setSyncNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể tải từ Cloud Firestore.',
+      });
+    } finally {
+      setCloudBusy('idle');
+    }
+  }
+
+  // Build live JSON State connecting the real-time whiteboard, ZPD distribution & Mafs models to 24/7 AI Tutor
+  const classroomJsonState = useMemo(() => {
+    const targetBoard =
+      roleView === 'student'
+        ? studentResolvedBoard
+        : boards.find((b) => b.id === focusedBoardId) || boards[0];
+    const currentTier =
+      roleView === 'student' ? studentResolvedTier : boardTiers[targetBoard.id] || 'zpd';
+    const currentProblem = targetBoard.tiers[currentTier];
+
+    const whiteboardStrokeCounts: Record<string, number> = {};
+    for (const [bId, wb] of Object.entries(boardWhiteboards)) {
+      whiteboardStrokeCounts[bId] = wb.strokes.length + wb.notes.length;
+    }
+
+    return {
+      roomId,
+      syncVersion: sharedState.version,
+      connectedPeersCount: peers.length,
+      mode: roleView,
+      bridgeActive,
+      bridgeMembersCount: bridgeMembers.length,
+      bridgeGrades: Array.from(new Set(bridgeMembers.map((m) => m.grade))),
+      zpdDistributionSummary: {
+        independent: {
+          board: zpdDistribution.independent.targetBoardId,
+          tier: zpdDistribution.independent.forcedTier,
+          syncMode: zpdDistribution.independent.syncMode,
+        },
+        in_zpd: {
+          board: zpdDistribution.in_zpd.targetBoardId,
+          tier: zpdDistribution.in_zpd.forcedTier,
+          syncMode: zpdDistribution.in_zpd.syncMode,
+        },
+        stuck: {
+          board: zpdDistribution.stuck.targetBoardId,
+          tier: zpdDistribution.stuck.forcedTier,
+          syncMode: zpdDistribution.stuck.syncMode,
+        },
+      },
+      whiteboardStrokeCounts,
+      activeBoard: {
+        id: studentShowingBridge && roleView === 'student' ? 'bridge' : targetBoard.id,
+        grade: targetBoard.gradeLabel,
+        topic: targetBoard.topicVi,
+        zpdTier: currentTier,
+        formulaLatex: currentProblem.formulaLatex,
+      },
+      mafsParams: { slopeParam, interceptParam, tangentX },
+      studentContext:
+        roleView === 'student'
+          ? {
+              name: activeStudent.name,
+              grade: activeStudent.grade,
+              zpdState: activeStudent.zpdState,
+              distributedBoard: activeStudentRule.targetBoardId,
+              syncMode: activeStudentRule.syncMode,
+              scaffoldLevel: studentEffectiveScaffold,
+              lastAttempt: studentInput || activeStudent.lastAttempt,
+              computeEngineVerified: verificationResult?.valid ?? null,
+            }
+          : {
+              totalStudents: students.length,
+              stuckCount: stuckStudents.length,
+              stuckSummary: stuckStudents.map((s) => `${s.name} (${s.grade}): ${s.stuckReasonVi}`),
+            },
+    };
+  }, [
+    roomId,
+    sharedState.version,
+    peers.length,
+    roleView,
+    bridgeActive,
+    bridgeMembers,
+    zpdDistribution,
+    boardWhiteboards,
+    boards,
+    focusedBoardId,
+    studentResolvedBoard,
+    studentResolvedTier,
+    studentShowingBridge,
+    boardTiers,
+    slopeParam,
+    interceptParam,
+    tangentX,
+    activeStudent,
+    activeStudentRule,
+    studentEffectiveScaffold,
+    studentInput,
+    verificationResult,
+    students.length,
+    stuckStudents,
+  ]);
+
+  function toggleStudentSelect(id: string) {
+    setSelectedStudentIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function handleSelectAllStuck() {
+    setSelectedStudentIds(stuckStudents.map((s) => s.id));
+  }
+
+  function handleMergeToBridge() {
+    if (selectedStudentIds.length === 0) return;
+    const nextStudents = students.map((s) =>
+      selectedStudentIds.includes(s.id) ? { ...s, inBridgeGroup: true } : s
+    );
+    dispatchClassroomPatch({
+      students: nextStudents,
+      bridgeActive: true,
+      bridgeScaffoldStep: 1,
+    });
+  }
+
+  function handleSplitFromBridge() {
+    const nextStudents = students.map((s) =>
+      s.inBridgeGroup
+        ? {
+            ...s,
+            inBridgeGroup: false,
+            zpdState: (s.zpdState === 'stuck' ? 'in_zpd' : s.zpdState) as StudentZpdState,
+            scaffoldLevel: Math.min(3, Math.max(s.scaffoldLevel, bridgeScaffoldStep)) as
+              | 0
+              | 1
+              | 2
+              | 3,
+          }
+        : s
+    );
+    dispatchClassroomPatch({
+      students: nextStudents,
+      bridgeActive: false,
+    });
+    setSelectedStudentIds([]);
+  }
+
+  function handleChangeStudentZpdLevel(studentId: string, nextLevel: StudentZpdState) {
+    const nextStudents = students.map((s) =>
+      s.id === studentId ? { ...s, zpdState: nextLevel } : s
+    );
+    dispatchClassroomPatch({ students: nextStudents });
+  }
+
+  function handlePushScaffoldToStudent(studentId: string) {
+    const nextStudents = students.map((s) => {
+      if (s.id !== studentId) return s;
+      const nextLevel = Math.min(3, s.scaffoldLevel + 1) as 0 | 1 | 2 | 3;
+      return {
+        ...s,
+        scaffoldLevel: nextLevel,
+        zpdState: (s.zpdState === 'stuck' && nextLevel >= 2 ? 'in_zpd' : s.zpdState) as StudentZpdState,
+      };
+    });
+    dispatchClassroomPatch({ students: nextStudents });
+  }
+
+  function handlePushBridgeScaffold() {
+    const nextStep = Math.min(3, bridgeScaffoldStep + 1) as 0 | 1 | 2 | 3;
+    const nextStudents = students.map((s) =>
+      s.inBridgeGroup
+        ? {
+            ...s,
+            scaffoldLevel: Math.max(s.scaffoldLevel, nextStep) as 0 | 1 | 2 | 3,
+            zpdState: (nextStep >= 2 && s.zpdState === 'stuck' ? 'in_zpd' : s.zpdState) as StudentZpdState,
+          }
+        : s
+    );
+    dispatchClassroomPatch({
+      bridgeScaffoldStep: nextStep,
+      students: nextStudents,
+    });
+  }
+
+  function handleStudentVerify(e: React.FormEvent) {
+    e.preventDefault();
+    const prob = studentResolvedBoard.tiers[studentResolvedTier];
+    const res = verifyAlgebraicAnswer(studentInput, prob.expectedCanonical);
+    setVerificationResult(res);
+    const nextStudents = students.map((s) =>
+      s.id === activeStudent.id
+        ? {
+            ...s,
+            lastAttempt: studentInput.trim() || s.lastAttempt,
+            zpdState: (res.valid ? 'independent' : 'in_zpd') as StudentZpdState,
+            stuckReasonVi: res.valid
+              ? 'Đã tự kiểm chứng chính xác bằng ComputeEngine!'
+              : res.messageVi,
+          }
+        : s
+    );
+    dispatchClassroomPatch({ students: nextStudents });
+  }
+
+  function handleStudentSignalStuck() {
+    const nextStudents = students.map((s) =>
+      s.id === activeStudent.id
+        ? {
+            ...s,
+            zpdState: 'stuck' as StudentZpdState,
+            stuckReasonVi:
+              'Học sinh vừa bấm nút Báo bế tắc — tự động kích hoạt quy tắc phân phối nhóm Đang bế tắc.',
+          }
+        : s
+    );
+    dispatchClassroomPatch({ students: nextStudents });
+  }
+
+  async function handleSendAiQuestion(e?: React.FormEvent, presetPrompt?: string) {
+    if (e) e.preventDefault();
+    const rawQ = (presetPrompt ?? aiInput).trim();
+    if (!rawQ || aiLoading) return;
+
+    const userMsg: ZpdAiMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text: rawQ,
+    };
+    setAiMessages((prev) => [...prev, userMsg]);
+    if (!presetPrompt) setAiInput('');
+    setAiLoading(true);
+
+    try {
+      const contextualMessage = `${rawQ}\n\n[TKS_ZPD_CLASSROOM_JSON_STATE]: ${JSON.stringify(
+        classroomJsonState
+      )}`;
+      const res = await fetch('/api/tutor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [
+            ...aiMessages.slice(-4).map((m) => ({ role: m.role, text: m.text })),
+            { role: 'user', text: contextualMessage },
+          ],
+          grade:
+            roleView === 'student'
+              ? activeStudent.grade
+              : classroomJsonState.activeBoard.grade,
+          mode: 'socratic',
+          hintStep: roleView === 'student' ? Math.max(1, studentEffectiveScaffold) : 2,
+          lang,
+        }),
+      });
+      const data = (await res.json()) as { reply?: string; error?: string };
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: `m-${Date.now()}`,
+          role: 'model',
+          text:
+            data.reply ||
+            data.error ||
+            'Gia sư AI ZPD đang bận, bạn vui lòng thử lại sau vài giây.',
+        },
+      ]);
+    } catch {
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'model',
+          text: 'Không thể kết nối máy chủ Gia sư AI lúc này.',
+        },
+      ]);
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  const visibleBoards = focusedBoardId
+    ? boards.filter((b) => b.id === focusedBoardId)
+    : boards;
+
+  const teacherPeersCount = peers.filter((p) => p.role === 'teacher').length;
+  const studentPeersCount = peers.filter((p) => p.role === 'student').length;
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
+      {/* Top Studio Header */}
+      <header className="sticky top-0 z-30 bg-[#0F2D52] text-white border-b border-white/10">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Trang chủ TKS</span>
+            </button>
+            <span aria-hidden="true" className="text-white/25">
+              /
+            </span>
+            <div className="min-w-0">
+              <p className="font-display text-sm font-bold text-white truncate">
+                Phòng học Online Đa Bảng ZPD · Bảng Trắng Đồng Bộ Thời Gian Thực
+              </p>
+              <p className="text-[11px] text-slate-300 truncate">
+                WebSocket Realtime · Phân phối góc nhìn theo 3 nhóm ZPD · Gom/Tách Cầu nối Tri thức
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Segmented Role Switcher */}
+            <div className="inline-flex items-center p-1 rounded-lg bg-white/10">
+              <button
+                type="button"
+                onClick={() => setRoleView('teacher')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  roleView === 'teacher'
+                    ? 'bg-white text-[#0F2D52]'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Giáo viên (4 Bảng)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoleView('student')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  roleView === 'student'
+                    ? 'bg-white text-[#0F2D52]'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Học sinh (Bàn ZPD)</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAiOpen((v) => !v)}
+              className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                aiOpen
+                  ? 'bg-[#C8102E] border-[#C8102E] text-white'
+                  : 'border-white/25 text-white hover:bg-white/10'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Gia sư AI ZPD</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Real-Time Room Sync & Cloud Persistence Bar */}
+      <div className="bg-white border-b border-slate-200">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleaned = roomInput.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+                if (cleaned.length >= 2) {
+                  setRoomId(cleaned);
+                  setSyncNotice({
+                    type: 'ok',
+                    text: `Đã kết nối phòng bảng trắng thời gian thực "${cleaned}".`,
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1.5"
+            >
+              <span className="font-semibold text-slate-600">Mã phòng:</span>
+              <input
+                type="text"
+                value={roomInput}
+                onChange={(e) => setRoomInput(e.target.value)}
+                aria-label="Mã phòng học ZPD"
+                className="h-8 w-36 px-2.5 rounded-lg border border-slate-300 bg-[#F8FAFC] font-mono text-xs font-semibold text-[#0F2D52]"
+              />
+              <button
+                type="submit"
+                className="h-8 px-2.5 rounded-lg border border-slate-300 hover:border-[#0F2D52] bg-white text-[11px] font-semibold text-[#0F2D52] cursor-pointer"
+              >
+                Vào phòng
+              </button>
+            </form>
+
+            <span aria-hidden="true" className="text-slate-300">
+              ·
+            </span>
+
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+              {wsStatus === 'connected' ? (
+                <Wifi className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+              )}
+              <span
+                className={
+                  wsStatus === 'connected'
+                    ? 'font-semibold text-emerald-800'
+                    : 'font-semibold text-amber-800'
+                }
+              >
+                {wsStatus === 'connected'
+                  ? `Đồng bộ Realtime (v${sharedState.version})`
+                  : wsStatus === 'reconnecting'
+                    ? 'Đang kết nối lại...'
+                    : 'Đang kết nối...'}
+              </span>
+            </div>
+
+            <span aria-hidden="true" className="text-slate-300">
+              ·
+            </span>
+
+            <span className="text-[11px] text-slate-600 font-mono tabular-nums">
+              Đang trực tuyến: <strong className="text-[#0F2D52]">{peers.length}</strong> (
+              {teacherPeersCount} GV · {studentPeersCount} HS)
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {roleView === 'teacher' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowDistributionPanel((v) => !v)}
+                  className={`h-8 px-3 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                    showDistributionPanel
+                      ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                      : 'bg-white text-[#0F2D52] border-slate-300 hover:border-[#0F2D52]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {showDistributionPanel ? 'Ẩn Ma trận Phân phối ZPD' : 'Mở Ma trận Phân phối ZPD'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={cloudBusy !== 'idle'}
+                  onClick={() => void handleSaveCloudSnapshot()}
+                  className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] disabled:opacity-50 text-[11px] font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CloudUpload className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                  <span>{cloudBusy === 'saving' ? 'Đang lưu...' : 'Lưu Firestore'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={cloudBusy !== 'idle'}
+                  onClick={() => void handleLoadCloudSnapshot()}
+                  className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] disabled:opacity-50 text-[11px] font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CloudDownload className="w-3.5 h-3.5 text-[#0F2D52]" aria-hidden="true" />
+                  <span>{cloudBusy === 'loading' ? 'Đang tải...' : 'Tải bản lưu'}</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {syncNotice && (
+          <div
+            className={`max-w-[1440px] mx-auto px-4 sm:px-6 pb-2.5 text-xs flex items-center justify-between gap-2 ${
+              syncNotice.type === 'ok' ? 'text-emerald-800' : 'text-[#C8102E]'
+            }`}
+          >
+            <span className="font-medium">{syncNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setSyncNotice(null)}
+              className="text-[11px] underline cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Main Split: Classroom Stage + Connected Socratic AI Sidebar */}
+      <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 xl:grid-cols-12 gap-5 flex-1">
+        <div className={aiOpen ? 'xl:col-span-8 space-y-5' : 'xl:col-span-12 space-y-5'}>
+          {/* ================================================================= */}
+          {/* MODE 1: TEACHER MULTI-BOARD COMMAND CENTER (4 PARALLEL BOARDS)    */}
+          {/* ================================================================= */}
+          {roleView === 'teacher' && (
+            <>
+              {/* ZPD-Level Shared Whiteboard Distribution Matrix */}
+              {showDistributionPanel && (
+                <ZpdDistributionMatrix
+                  distribution={zpdDistribution}
+                  students={students}
+                  connectedPeersCount={peers.length}
+                  onUpdateRule={handleUpdateDistributionRule}
+                  onReplaceAll={handleReplaceAllDistribution}
+                />
+              )}
+
+              {/* Dynamic Grouping & Stuck Radar Control Strip */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#0F2D52]" aria-hidden="true" />
+                    <span>
+                      Tổng sĩ số đa lớp:{' '}
+                      <strong className="font-mono tabular-nums">{students.length} HS</strong>
+                    </span>
+                  </div>
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <div className="flex items-center gap-1.5 text-[#C8102E] font-semibold">
+                    <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                    <span className="font-mono tabular-nums">
+                      {stuckStudents.length} HS đang bế tắc (ZPD Alert)
+                    </span>
+                  </div>
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <span className="text-slate-600">
+                    Đang chọn gom:{' '}
+                    <strong className="font-mono text-[#0F2D52] tabular-nums">
+                      {selectedStudentIds.length} HS
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllStuck}
+                    className="h-9 px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[#C8102E] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Chọn nhanh HS Bế tắc ({stuckStudents.length})
+                  </button>
+
+                  {!bridgeActive ? (
+                    <button
+                      type="button"
+                      disabled={selectedStudentIds.length === 0}
+                      onClick={handleMergeToBridge}
+                      className="h-9 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <GitMerge className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Gom nhóm vào Bảng Liên Thông ({selectedStudentIds.length})</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleSplitFromBridge}
+                      className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Split className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Tách nhóm — Trả HS về Bảng lớp ({bridgeMembers.length})</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* ACTIVE CROSS-GRADE KNOWLEDGE BRIDGE BOARD (with Real-Time Shared Whiteboard) */}
+              {bridgeActive && (
+                <section className="bg-white border-2 border-[#0F2D52] rounded-xl overflow-hidden">
+                  <div className="px-5 py-3.5 bg-[#0F2D52] text-white flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-mono text-[11px] text-amber-300 font-semibold">
+                        BẢNG LIÊN THÔNG XUYÊN CẤP ĐANG ĐỒNG BỘ · {bridgeMembers.length} HS GOM CHUNG
+                      </p>
+                      <h2 className="font-display text-base font-bold text-white mt-0.5">
+                        {activeBridge.titleVi}
+                      </h2>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handlePushBridgeScaffold}
+                        className="h-8 px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Phát Giàn giáo chung ({bridgeScaffoldStep}/3)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSplitFromBridge}
+                        className="h-8 px-3 rounded-lg border border-white/30 hover:bg-white/10 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Split className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Tách về bảng lớp</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    {/* Left: Unified Mafs Canvas + Shared Real-Time Whiteboard */}
+                    <div className="lg:col-span-6 space-y-3">
+                      <div className="p-3 rounded-lg bg-[#F8FAFC] border border-slate-200">
+                        <p className="text-[11px] font-semibold text-slate-500 mb-1">
+                          Bất biến Toán học xuyên suốt 4 lớp (kéo điểm đỏ x₀ — tự đồng bộ cho nhóm theo dõi):
+                        </p>
+                        <MathFormula latex={activeBridge.coreInvariantLatex} block />
+                      </div>
+
+                      <InteractiveBoardMafs
+                        kind="bridge"
+                        height={210}
+                        interactive={true}
+                        slopeParam={slopeParam}
+                        interceptParam={interceptParam}
+                        tangentX={tangentX}
+                        onTangentXChange={(nextX) => dispatchClassroomPatch({ tangentX: nextX })}
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#0F2D52] bg-[#F8FAFC] px-3 py-2 rounded-lg border border-slate-200 tabular-nums">
+                        <span>
+                          Điểm kéo M({tangentX}; {(tangentX * tangentX).toFixed(2)})
+                        </span>
+                        <span>Hệ số góc k = f&apos;(x₀) = {(2 * tangentX).toFixed(1)}</span>
+                      </div>
+
+                      <SharedWhiteboardCanvas
+                        boardId="bridge"
+                        boardLabel="Bảng Liên Thông Xuyên Cấp"
+                        data={boardWhiteboards.bridge || EMPTY_WHITEBOARD}
+                        canDraw={true}
+                        canClear={true}
+                        authorRole="teacher"
+                        authorName="Giáo viên TKS"
+                        height={190}
+                        onAddStroke={handleAddWhiteboardStroke}
+                        onAddNote={handleAddWhiteboardNote}
+                        onUndo={handleUndoWhiteboard}
+                        onClear={handleClearWhiteboard}
+                      />
+                    </div>
+
+                    {/* Right: 4-Layer Knowledge Ladder + Merged Students + Shared Scaffolds */}
+                    <div className="lg:col-span-6 space-y-4">
+                      <div>
+                        <p className="text-xs font-bold text-[#0F2D52] mb-2">
+                          Học sinh đang xem Bảng Liên Thông (Gom tay + Phân phối ZPD):
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {students
+                            .filter(
+                              (m) =>
+                                m.inBridgeGroup ||
+                                zpdDistribution[m.zpdState]?.targetBoardId === 'bridge'
+                            )
+                            .map((m) => (
+                              <span
+                                key={m.id}
+                                className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-xs font-medium text-[#0F2D52]"
+                              >
+                                {m.name} ({m.grade})
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold text-[#0F2D52]">
+                          Mạch Liên kết Tri thức (Knowledge Graph 4 Cấp):
+                        </p>
+                        {activeBridge.layers.map((layer) => {
+                          const hasStudentFromGrade = students.some(
+                            (m) =>
+                              (m.inBridgeGroup ||
+                                zpdDistribution[m.zpdState]?.targetBoardId === 'bridge') &&
+                              layer.grade.includes(m.grade.replace('Lớp ', ''))
+                          );
+                          return (
+                            <div
+                              key={layer.grade}
+                              className={`p-2.5 rounded-lg border text-xs ${
+                                hasStudentFromGrade
+                                  ? 'bg-red-50/40 border-[#C8102E]/40'
+                                  : 'bg-[#F8FAFC] border-slate-200'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-[#0F2D52]">
+                                  {layer.grade} · {layer.conceptVi}
+                                </span>
+                                <MathFormula latex={layer.formulaLatex} className="text-xs" />
+                              </div>
+                              <p className="text-[11px] text-slate-600 mt-1">{layer.bridgeNoteVi}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200 space-y-1.5 text-xs">
+                        <p className="font-bold text-amber-900">
+                          Giàn giáo ZPD đang phát cho nhóm ({bridgeScaffoldStep}/3):
+                        </p>
+                        {activeBridge.sharedScaffoldsVi
+                          .slice(0, Math.max(1, bridgeScaffoldStep))
+                          .map((hint, idx) => (
+                            <p key={idx} className="text-amber-950 leading-relaxed">
+                              • {hint}
+                            </p>
+                          ))}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* 4-BOARD PARALLEL WALL (OR FOCUSED SINGLE BOARD) */}
+              <div
+                className={
+                  focusedBoardId
+                    ? 'grid grid-cols-1 gap-5'
+                    : 'grid grid-cols-1 md:grid-cols-2 gap-5'
+                }
+              >
+                {visibleBoards.map((board) => {
+                  const activeTier = boardTiers[board.id] || 'zpd';
+                  const problem = board.tiers[activeTier];
+                  const boardStudents = students.filter((s) => s.boardId === board.id);
+                  const boardStuckCount = boardStudents.filter((s) => s.zpdState === 'stuck').length;
+                  const isFocused = focusedBoardId === board.id;
+                  const surfaceMode = isFocused
+                    ? 'split'
+                    : boardSurfaceModes[board.id] || 'mafs';
+                  const wbData = boardWhiteboards[board.id] || EMPTY_WHITEBOARD;
+                  const wbCount = wbData.strokes.length + wbData.notes.length;
+
+                  return (
+                    <article
+                      key={board.id}
+                      className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
+                    >
+                      {/* Board Header */}
+                      <div className="px-4 py-3 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 text-[11px] font-mono">
+                            <span className="font-bold text-[#C8102E]">{board.boardNumber}</span>
+                            <span aria-hidden="true" className="text-slate-400">
+                              ·
+                            </span>
+                            <span className="font-bold text-[#0F2D52]">{board.gradeLabel}</span>
+                            {boardStuckCount > 0 && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-400">
+                                  ·
+                                </span>
+                                <span className="font-semibold text-[#C8102E]">
+                                  {boardStuckCount} Bế tắc
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <h3 className="font-display text-sm font-bold text-[#0F2D52] truncate mt-0.5">
+                            {board.topicVi}
+                          </h3>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleQuickDistributeBoardToZpd(
+                                board.id as DistributionTargetBoardId,
+                                `${board.boardNumber} (${board.gradeLabel})`,
+                                'stuck'
+                              )
+                            }
+                            title="Đồng bộ nhanh góc nhìn bảng này tới nhóm HS Đang bế tắc"
+                            className="h-8 px-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[10px] font-semibold text-[#C8102E] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          >
+                            <Radio className="w-3 h-3" aria-hidden="true" />
+                            <span>Phát → Bế tắc</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              dispatchClassroomPatch({
+                                focusedBoardId: isFocused ? null : board.id,
+                              })
+                            }
+                            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[11px] font-semibold text-[#0F2D52] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {isFocused ? (
+                              <>
+                                <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Lưới 4 bảng</span>
+                              </>
+                            ) : (
+                              <>
+                                <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Phóng to</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Vygotsky 3-Zone Tier Switcher + Canvas Mode Toggle */}
+                      <div className="px-4 py-2 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-white">
+                        <div className="flex items-center gap-1 overflow-x-auto">
+                          {(['current', 'zpd', 'stretch'] as ZpdZone[]).map((z) => {
+                            const active = activeTier === z;
+                            return (
+                              <button
+                                key={z}
+                                type="button"
+                                onClick={() =>
+                                  dispatchClassroomPatch({
+                                    boardTiers: { ...boardTiers, [board.id]: z },
+                                  })
+                                }
+                                className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                  active
+                                    ? z === 'zpd'
+                                      ? 'bg-[#0F2D52] text-white'
+                                      : z === 'stretch'
+                                        ? 'bg-[#C8102E] text-white'
+                                        : 'bg-emerald-700 text-white'
+                                    : 'text-slate-600 hover:bg-slate-100'
+                                }`}
+                              >
+                                {z === 'current'
+                                  ? '1. Hiện tại'
+                                  : z === 'zpd'
+                                    ? '2. Vùng ZPD'
+                                    : '3. Bước đệm'}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {!isFocused && (
+                          <div className="inline-flex rounded-md border border-slate-200 p-0.5 bg-[#F8FAFC] text-[10px]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBoardSurfaceModes((p) => ({ ...p, [board.id]: 'mafs' }))
+                              }
+                              className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                                surfaceMode === 'mafs'
+                                  ? 'bg-[#0F2D52] text-white'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              Đồ thị
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBoardSurfaceModes((p) => ({ ...p, [board.id]: 'whiteboard' }))
+                              }
+                              className={`px-2 py-0.5 rounded font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                                surfaceMode === 'whiteboard'
+                                  ? 'bg-[#0F2D52] text-white'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              <PenTool className="w-2.5 h-2.5" aria-hidden="true" />
+                              <span>Bảng ({wbCount})</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Board Problem + Interactive Mafs / Shared Whiteboard */}
+                      <div className="p-4 space-y-3 flex-1">
+                        <div className="p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1.5">
+                          <p className="text-xs text-[#0F2D52] leading-relaxed font-medium">
+                            {problem.promptVi}
+                          </p>
+                          <MathFormula latex={problem.formulaLatex} block />
+                          {problem.intermediateStepsVi && (
+                            <div className="pt-2 border-t border-slate-200 space-y-1">
+                              <p className="text-[11px] font-semibold text-[#C8102E]">
+                                Phân rã bước trung gian (ZPD Decomposer):
+                              </p>
+                              {problem.intermediateStepsVi.map((step, i) => (
+                                <p key={i} className="text-[11px] text-slate-600">
+                                  {i + 1}. {step}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div
+                          className={
+                            surfaceMode === 'split'
+                              ? 'grid grid-cols-1 lg:grid-cols-2 gap-3'
+                              : 'space-y-3'
+                          }
+                        >
+                          {(surfaceMode === 'mafs' || surfaceMode === 'split') && (
+                            <InteractiveBoardMafs
+                              kind={board.graphKind}
+                              height={isFocused ? 230 : 165}
+                              interactive={isFocused}
+                              slopeParam={slopeParam}
+                              interceptParam={interceptParam}
+                              tangentX={tangentX}
+                              onTangentXChange={(nextX) =>
+                                dispatchClassroomPatch({ tangentX: nextX })
+                              }
+                            />
+                          )}
+
+                          {(surfaceMode === 'whiteboard' || surfaceMode === 'split') && (
+                            <SharedWhiteboardCanvas
+                              boardId={board.id}
+                              boardLabel={`${board.boardNumber} · ${board.gradeLabel}`}
+                              data={wbData}
+                              canDraw={true}
+                              canClear={true}
+                              authorRole="teacher"
+                              authorName="Giáo viên TKS"
+                              height={isFocused ? 230 : 175}
+                              compact={!isFocused}
+                              onAddStroke={handleAddWhiteboardStroke}
+                              onAddNote={handleAddWhiteboardNote}
+                              onUndo={handleUndoWhiteboard}
+                              onClear={handleClearWhiteboard}
+                            />
+                          )}
+                        </div>
+
+                        {isFocused && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 text-xs">
+                            <label className="space-y-1">
+                              <span className="font-mono font-semibold text-[#0F2D52]">
+                                Hệ số góc / Tỉ số a = {slopeParam} (đồng bộ realtime)
+                              </span>
+                              <input
+                                type="range"
+                                min={-3}
+                                max={4}
+                                step={0.5}
+                                value={slopeParam}
+                                onChange={(e) =>
+                                  dispatchClassroomPatch({ slopeParam: Number(e.target.value) })
+                                }
+                                className="w-full accent-[#0F2D52]"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="font-mono font-semibold text-[#0F2D52]">
+                                Tung độ gốc / Tham số m = {interceptParam} (đồng bộ realtime)
+                              </span>
+                              <input
+                                type="range"
+                                min={-3}
+                                max={3}
+                                step={0.5}
+                                value={interceptParam}
+                                onChange={(e) =>
+                                  dispatchClassroomPatch({
+                                    interceptParam: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-[#C8102E]"
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        {/* Students seated at this Board */}
+                        <div className="space-y-2 pt-1">
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            Học sinh trên {board.boardNumber} ({boardStudents.length} HS) — Tick gom nhóm hoặc đổi cấp ZPD:
+                          </p>
+                          {boardStudents.map((stu) => {
+                            const meta = ZPD_STATE_META[stu.zpdState];
+                            const checked = selectedStudentIds.includes(stu.id);
+                            const stuRule = zpdDistribution[stu.zpdState];
+                            return (
+                              <div
+                                key={stu.id}
+                                className={`p-2.5 rounded-lg border text-xs space-y-1.5 ${
+                                  stu.inBridgeGroup || stuRule.targetBoardId === 'bridge'
+                                    ? 'border-[#0F2D52] bg-blue-50/40'
+                                    : 'border-slate-200 bg-white'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-[#0F2D52]">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleStudentSelect(stu.id)}
+                                      className="accent-[#0F2D52]"
+                                    />
+                                    <span>{stu.name}</span>
+                                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2D52]">
+                                      →{' '}
+                                      {stuRule.targetBoardId === 'own'
+                                        ? board.boardNumber
+                                        : stuRule.targetBoardId === 'bridge'
+                                          ? 'Bảng Liên Thông'
+                                          : stuRule.targetBoardId.toUpperCase()}
+                                    </span>
+                                  </label>
+
+                                  <select
+                                    aria-label={`Đổi trạng thái ZPD cho ${stu.name}`}
+                                    value={stu.zpdState}
+                                    onChange={(e) =>
+                                      handleChangeStudentZpdLevel(
+                                        stu.id,
+                                        e.target.value as StudentZpdState
+                                      )
+                                    }
+                                    className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${meta.cls}`}
+                                  >
+                                    <option value="independent">Độc lập (Hiện tại)</option>
+                                    <option value="in_zpd">Đang trong ZPD</option>
+                                    <option value="stuck">Đang bế tắc</option>
+                                  </select>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                                  <span>
+                                    Bài làm:{' '}
+                                    <code className="font-mono font-semibold text-[#0F2D52]">
+                                      {stu.lastAttempt}
+                                    </code>{' '}
+                                    · {stu.stuckReasonVi}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                                    Giàn giáo:{' '}
+                                    {Math.max(stu.scaffoldLevel, stuRule.minScaffoldLevel)}/3
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={stu.scaffoldLevel >= 3}
+                                      onClick={() => handlePushScaffoldToStudent(stu.id)}
+                                      className="h-7 px-2.5 rounded border border-slate-300 hover:border-[#0F2D52] disabled:opacity-40 text-[11px] font-semibold text-[#0F2D52] cursor-pointer"
+                                    >
+                                      +1 Giàn giáo
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActiveStudentId(stu.id);
+                                        setRoleView('student');
+                                      }}
+                                      className="h-7 px-2.5 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-[#0F2D52] cursor-pointer"
+                                    >
+                                      Xem góc HS
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {/* ================================================================= */}
+          {/* MODE 2: STUDENT ZPD FOCUS DESK (SYNCHRONIZED BY ZPD DISTRIBUTION) */}
+          {/* ================================================================= */}
+          {roleView === 'student' && (
+            <section className="space-y-5">
+              {/* Student Identity Selector */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <BookOpen className="w-5 h-5 text-[#C8102E]" aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-semibold text-slate-500">
+                      Bàn học cá nhân ZPD · Góc nhìn bảng tự động đồng bộ theo cấp độ ZPD từ Giáo viên
+                    </p>
+                    <p className="font-display text-base font-bold text-[#0F2D52]">
+                      {activeStudent.name} ({activeStudent.grade}) ·{' '}
+                      <span className="text-[#C8102E]">
+                        {ZPD_STATE_META[activeStudent.zpdState].vi}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <select
+                  aria-label="Chọn học sinh mô phỏng"
+                  value={activeStudent.id}
+                  onChange={(e) => {
+                    setActiveStudentId(e.target.value);
+                    setStudentInput('');
+                    setVerificationResult(null);
+                  }}
+                  className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#0F2D52]"
+                >
+                  {students.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} — {s.grade} ({ZPD_STATE_META[s.zpdState].vi})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Teacher ZPD-Level Distribution Banner */}
+              <div className="p-4 rounded-xl bg-[#0F2D52] text-white space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-mono text-[11px] text-amber-300 font-semibold inline-flex items-center gap-1.5">
+                    <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      PHÂN PHỐI ZPD ĐANG ÁP DỤNG:{' '}
+                      {studentShowingBridge
+                        ? 'BẢNG CẦU NỐI TRI THỨC XUYÊN CẤP'
+                        : `${studentResolvedBoard.boardNumber.toUpperCase()} (${studentResolvedBoard.gradeLabel})`}
+                    </span>
+                  </p>
+                  <span className="font-mono text-[11px] text-slate-200">
+                    {activeStudentRule.syncMode === 'follow-teacher'
+                      ? 'Chế độ: Đồng bộ trực tiếp góc nhìn GV'
+                      : 'Chế độ: Tự thao tác độc lập'}
+                  </span>
+                </div>
+                <p className="text-sm font-medium text-white leading-relaxed">
+                  {activeStudentRule.broadcastNote}
+                </p>
+              </div>
+
+              {/* Student Active Board Card (Bridge or Assigned Grade Board) */}
+              {(() => {
+                const prob = studentResolvedBoard.tiers[studentResolvedTier];
+                const wbData = boardWhiteboards[studentWhiteboardId] || EMPTY_WHITEBOARD;
+
+                return (
+                  <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
+                      <div>
+                        <p className="font-mono text-xs font-bold text-[#C8102E]">
+                          {studentShowingBridge
+                            ? `BẢNG LIÊN THÔNG XUYÊN CẤP · Kết nối từ ${activeStudent.grade}`
+                            : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel} · ${prob.labelVi}`}
+                        </p>
+                        <h2 className="font-display text-xl font-bold text-[#0F2D52] mt-1">
+                          {studentShowingBridge
+                            ? activeBridge.titleVi
+                            : studentResolvedBoard.topicVi}
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleStudentSignalStuck}
+                        className="h-9 px-3.5 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-[#C8102E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Em đang bế tắc (Báo Thầy/Cô)</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                      <div className="lg:col-span-6 space-y-4">
+                        {studentShowingBridge ? (
+                          <div className="p-4 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-2">
+                            <p className="text-xs font-semibold text-slate-600">
+                              {activeBridge.summaryVi}
+                            </p>
+                            <MathFormula latex={activeBridge.coreInvariantLatex} block />
+                            <div className="space-y-1.5 pt-2 border-t border-slate-200">
+                              {activeBridge.layers.map((layer) => (
+                                <div
+                                  key={layer.grade}
+                                  className="flex items-center justify-between text-xs gap-2"
+                                >
+                                  <span className="font-semibold text-[#0F2D52]">
+                                    {layer.grade}: {layer.conceptVi}
+                                  </span>
+                                  <MathFormula latex={layer.formulaLatex} className="text-xs" />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-4 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-2">
+                            <p className="text-sm text-[#0F2D52] font-medium leading-relaxed">
+                              {prob.promptVi}
+                            </p>
+                            <MathFormula latex={prob.formulaLatex} block />
+                          </div>
+                        )}
+
+                        {/* Algebraic Verification Form powered by @cortex-js/compute-engine */}
+                        <form onSubmit={handleStudentVerify} className="space-y-3">
+                          <label className="block space-y-1.5 text-xs">
+                            <span className="font-semibold text-[#0F2D52] inline-flex items-center gap-1.5">
+                              <Calculator
+                                className="w-3.5 h-3.5 text-[#C8102E]"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                Nhập biểu thức kết quả (kiểm chứng đại số bằng ComputeEngine):
+                              </span>
+                            </span>
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                value={studentInput}
+                                onChange={(e) => setStudentInput(e.target.value)}
+                                placeholder={`Ví dụ: ${prob.expectedLatex}`}
+                                className="flex-1 h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-[#0F2D52]"
+                              />
+                              <button
+                                type="submit"
+                                className="h-10 px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                              >
+                                Kiểm chứng
+                              </button>
+                            </div>
+                          </label>
+
+                          {verificationResult && (
+                            <div
+                              className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${
+                                verificationResult.valid
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                  : 'bg-amber-50 border-amber-200 text-amber-950'
+                              }`}
+                            >
+                              {verificationResult.valid ? (
+                                <CheckCircle2
+                                  className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Compass
+                                  className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{verificationResult.messageVi}</span>
+                            </div>
+                          )}
+                        </form>
+
+                        {/* 3-Tier ZPD Scaffolding Ladder */}
+                        <div className="p-4 rounded-lg bg-amber-50/60 border border-amber-200 space-y-2.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-bold text-amber-950">
+                              Giàn giáo Nhận thức (Scaffolding {studentEffectiveScaffold}/3)
+                            </p>
+                            <button
+                              type="button"
+                              disabled={studentEffectiveScaffold >= 3}
+                              onClick={() => handlePushScaffoldToStudent(activeStudent.id)}
+                              className="h-7 px-2.5 rounded bg-amber-700 hover:bg-amber-800 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Mở thêm 1 nấc gợi ý
+                            </button>
+                          </div>
+                          {studentEffectiveScaffold === 0 ? (
+                            <p className="text-amber-900">
+                              Hãy tự suy nghĩ 30 giây trước. Nếu cần điểm tựa, bấm &ldquo;Mở thêm 1
+                              nấc gợi ý&rdquo;.
+                            </p>
+                          ) : (
+                            (studentShowingBridge
+                              ? activeBridge.sharedScaffoldsVi
+                              : prob.scaffoldsVi
+                            )
+                              .slice(0, studentEffectiveScaffold)
+                              .map((sc, idx) => (
+                                <p key={idx} className="text-amber-950 leading-relaxed">
+                                  • {sc}
+                                </p>
+                              ))
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right: Synchronized Mafs Graph + Real-Time Shared Whiteboard */}
+                      <div className="lg:col-span-6 space-y-4">
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold text-[#0F2D52]">
+                            Mô phỏng Đồ thị 2D (Mafs){' '}
+                            {activeStudentRule.syncMode === 'follow-teacher'
+                              ? '— Đang khóa đồng bộ theo tham số Giáo viên:'
+                              : '— Chế độ tự khám phá độc lập:'}
+                          </p>
+                          <InteractiveBoardMafs
+                            kind={
+                              studentShowingBridge ? 'bridge' : studentResolvedBoard.graphKind
+                            }
+                            height={220}
+                            interactive={activeStudentRule.syncMode === 'independent'}
+                            slopeParam={slopeParam}
+                            interceptParam={interceptParam}
+                            tangentX={tangentX}
+                            onTangentXChange={
+                              activeStudentRule.syncMode === 'independent'
+                                ? (nextX) => dispatchClassroomPatch({ tangentX: nextX })
+                                : undefined
+                            }
+                          />
+                        </div>
+
+                        <SharedWhiteboardCanvas
+                          boardId={studentWhiteboardId}
+                          boardLabel={
+                            studentShowingBridge
+                              ? 'Bảng Liên Thông Xuyên Cấp'
+                              : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel}`
+                          }
+                          data={wbData}
+                          canDraw={activeStudentRule.allowStudentDraw}
+                          canClear={false}
+                          authorRole="student"
+                          authorName={activeStudent.name}
+                          height={210}
+                          onAddStroke={handleAddWhiteboardStroke}
+                          onAddNote={handleAddWhiteboardNote}
+                          onUndo={handleUndoWhiteboard}
+                          onClear={handleClearWhiteboard}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </section>
+          )}
+        </div>
+
+        {/* ================================================================= */}
+        {/* RIGHT DOCK: 24/7 SOCRATIC AI TUTOR SYNCED WITH CLASSROOM JSON     */}
+        {/* ================================================================= */}
+        {aiOpen && (
+          <aside className="xl:col-span-4 bg-white border border-slate-200 rounded-xl flex flex-col max-h-[82vh] sticky top-20 overflow-hidden">
+            <div className="px-4 py-3 bg-[#F8FAFC] border-b border-slate-200">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-display text-sm font-bold text-[#0F2D52] flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                  <span>Gia sư AI ZPD 24/7</span>
+                </p>
+                <span className="font-mono text-[10px] text-emerald-700 font-semibold">
+                  JSON State v{sharedState.version}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Tự động đọc phân phối bảng theo ZPD, nét bảng trắng, trạng thái bế tắc &amp; ComputeEngine.
+              </p>
+            </div>
+
+            {/* Quick Contextual ZPD Prompts */}
+            <div className="px-3.5 py-2.5 border-b border-slate-100 flex flex-wrap gap-1.5 bg-white">
+              <button
+                type="button"
+                onClick={() =>
+                  void handleSendAiQuestion(
+                    undefined,
+                    'Đề xuất kịch bản phân phối 3 nhóm ZPD (Độc lập, ZPD, Bế tắc) và câu hỏi giảng chung 3 phút trên Bảng Liên Thông.'
+                  )
+                }
+                className="px-2 py-1 rounded border border-slate-200 hover:border-[#0F2D52] text-[11px] font-medium text-[#0F2D52] cursor-pointer"
+              >
+                Kịch bản phân phối 3 nhóm ZPD
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleSendAiQuestion(
+                    undefined,
+                    'Đặt 1 câu hỏi Socratic Nấc 1 trong vùng ZPD mà không lộ đáp án.'
+                  )
+                }
+                className="px-2 py-1 rounded border border-slate-200 hover:border-[#0F2D52] text-[11px] font-medium text-[#0F2D52] cursor-pointer"
+              >
+                Gợi ý Socratic Nấc 1
+              </button>
+            </div>
+
+            {/* Chat Stream */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+              {aiMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`p-3 rounded-lg leading-relaxed whitespace-pre-wrap ${
+                    msg.role === 'user'
+                      ? 'bg-[#0F2D52] text-white ml-6'
+                      : 'bg-[#F8FAFC] border border-slate-200 text-[#0F2D52] mr-4'
+                  }`}
+                >
+                  {msg.text}
+                </div>
+              ))}
+              {aiLoading && (
+                <div className="flex items-center gap-2 text-slate-500 text-xs">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  <span>Gia sư AI đang phân tích ZPD JSON State...</span>
+                </div>
+              )}
+            </div>
+
+            {/* Input Form */}
+            <form
+              onSubmit={(e) => void handleSendAiQuestion(e)}
+              className="p-3 border-t border-slate-200 bg-[#F8FAFC] flex gap-2"
+            >
+              <input
+                type="text"
+                value={aiInput}
+                onChange={(e) => setAiInput(e.target.value)}
+                placeholder="Hỏi Gia sư AI về bài trên bảng..."
+                className="flex-1 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
+              />
+              <button
+                type="submit"
+                disabled={aiLoading || !aiInput.trim()}
+                className="h-9 px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </form>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

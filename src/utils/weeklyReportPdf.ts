@@ -201,7 +201,7 @@ export async function downloadWeeklyReportPdf(
 
   // Top Deep Navy Academic Header Band
   const headerHeight = 236;
-  ctx.fillStyle = '#0B192C';
+  ctx.fillStyle = '#0F2D52';
   ctx.fillRect(0, 0, width, headerHeight);
 
   // Crimson editorial accent bar beneath header
@@ -268,7 +268,7 @@ export async function downloadWeeklyReportPdf(
   ctx.font = `600 18px ${monoFont}`;
   ctx.fillText(lang === 'vi' ? 'THÔNG TIN HỌC SINH & KỲ BÁO CÁO' : 'STUDENT & REPORTING PERIOD', marginX + 32, y + 40);
 
-  ctx.fillStyle = '#0B192C';
+  ctx.fillStyle = '#0F2D52';
   ctx.font = `700 26px ${displayFont}`;
   ctx.fillText(
     lang === 'vi' ? report.studentLabelVi : report.studentLabelEn,
@@ -291,7 +291,7 @@ export async function downloadWeeklyReportPdf(
   ctx.font = `700 18px ${monoFont}`;
   ctx.fillText('01.', marginX, y);
 
-  ctx.fillStyle = '#0B192C';
+  ctx.fillStyle = '#0F2D52';
   ctx.font = `700 26px ${displayFont}`;
   ctx.fillText(
     lang === 'vi' ? 'Chỉ số tư duy & thói quen tự học trong tuần' : 'Weekly Reasoning & Study Metrics',
@@ -317,7 +317,7 @@ export async function downloadWeeklyReportPdf(
     ctx.font = `600 18px ${bodyFont}`;
     ctx.fillText(lang === 'vi' ? metric.labelVi : metric.labelEn, cx + 26, y + 46);
 
-    ctx.fillStyle = '#0B192C';
+    ctx.fillStyle = '#0F2D52';
     ctx.font = `700 40px ${monoFont}`;
     ctx.fillText(metric.value, cx + 26, y + 104);
 
@@ -333,7 +333,7 @@ export async function downloadWeeklyReportPdf(
   ctx.font = `700 18px ${monoFont}`;
   ctx.fillText('02.', marginX, y);
 
-  ctx.fillStyle = '#0B192C';
+  ctx.fillStyle = '#0F2D52';
   ctx.font = `700 26px ${displayFont}`;
   ctx.fillText(
     lang === 'vi' ? 'Nhận xét chuyên môn của Giảng viên hướng dẫn' : 'Mentor Pedagogical Assessment',
@@ -351,7 +351,7 @@ export async function downloadWeeklyReportPdf(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  ctx.fillStyle = '#0B192C';
+  ctx.fillStyle = '#0F2D52';
   ctx.font = `700 22px ${displayFont}`;
   ctx.fillText(
     lang === 'vi' ? 'Điểm sáng tuần này' : 'Weekly Breakthrough',
@@ -406,7 +406,7 @@ export async function downloadWeeklyReportPdf(
   ctx.font = `700 18px ${monoFont}`;
   ctx.fillText('03.', marginX, y);
 
-  ctx.fillStyle = '#0B192C';
+  ctx.fillStyle = '#0F2D52';
   ctx.font = `700 26px ${displayFont}`;
   ctx.fillText(
     lang === 'vi' ? 'Bảng theo dõi kỹ năng tư duy Toán học' : 'Mathematical Competency Checklist',
@@ -444,7 +444,7 @@ export async function downloadWeeklyReportPdf(
   ctx.fillStyle = '#F1F5F9';
   ctx.fillRect(marginX + 1, y + 1, contentWidth - 2, rowHeight - 2);
 
-  ctx.fillStyle = '#0B192C';
+  ctx.fillStyle = '#0F2D52';
   ctx.font = `700 18px ${bodyFont}`;
   ctx.fillText(lang === 'vi' ? 'Năng lực đánh giá' : 'Competency', marginX + 24, y + 38);
   ctx.fillText(lang === 'vi' ? 'Ghi nhận thực tế' : 'Observed Evidence', marginX + 420, y + 38);
@@ -461,7 +461,7 @@ export async function downloadWeeklyReportPdf(
     ctx.lineTo(width - marginX, ry);
     ctx.stroke();
 
-    ctx.fillStyle = '#0B192C';
+    ctx.fillStyle = '#0F2D52';
     ctx.font = `600 18px ${bodyFont}`;
     ctx.fillText(row[0], marginX + 24, ry + 38);
 
@@ -470,7 +470,7 @@ export async function downloadWeeklyReportPdf(
     ctx.fillText(row[1], marginX + 420, ry + 38);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = idx === 1 ? '#C8102E' : '#0B192C';
+    ctx.fillStyle = idx === 1 ? '#C8102E' : '#0F2D52';
     ctx.font = `700 18px ${monoFont}`;
     ctx.fillText(row[2], width - marginX - 24, ry + 38);
     ctx.textAlign = 'left';
@@ -485,7 +485,7 @@ export async function downloadWeeklyReportPdf(
   ctx.lineTo(width - marginX, footerY);
   ctx.stroke();
 
-  ctx.fillStyle = '#0B192C';
+  ctx.fillStyle = '#0F2D52';
   ctx.font = `700 19px ${displayFont}`;
   ctx.fillText(
     lang === 'vi'

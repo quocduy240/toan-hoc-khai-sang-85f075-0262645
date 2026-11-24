@@ -134,7 +134,7 @@ export function TuitionEstimator({
               ? 'Công cụ dự toán học phí & lộ trình minh bạch'
               : 'Transparent Tuition & Track Estimator'}
           </p>
-          <h3 className="text-xl sm:text-2xl font-bold text-[#0B192C] mt-1 inline-flex items-center gap-2.5">
+          <h3 className="text-xl sm:text-2xl font-bold text-[#0F2D52] mt-1 inline-flex items-center gap-2.5">
             <Calculator className="w-5 h-5 text-[#C8102E] shrink-0" aria-hidden="true" />
             <span>
               {lang === 'vi'
@@ -154,7 +154,7 @@ export function TuitionEstimator({
         {/* Left Interactive Controls (7 cols) */}
         <div className="lg:col-span-7 space-y-6">
           <div>
-            <p className="text-xs font-semibold text-[#0B192C] mb-2.5">
+            <p className="text-xs font-semibold text-[#0F2D52] mb-2.5">
               {lang === 'vi' ? '1. Chọn cấp học của học sinh' : '1. Select student grade tier'}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -168,8 +168,8 @@ export function TuitionEstimator({
                     aria-pressed={active}
                     className={`min-h-[44px] px-3.5 py-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#0B192C] border-[#0B192C] text-white'
-                        : 'bg-white border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
+                        ? 'bg-[#0F2D52] border-[#0F2D52] text-white'
+                        : 'bg-white border-slate-300 text-[#0F2D52] hover:border-[#0F2D52]'
                     }`}
                   >
                     {lang === 'vi' ? opt.labelVi : opt.labelEn}
@@ -180,7 +180,7 @@ export function TuitionEstimator({
           </div>
 
           <div>
-            <p className="text-xs font-semibold text-[#0B192C] mb-2.5">
+            <p className="text-xs font-semibold text-[#0F2D52] mb-2.5">
               {lang === 'vi' ? '2. Chọn hình thức học' : '2. Select learning format'}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -194,8 +194,8 @@ export function TuitionEstimator({
                     aria-pressed={active}
                     className={`min-h-[44px] px-4 py-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#0B192C] border-[#0B192C] text-white'
-                        : 'bg-white border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
+                        ? 'bg-[#0F2D52] border-[#0F2D52] text-white'
+                        : 'bg-white border-slate-300 text-[#0F2D52] hover:border-[#0F2D52]'
                     }`}
                   >
                     {lang === 'vi' ? opt.labelVi : opt.labelEn}
@@ -206,7 +206,7 @@ export function TuitionEstimator({
           </div>
 
           <div>
-            <p className="text-xs font-semibold text-[#0B192C] mb-2.5">
+            <p className="text-xs font-semibold text-[#0F2D52] mb-2.5">
               {lang === 'vi' ? '3. Chọn chu kỳ đóng học phí' : '3. Select tuition cycle'}
             </p>
             <div className="grid grid-cols-3 gap-2">
@@ -220,8 +220,8 @@ export function TuitionEstimator({
                     aria-pressed={active}
                     className={`min-h-[52px] px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#0B192C] border-[#0B192C] text-white'
-                        : 'bg-white border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
+                        ? 'bg-[#0F2D52] border-[#0F2D52] text-white'
+                        : 'bg-white border-slate-300 text-[#0F2D52] hover:border-[#0F2D52]'
                     }`}
                   >
                     <p className="text-xs font-bold whitespace-nowrap">
@@ -247,7 +247,7 @@ export function TuitionEstimator({
             <p className="font-mono text-xs text-slate-500 tabular-nums">
               {matchedCourse.index}. {matchedCourse.gradeRange} · {matchedCourse.classSize}
             </p>
-            <h4 className="text-base font-bold text-[#0B192C] mt-1 leading-snug">
+            <h4 className="text-base font-bold text-[#0F2D52] mt-1 leading-snug">
               {lang === 'vi' ? matchedCourse.titleVi : matchedCourse.titleEn}
             </h4>
           </div>
@@ -259,7 +259,7 @@ export function TuitionEstimator({
                   ? `Tổng dự toán (${estimate.totalSessions} buổi)`
                   : `Total estimate (${estimate.totalSessions} sessions)`}
               </span>
-              <span className="font-mono text-2xl font-bold text-[#0B192C] tabular-nums">
+              <span className="font-mono text-2xl font-bold text-[#0F2D52] tabular-nums">
                 {formatVnd(estimate.netTotal)}
               </span>
             </div>
@@ -268,7 +268,7 @@ export function TuitionEstimator({
               <span className="text-slate-500">
                 {lang === 'vi' ? 'Bình quân mỗi buổi học' : 'Effective rate per session'}
               </span>
-              <span className="font-mono font-semibold text-[#0B192C] tabular-nums">
+              <span className="font-mono font-semibold text-[#0F2D52] tabular-nums">
                 {formatVnd(estimate.perSession)} / {lang === 'vi' ? 'buổi' : 'session'}
               </span>
             </div>
@@ -306,13 +306,13 @@ export function TuitionEstimator({
             </li>
             {matchedCourse.certificate && (
               <li className="flex items-start gap-2">
-                <Award className="w-3.5 h-3.5 text-[#0B192C] shrink-0 mt-0.5" aria-hidden="true" />
+                <Award className="w-3.5 h-3.5 text-[#0F2D52] shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
                   {lang === 'vi' ? 'Cấp Chứng chỉ số: ' : 'Awards Digital Badge: '}
                   <button
                     type="button"
                     onClick={() => onPreviewCertificate(matchedCourse)}
-                    className="font-mono font-semibold text-[#0B192C] underline underline-offset-4 hover:text-[#C8102E] cursor-pointer"
+                    className="font-mono font-semibold text-[#0F2D52] underline underline-offset-4 hover:text-[#C8102E] cursor-pointer"
                   >
                     {matchedCourse.certificate.code}
                   </button>

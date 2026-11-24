@@ -148,7 +148,7 @@ export function BookingWidget({
               </p>
               <h2
                 id="booking-heading"
-                className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight"
+                className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0F2D52] leading-tight"
               >
                 {lang === 'vi'
                   ? 'Bắt đầu bằng một buổi đo lường tư duy chính xác'
@@ -190,7 +190,7 @@ export function BookingWidget({
                     {step.num}.
                   </span>
                   <div>
-                    <h3 className="text-sm font-semibold text-[#0B192C]">
+                    <h3 className="text-sm font-semibold text-[#0F2D52]">
                       {lang === 'vi' ? step.titleVi : step.titleEn}
                     </h3>
                     <p className="text-sm text-slate-600 mt-1 leading-relaxed">
@@ -207,12 +207,12 @@ export function BookingWidget({
             {receipt ? (
               <div className="space-y-6">
                 <div className="flex items-start gap-3 pb-5 border-b border-slate-200">
-                  <CheckCircle2 className="w-6 h-6 text-[#0B192C] shrink-0 mt-0.5" aria-hidden="true" />
+                  <CheckCircle2 className="w-6 h-6 text-[#0F2D52] shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
                     <p className="text-xs font-medium text-slate-500">
                       {lang === 'vi' ? 'Đăng ký thành công' : 'Booking Confirmed'}
                     </p>
-                    <h3 className="text-xl font-bold text-[#0B192C] mt-1">
+                    <h3 className="text-xl font-bold text-[#0F2D52] mt-1">
                       {lang === 'vi'
                         ? 'Đã tiếp nhận lịch đánh giá năng lực 1-1'
                         : 'Your 1-on-1 diagnostic request is confirmed'}
@@ -233,13 +233,13 @@ export function BookingWidget({
                     <dt className="text-xs text-slate-500">
                       {lang === 'vi' ? 'Phụ huynh / Học sinh' : 'Parent / Student'}
                     </dt>
-                    <dd className="font-semibold text-[#0B192C] mt-1">{receipt.fullName}</dd>
+                    <dd className="font-semibold text-[#0F2D52] mt-1">{receipt.fullName}</dd>
                   </div>
                   <div className="p-3.5 bg-[#F8FAFC] border border-slate-200 rounded-lg">
                     <dt className="text-xs text-slate-500">
                       {lang === 'vi' ? 'Số Zalo xác nhận' : 'Verified Zalo Number'}
                     </dt>
-                    <dd className="font-mono font-medium text-[#0B192C] mt-1 tabular-nums">
+                    <dd className="font-mono font-medium text-[#0F2D52] mt-1 tabular-nums">
                       {receipt.phoneMasked}
                     </dd>
                   </div>
@@ -247,7 +247,7 @@ export function BookingWidget({
                     <dt className="text-xs text-slate-500">
                       {lang === 'vi' ? 'Khối lớp & Khung giờ' : 'Grade & Slot'}
                     </dt>
-                    <dd className="font-medium text-[#0B192C] mt-1">
+                    <dd className="font-medium text-[#0F2D52] mt-1">
                       {receipt.grade} · {receipt.scheduleSlot}
                     </dd>
                   </div>
@@ -257,7 +257,7 @@ export function BookingWidget({
                   <p className="text-xs text-slate-500">
                     {lang === 'vi' ? 'Chương trình quan tâm' : 'Selected Program'}
                   </p>
-                  <p className="font-semibold text-[#0B192C] mt-1">{receipt.packageTitle}</p>
+                  <p className="font-semibold text-[#0F2D52] mt-1">{receipt.packageTitle}</p>
                   {receipt.notePreview && (
                     <p className="text-xs text-slate-600 mt-2">{receipt.notePreview}</p>
                   )}
@@ -265,7 +265,7 @@ export function BookingWidget({
 
                 <div className="flex items-start gap-2.5 text-xs text-slate-600 border-t border-slate-200 pt-4">
                   <FileSpreadsheet
-                    className="w-4 h-4 text-[#0B192C] shrink-0 mt-0.5"
+                    className="w-4 h-4 text-[#0F2D52] shrink-0 mt-0.5"
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
@@ -284,7 +284,7 @@ export function BookingWidget({
                   <button
                     type="button"
                     onClick={handleCopyZaloSummary}
-                    className="min-h-[44px] px-5 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-sm font-medium transition-colors inline-flex items-center gap-2 cursor-pointer"
+                    className="min-h-[44px] px-5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-sm font-medium transition-colors inline-flex items-center gap-2 cursor-pointer"
                   >
                     {copied ? (
                       <>
@@ -309,7 +309,7 @@ export function BookingWidget({
                       setFullName('');
                       setPhone('');
                     }}
-                    className="min-h-[44px] px-4 rounded-lg border border-slate-300 text-sm font-medium text-[#0B192C] hover:bg-slate-50 transition-colors cursor-pointer"
+                    className="min-h-[44px] px-4 rounded-lg border border-slate-300 text-sm font-medium text-[#0F2D52] hover:bg-slate-50 transition-colors cursor-pointer"
                   >
                     {lang === 'vi' ? 'Đăng ký thêm cho học sinh khác' : 'Submit another student'}
                   </button>
@@ -319,7 +319,7 @@ export function BookingWidget({
               <form onSubmit={handleSubmit} noValidate className="space-y-5">
                 <div className="flex items-center justify-between pb-4 border-b border-slate-200">
                   <div>
-                    <h3 className="text-lg font-bold text-[#0B192C]">
+                    <h3 className="text-lg font-bold text-[#0F2D52]">
                       {lang === 'vi' ? 'Thông tin đặt lịch đánh giá' : 'Diagnostic Booking Details'}
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
@@ -343,7 +343,7 @@ export function BookingWidget({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label htmlFor="bk-name" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                    <label htmlFor="bk-name" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                       {lang === 'vi' ? 'Họ tên Phụ huynh / Học sinh *' : 'Parent or Student Name *'}
                     </label>
                     <input
@@ -354,12 +354,12 @@ export function BookingWidget({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder={lang === 'vi' ? 'Ví dụ: Chị Nguyễn Lan Anh' : 'e.g., Nguyen Lan Anh'}
-                      className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C] placeholder:text-slate-400 focus:border-[#0B192C] focus:outline-none"
+                      className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52] placeholder:text-slate-400 focus:border-[#0F2D52] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="bk-phone" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                    <label htmlFor="bk-phone" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                       {lang === 'vi' ? 'Số điện thoại / Zalo *' : 'Phone / Zalo Number *'}
                     </label>
                     <input
@@ -370,21 +370,21 @@ export function BookingWidget({
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="0912 345 678"
-                      className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white font-mono text-sm text-[#0B192C] placeholder:text-slate-400 focus:border-[#0B192C] focus:outline-none"
+                      className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white font-mono text-sm text-[#0F2D52] placeholder:text-slate-400 focus:border-[#0F2D52] focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label htmlFor="bk-grade" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                    <label htmlFor="bk-grade" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                       {lang === 'vi' ? 'Khối lớp hiện tại *' : 'Student Grade *'}
                     </label>
                     <select
                       id="bk-grade"
                       value={grade}
                       onChange={(e) => setGrade(e.target.value)}
-                      className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                      className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
                     >
                       {GRADES.map((g) => (
                         <option key={g} value={g}>
@@ -395,14 +395,14 @@ export function BookingWidget({
                   </div>
 
                   <div>
-                    <label htmlFor="bk-package" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                    <label htmlFor="bk-package" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                       {lang === 'vi' ? 'Chương trình quan tâm' : 'Preferred Program'}
                     </label>
                     <select
                       id="bk-package"
                       value={selectedPackageId}
                       onChange={(e) => onSelectPackage(e.target.value)}
-                      className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                      className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
                     >
                       {courses.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -414,7 +414,7 @@ export function BookingWidget({
                 </div>
 
                 <div>
-                  <span className="block text-xs font-semibold text-[#0B192C] mb-2">
+                  <span className="block text-xs font-semibold text-[#0F2D52] mb-2">
                     {lang === 'vi' ? 'Khung giờ thuận tiện để đánh giá 1-1' : 'Preferred 1-on-1 Time Slot'}
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -425,7 +425,7 @@ export function BookingWidget({
                         onClick={() => setScheduleSlot(slot)}
                         className={`px-3 py-2.5 text-left text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                           scheduleSlot === slot
-                            ? 'bg-[#0B192C] text-white border-[#0B192C]'
+                            ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
                             : 'bg-white text-slate-700 border-slate-300 hover:border-slate-500'
                         }`}
                       >
@@ -436,7 +436,7 @@ export function BookingWidget({
                 </div>
 
                 <div>
-                  <label htmlFor="bk-note" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                  <label htmlFor="bk-note" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                     {lang === 'vi'
                       ? 'Mục tiêu hoặc điểm con cần cải thiện (không bắt buộc)'
                       : 'Goals or current math challenges (optional)'}
@@ -452,7 +452,7 @@ export function BookingWidget({
                         ? 'Ví dụ: Con hay mất điểm phần Hình học chứng minh và muốn luyện thi vào lớp 10...'
                         : 'e.g., Needs help with geometry proofs and building exam confidence...'
                     }
-                    className="w-full p-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C] placeholder:text-slate-400 focus:border-[#0B192C] focus:outline-none resize-none"
+                    className="w-full p-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52] placeholder:text-slate-400 focus:border-[#0F2D52] focus:outline-none resize-none"
                   />
                 </div>
 

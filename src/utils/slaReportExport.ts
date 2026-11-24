@@ -575,7 +575,7 @@ export async function downloadSlaReportPdf(payload: SlaExportPayload): Promise<v
     const headerHeight = isFirstPage ? 196 : 112;
 
     // Top Navy Header Band
-    ctx.fillStyle = '#0B192C';
+    ctx.fillStyle = '#0F2D52';
     ctx.fillRect(0, 0, width, headerHeight);
     ctx.fillStyle = '#C8102E';
     ctx.fillRect(0, headerHeight, width, 5);
@@ -660,7 +660,7 @@ export async function downloadSlaReportPdf(payload: SlaExportPayload): Promise<v
           label: lang === 'vi' ? 'Hoàn tất / Đúng hạn' : 'Closed / On Track',
           value: `${summary.closed}/${summary.total}`,
           sub: `${summary.onTrack} ${lang === 'vi' ? 'đang xử lý đúng hạn' : 'in progress'}`,
-          color: '#0B192C',
+          color: '#0F2D52',
         },
       ];
 
@@ -702,7 +702,7 @@ export async function downloadSlaReportPdf(payload: SlaExportPayload): Promise<v
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        ctx.fillStyle = '#0B192C';
+        ctx.fillStyle = '#0F2D52';
         ctx.font = `700 18px ${monoFont}`;
         ctx.fillText(`${tier.tier} · SLA ${tier.slaHours}h`, tx + 18, y + 32);
 
@@ -734,7 +734,7 @@ export async function downloadSlaReportPdf(payload: SlaExportPayload): Promise<v
     }
 
     // Section Title for Proposal SLA Ledger
-    ctx.fillStyle = '#0B192C';
+    ctx.fillStyle = '#0F2D52';
     ctx.font = `700 22px ${displayFont}`;
     ctx.fillText(
       lang === 'vi'
@@ -766,7 +766,7 @@ export async function downloadSlaReportPdf(payload: SlaExportPayload): Promise<v
     const col3X = marginX + 740; // SLA Progress & Bar
     const col4X = width - marginX - 18; // Deadline right aligned
 
-    ctx.fillStyle = '#0B192C';
+    ctx.fillStyle = '#0F2D52';
     ctx.font = `700 15px ${bodyFont}`;
     ctx.fillText(lang === 'vi' ? 'Đề xuất & Người phụ trách' : 'Proposal & Assignee', col1X, y + 30);
     ctx.fillText(lang === 'vi' ? 'Trạng thái' : 'Status', col2X, y + 30);
@@ -811,7 +811,7 @@ export async function downloadSlaReportPdf(payload: SlaExportPayload): Promise<v
         const metaPrefix = `${p.proposalCode} · ${p.priority} (${item.slaTargetHours}h) · ${CATEGORY_TEXT[p.category][lang]}`;
         ctx.fillText(truncateText(ctx, metaPrefix, 530), col1X, ry + 28);
 
-        ctx.fillStyle = '#0B192C';
+        ctx.fillStyle = '#0F2D52';
         ctx.font = `700 16px ${bodyFont}`;
         ctx.fillText(truncateText(ctx, p.title, 530), col1X, ry + 56);
 
@@ -823,7 +823,7 @@ export async function downloadSlaReportPdf(payload: SlaExportPayload): Promise<v
         ctx.fillText(truncateText(ctx, peopleLine, 530), col1X, ry + 82);
 
         // Col 2: Workflow Status
-        ctx.fillStyle = '#0B192C';
+        ctx.fillStyle = '#0F2D52';
         ctx.font = `600 14px ${bodyFont}`;
         ctx.fillText(STATUS_TEXT[p.status][lang], col2X, ry + 48);
         if (p.satisfactionRating > 0) {

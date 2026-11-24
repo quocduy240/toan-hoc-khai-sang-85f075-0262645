@@ -1434,7 +1434,7 @@ export function OperationsPortal({
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="flex items-center gap-3 text-sm text-slate-600">
-          <Loader2 className="w-5 h-5 animate-spin text-[#0B192C]" aria-hidden="true" />
+          <Loader2 className="w-5 h-5 animate-spin text-[#0F2D52]" aria-hidden="true" />
           <span>{lang === 'vi' ? 'Đang kiểm tra phiên đăng nhập...' : 'Checking session...'}</span>
         </div>
       </div>
@@ -1447,13 +1447,13 @@ export function OperationsPortal({
 
   if (!firebaseUser || !profile) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] text-[#0B192C] flex flex-col">
+      <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
         <header className="bg-white border-b border-slate-200">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
             <button
               type="button"
               onClick={onBackToHome}
-              className="inline-flex items-center gap-2 text-sm font-semibold text-[#0B192C] hover:text-[#C8102E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 text-sm font-semibold text-[#0F2D52] hover:text-[#C8102E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>{lang === 'vi' ? 'Về Toán Học Khai Sáng' : 'Back to Homepage'}</span>
@@ -1465,7 +1465,7 @@ export function OperationsPortal({
                 type="button"
                 onClick={() => onToggleLang('vi')}
                 className={`px-2 py-1 rounded text-xs font-medium cursor-pointer ${
-                  lang === 'vi' ? 'bg-[#0B192C] text-white' : 'text-slate-600 hover:text-[#0B192C]'
+                  lang === 'vi' ? 'bg-[#0F2D52] text-white' : 'text-slate-600 hover:text-[#0F2D52]'
                 }`}
               >
                 VI
@@ -1474,7 +1474,7 @@ export function OperationsPortal({
                 type="button"
                 onClick={() => onToggleLang('en')}
                 className={`px-2 py-1 rounded text-xs font-medium cursor-pointer ${
-                  lang === 'en' ? 'bg-[#0B192C] text-white' : 'text-slate-600 hover:text-[#0B192C]'
+                  lang === 'en' ? 'bg-[#0F2D52] text-white' : 'text-slate-600 hover:text-[#0F2D52]'
                 }`}
               >
                 EN
@@ -1492,7 +1492,7 @@ export function OperationsPortal({
                     ? 'CỔNG VẬN HÀNH & LUỒNG DỮ LIỆU 2 CHIỀU MINH BẠCH'
                     : '5-ROLE TRANSPARENT OPERATIONS PORTAL'}
                 </p>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0B192C] mt-2 leading-tight">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F2D52] mt-2 leading-tight">
                   {lang === 'vi'
                     ? 'Kết nối 5 vai trò trên một nguồn dữ liệu thời gian thực'
                     : 'Connect all 5 roles on a single real-time operational ledger'}
@@ -1541,14 +1541,14 @@ export function OperationsPortal({
                 ].map((item) => (
                   <div key={item.num} className="p-3.5 bg-[#F8FAFC] border border-slate-200 rounded-lg">
                     <p className="font-mono text-[11px] font-semibold text-[#C8102E]">{item.num}.</p>
-                    <p className="font-semibold text-[#0B192C] mt-1">{item.title}</p>
+                    <p className="font-semibold text-[#0F2D52] mt-1">{item.title}</p>
                     <p className="text-slate-600 mt-1 leading-relaxed">{item.desc}</p>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="lg:col-span-5 bg-[#0B192C] text-white border border-[#0B192C] rounded-xl p-7 sm:p-9 flex flex-col justify-between space-y-6">
+            <div className="lg:col-span-5 bg-[#0F2D52] text-white border border-[#0F2D52] rounded-xl p-7 sm:p-9 flex flex-col justify-between space-y-6">
               <div>
                 <div className="w-11 h-11 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center">
                   <ShieldCheck className="w-5 h-5 text-white" aria-hidden="true" />
@@ -1577,7 +1577,7 @@ export function OperationsPortal({
                   type="button"
                   onClick={handleGoogleLogin}
                   disabled={authLoading}
-                  className="w-full min-h-[48px] px-5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-60 text-[#0B192C] text-sm font-semibold transition-colors flex items-center justify-center gap-3 cursor-pointer"
+                  className="w-full min-h-[48px] px-5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-60 text-[#0F2D52] text-sm font-semibold transition-colors flex items-center justify-center gap-3 cursor-pointer"
                 >
                   {authLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -1692,7 +1692,7 @@ export function OperationsPortal({
     enrollments.length === 0 && roadmaps.length === 0 && proposals.length === 0;
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0B192C] flex flex-col">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
       {/* TOP WORKSPACE BAR */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
         <div className="px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -1701,14 +1701,14 @@ export function OperationsPortal({
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
               aria-label="Toggle workspace menu"
-              className="lg:hidden w-10 h-10 rounded-lg border border-slate-200 flex items-center justify-center text-[#0B192C] cursor-pointer shrink-0"
+              className="lg:hidden w-10 h-10 rounded-lg border border-slate-200 flex items-center justify-center text-[#0F2D52] cursor-pointer shrink-0"
             >
               {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
             <button
               type="button"
               onClick={onBackToHome}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">
@@ -1718,7 +1718,7 @@ export function OperationsPortal({
             <span className="text-slate-300" aria-hidden="true">
               /
             </span>
-            <p className="font-display text-sm sm:text-base font-bold text-[#0B192C] truncate">
+            <p className="font-display text-sm sm:text-base font-bold text-[#0F2D52] truncate">
               {lang === 'vi' ? 'Cổng Vận Hành 5 Vai Trò' : '5-Role Operations Portal'}
             </p>
           </div>
@@ -1734,7 +1734,7 @@ export function OperationsPortal({
                   aria-label={lang === 'vi' ? 'Chọn góc nhìn vai trò' : 'Switch role perspective'}
                   value={effectiveRole}
                   onChange={(e) => setPreviewRole(e.target.value as OpsRole)}
-                  className="bg-transparent text-xs font-semibold text-[#0B192C] focus:outline-none cursor-pointer"
+                  className="bg-transparent text-xs font-semibold text-[#0F2D52] focus:outline-none cursor-pointer"
                 >
                   {(['admin', 'teacher', 'parent', 'student', 'applicant'] as OpsRole[]).map((r) => (
                     <option key={r} value={r}>
@@ -1767,7 +1767,7 @@ export function OperationsPortal({
 
             <div className="hidden sm:flex items-center gap-1.5 border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white">
               <UserCheck className="w-3.5 h-3.5 text-[#C8102E] shrink-0" aria-hidden="true" />
-              <span className="text-xs font-semibold text-[#0B192C] max-w-[140px] truncate">
+              <span className="text-xs font-semibold text-[#0F2D52] max-w-[140px] truncate">
                 {profile.displayName}
               </span>
               <span className="font-mono text-[11px] text-slate-500 border-l border-slate-200 pl-1.5 whitespace-nowrap">
@@ -1778,7 +1778,7 @@ export function OperationsPortal({
             <button
               type="button"
               onClick={() => onToggleLang(lang === 'vi' ? 'en' : 'vi')}
-              className="h-9 px-2.5 rounded-lg border border-slate-200 hover:border-[#0B192C] text-xs font-mono font-semibold text-[#0B192C] cursor-pointer"
+              className="h-9 px-2.5 rounded-lg border border-slate-200 hover:border-[#0F2D52] text-xs font-mono font-semibold text-[#0F2D52] cursor-pointer"
             >
               {lang.toUpperCase()}
             </button>
@@ -1819,8 +1819,8 @@ export function OperationsPortal({
                   }}
                   className={`w-full px-3 py-2.5 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[#0B192C] text-white'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-[#0B192C]'
+                      ? 'bg-[#0F2D52] text-white'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-[#0F2D52]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
@@ -1873,7 +1873,7 @@ export function OperationsPortal({
                 type="button"
                 onClick={handleSeedWorkspace}
                 disabled={busyAction === 'seed'}
-                className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 hover:border-[#0B192C] bg-[#F8FAFC] text-xs font-semibold text-[#0B192C] flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 hover:border-[#0F2D52] bg-[#F8FAFC] text-xs font-semibold text-[#0F2D52] flex items-center justify-center gap-2 cursor-pointer"
               >
                 {busyAction === 'seed' ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -1941,7 +1941,7 @@ export function OperationsPortal({
                 <p className="font-mono text-xs text-[#C8102E] font-semibold">
                   {lang === 'vi' ? 'KHỞI TẠO KHÔNG GIAN LÀM VIỆC' : 'WORKSPACE INITIALIZATION'}
                 </p>
-                <h2 className="text-base font-bold text-[#0B192C] mt-1">
+                <h2 className="text-base font-bold text-[#0F2D52] mt-1">
                   {lang === 'vi'
                     ? 'Cơ sở dữ liệu Firestore đã sẵn sàng nhưng chưa có bản ghi vận hành'
                     : 'Cloud Firestore is ready with zero operational records yet'}
@@ -1974,7 +1974,7 @@ export function OperationsPortal({
               <p className="text-xs text-slate-500">
                 {lang === 'vi' ? 'Lộ trình 2 chiều' : 'Active Roadmaps'}
               </p>
-              <p className="font-mono text-2xl font-bold text-[#0B192C] mt-1 tabular-nums">
+              <p className="font-mono text-2xl font-bold text-[#0F2D52] mt-1 tabular-nums">
                 {roadmaps.length}
               </p>
               <p className="font-mono text-[11px] text-slate-500 mt-1 tabular-nums">
@@ -1989,7 +1989,7 @@ export function OperationsPortal({
               <p className="text-xs text-slate-500">
                 {lang === 'vi' ? 'Hồ sơ tiếp nhận' : 'Admissions Pipeline'}
               </p>
-              <p className="font-mono text-2xl font-bold text-[#0B192C] mt-1 tabular-nums">
+              <p className="font-mono text-2xl font-bold text-[#0F2D52] mt-1 tabular-nums">
                 {enrollments.length}
               </p>
               <p className="font-mono text-[11px] text-emerald-700 mt-1 tabular-nums">
@@ -2001,13 +2001,13 @@ export function OperationsPortal({
             <button
               type="button"
               onClick={() => setActiveTab('sla')}
-              className="bg-white border border-slate-200 hover:border-[#0B192C] rounded-xl p-4 text-left transition-colors cursor-pointer"
+              className="bg-white border border-slate-200 hover:border-[#0F2D52] rounded-xl p-4 text-left transition-colors cursor-pointer"
             >
               <p className="text-xs text-slate-500 flex items-center justify-between gap-2">
                 <span>{lang === 'vi' ? 'SLA Đề xuất cải tiến' : 'Proposal SLA Monitor'}</span>
                 <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
               </p>
-              <p className="font-mono text-2xl font-bold text-[#0B192C] mt-1 tabular-nums">
+              <p className="font-mono text-2xl font-bold text-[#0F2D52] mt-1 tabular-nums">
                 {proposals.length}
               </p>
               <p
@@ -2037,7 +2037,7 @@ export function OperationsPortal({
               <p className="text-xs text-slate-500">
                 {lang === 'vi' ? 'Bản ghi kiểm toán' : 'Audit Log Entries'}
               </p>
-              <p className="font-mono text-2xl font-bold text-[#0B192C] mt-1 tabular-nums">
+              <p className="font-mono text-2xl font-bold text-[#0F2D52] mt-1 tabular-nums">
                 {auditLogs.length}
               </p>
               <p className="font-mono text-[11px] text-slate-500 mt-1">
@@ -2054,7 +2054,7 @@ export function OperationsPortal({
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                 <div>
                   <p className="font-mono text-xs text-[#C8102E] font-semibold">01 / ROADMAPS</p>
-                  <h2 className="text-xl font-bold text-[#0B192C]">
+                  <h2 className="text-xl font-bold text-[#0F2D52]">
                     {lang === 'vi'
                       ? 'Lộ trình học tập minh bạch & Tương tác 2 chiều'
                       : 'Transparent 2-Way Learning Roadmaps'}
@@ -2069,7 +2069,7 @@ export function OperationsPortal({
 
               {roadmaps.length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3">
-                  <p className="text-sm font-semibold text-[#0B192C]">
+                  <p className="text-sm font-semibold text-[#0F2D52]">
                     {lang === 'vi'
                       ? 'Chưa có lộ trình học tập nào được liên kết với tài khoản này.'
                       : 'No learning roadmaps linked to this account yet.'}
@@ -2096,8 +2096,8 @@ export function OperationsPortal({
                           onClick={() => setSelectedRoadmapId(rm.id)}
                           className={`w-full text-left p-4 rounded-xl border transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[#0B192C] text-white border-[#0B192C]'
-                              : 'bg-white text-[#0B192C] border-slate-200 hover:border-slate-400'
+                              ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                              : 'bg-white text-[#0F2D52] border-slate-200 hover:border-slate-400'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -2141,12 +2141,12 @@ export function OperationsPortal({
                             <p className="font-mono text-xs text-slate-500">
                               {activeRoadmap.grade} · {activeRoadmap.courseTitle}
                             </p>
-                            <h3 className="text-lg font-bold text-[#0B192C] mt-0.5">
+                            <h3 className="text-lg font-bold text-[#0F2D52] mt-0.5">
                               {activeRoadmap.studentName}
                             </h3>
                             <p className="text-xs text-slate-600 mt-1">
-                              GV: <span className="font-semibold text-[#0B192C]">{activeRoadmap.teacherName}</span> · PH:{' '}
-                              <span className="font-semibold text-[#0B192C]">{activeRoadmap.parentName}</span>
+                              GV: <span className="font-semibold text-[#0F2D52]">{activeRoadmap.teacherName}</span> · PH:{' '}
+                              <span className="font-semibold text-[#0F2D52]">{activeRoadmap.parentName}</span>
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
@@ -2177,7 +2177,7 @@ export function OperationsPortal({
                         <div className="grid grid-cols-3 gap-3">
                           <div className="p-3 rounded-lg bg-[#F8FAFC] border border-slate-200">
                             <p className="text-[11px] text-slate-500">Tuần hiện tại</p>
-                            <p className="font-mono text-lg font-bold text-[#0B192C] tabular-nums">
+                            <p className="font-mono text-lg font-bold text-[#0F2D52] tabular-nums">
                               Tuần {activeRoadmap.currentWeek}
                             </p>
                           </div>
@@ -2189,7 +2189,7 @@ export function OperationsPortal({
                           </div>
                           <div className="p-3 rounded-lg bg-[#F8FAFC] border border-slate-200">
                             <p className="text-[11px] text-slate-500">Hoàn thành mốc</p>
-                            <p className="font-mono text-lg font-bold text-[#0B192C] tabular-nums">
+                            <p className="font-mono text-lg font-bold text-[#0F2D52] tabular-nums">
                               {activeRoadmap.completionRate}%
                             </p>
                           </div>
@@ -2198,14 +2198,14 @@ export function OperationsPortal({
                         {/* Milestones List */}
                         <div className="space-y-3">
                           <div className="flex items-center justify-between gap-2">
-                            <h4 className="text-sm font-bold text-[#0B192C]">
+                            <h4 className="text-sm font-bold text-[#0F2D52]">
                               {lang === 'vi' ? 'Các mốc năng lực theo tuần' : 'Weekly Mastery Milestones'}
                             </h4>
                             {(effectiveRole === 'teacher' || effectiveRole === 'admin') && (
                               <button
                                 type="button"
                                 onClick={() => setShowAddMilestone((v) => !v)}
-                                className="px-3 py-1.5 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] inline-flex items-center gap-1 cursor-pointer"
+                                className="px-3 py-1.5 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>Thêm mốc tuần</span>
@@ -2251,7 +2251,7 @@ export function OperationsPortal({
                                 <button
                                   type="submit"
                                   disabled={busyAction === 'add-ms'}
-                                  className="px-4 py-1.5 rounded-lg bg-[#0B192C] text-white text-xs font-semibold cursor-pointer"
+                                  className="px-4 py-1.5 rounded-lg bg-[#0F2D52] text-white text-xs font-semibold cursor-pointer"
                                 >
                                   Lưu mốc tuần
                                 </button>
@@ -2269,11 +2269,11 @@ export function OperationsPortal({
                                   <span className="font-mono text-xs font-semibold text-[#C8102E] tabular-nums">
                                     W{ms.week}
                                   </span>
-                                  <h5 className="text-sm font-bold text-[#0B192C]">{ms.title}</h5>
+                                  <h5 className="text-sm font-bold text-[#0F2D52]">{ms.title}</h5>
                                 </div>
                                 <div className="flex items-center gap-2">
                                   {ms.score > 0 && (
-                                    <span className="font-mono text-xs font-semibold text-[#0B192C] tabular-nums">
+                                    <span className="font-mono text-xs font-semibold text-[#0F2D52] tabular-nums">
                                       {ms.score}/100
                                     </span>
                                   )}
@@ -2296,13 +2296,13 @@ export function OperationsPortal({
                               </div>
 
                               <p className="text-xs text-slate-600">
-                                <span className="font-semibold text-[#0B192C]">Mục tiêu:</span> {ms.objective}
+                                <span className="font-semibold text-[#0F2D52]">Mục tiêu:</span> {ms.objective}
                               </p>
                               <p className="text-xs text-slate-600">
-                                <span className="font-semibold text-[#0B192C]">Bài tập:</span> {ms.assignmentTask}
+                                <span className="font-semibold text-[#0F2D52]">Bài tập:</span> {ms.assignmentTask}
                               </p>
                               {ms.teacherFeedback && (
-                                <p className="text-xs text-[#0B192C] bg-white border border-slate-200 rounded p-2.5">
+                                <p className="text-xs text-[#0F2D52] bg-white border border-slate-200 rounded p-2.5">
                                   <span className="font-semibold">Nhận xét Giáo viên:</span> {ms.teacherFeedback}
                                 </p>
                               )}
@@ -2315,7 +2315,7 @@ export function OperationsPortal({
                                       type="button"
                                       disabled={busyAction === `ms-${ms.id}`}
                                       onClick={() => handleStudentSubmitMilestone(activeRoadmap, ms.id)}
-                                      className="px-3 py-1.5 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold cursor-pointer"
+                                      className="px-3 py-1.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold cursor-pointer"
                                     >
                                       Học sinh đánh dấu đã nộp bài
                                     </button>
@@ -2331,7 +2331,7 @@ export function OperationsPortal({
                                       setReviewFeedbackDraft(ms.teacherFeedback);
                                       setReviewScoreDraft(ms.score || 85);
                                     }}
-                                    className="px-3 py-1.5 rounded-lg border border-slate-300 hover:border-[#0B192C] bg-white text-xs font-semibold text-[#0B192C] cursor-pointer"
+                                    className="px-3 py-1.5 rounded-lg border border-slate-300 hover:border-[#0F2D52] bg-white text-xs font-semibold text-[#0F2D52] cursor-pointer"
                                   >
                                     GV Chấm & Nhận xét
                                   </button>
@@ -2341,7 +2341,7 @@ export function OperationsPortal({
                               {reviewingMilestoneId === ms.id && (
                                 <div className="p-3 rounded-lg bg-white border border-slate-300 space-y-2.5">
                                   <div className="flex items-center gap-3">
-                                    <label className="text-xs font-semibold text-[#0B192C] whitespace-nowrap">
+                                    <label className="text-xs font-semibold text-[#0F2D52] whitespace-nowrap">
                                       Điểm tư duy (0–100):
                                     </label>
                                     <input
@@ -2387,7 +2387,7 @@ export function OperationsPortal({
                       {/* 2-Way Check-in & Parent Sign-off Panel */}
                       <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200">
-                          <h4 className="text-sm font-bold text-[#0B192C] flex items-center gap-2">
+                          <h4 className="text-sm font-bold text-[#0F2D52] flex items-center gap-2">
                             <MessageSquare className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
                             <span>Trao đổi 2 chiều (Giáo viên ↔ Học sinh ↔ Phụ huynh)</span>
                           </h4>
@@ -2411,7 +2411,7 @@ export function OperationsPortal({
                               className="p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 text-xs space-y-1"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-[#0B192C]">
+                                <span className="font-semibold text-[#0F2D52]">
                                   {chk.authorName}{' '}
                                   <span className="font-mono text-[11px] font-normal text-slate-500">
                                     · {roleLabelMap[chk.authorRole]}
@@ -2433,13 +2433,13 @@ export function OperationsPortal({
                             value={checkinDraft}
                             onChange={(e) => setCheckinDraft(e.target.value)}
                             placeholder={`Gửi trao đổi với tư cách ${roleLabelMap[effectiveRole]}...`}
-                            className="flex-1 h-10 px-3 rounded-lg border border-slate-300 text-xs focus:border-[#0B192C] focus:outline-none"
+                            className="flex-1 h-10 px-3 rounded-lg border border-slate-300 text-xs focus:border-[#0F2D52] focus:outline-none"
                           />
                           <button
                             type="button"
                             disabled={busyAction === 'post-checkin' || checkinDraft.trim().length < 2}
                             onClick={() => handlePostRoadmapCheckin(false)}
-                            className="h-10 px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                            className="h-10 px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Send className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Gửi</span>
@@ -2461,7 +2461,7 @@ export function OperationsPortal({
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                 <div>
                   <p className="font-mono text-xs text-[#C8102E] font-semibold">02 / ADMISSIONS</p>
-                  <h2 className="text-xl font-bold text-[#0B192C]">
+                  <h2 className="text-xl font-bold text-[#0F2D52]">
                     {lang === 'vi'
                       ? 'Tiếp nhận Đăng ký & Chuyển đổi Lộ trình'
                       : 'Admissions & Roadmap Conversion Pipeline'}
@@ -2483,7 +2483,7 @@ export function OperationsPortal({
                   className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
                 >
                   <div>
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                       Họ tên Học sinh *
                     </label>
                     <input
@@ -2496,7 +2496,7 @@ export function OperationsPortal({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">Khối lớp</label>
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">Khối lớp</label>
                     <select
                       value={enrGrade}
                       onChange={(e) => setEnrGrade(e.target.value)}
@@ -2512,7 +2512,7 @@ export function OperationsPortal({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                       Chương trình
                     </label>
                     <select
@@ -2528,7 +2528,7 @@ export function OperationsPortal({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                       SĐT / Zalo (che bớt số)
                     </label>
                     <input
@@ -2540,7 +2540,7 @@ export function OperationsPortal({
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                       Ghi chú nhu cầu đánh giá
                     </label>
                     <input
@@ -2562,7 +2562,7 @@ export function OperationsPortal({
                     <button
                       type="submit"
                       disabled={busyAction === 'create-enr'}
-                      className="h-10 px-5 rounded-lg bg-[#0B192C] text-white text-xs font-semibold cursor-pointer"
+                      className="h-10 px-5 rounded-lg bg-[#0F2D52] text-white text-xs font-semibold cursor-pointer"
                     >
                       Lưu hồ sơ & Ghi Audit Log
                     </button>
@@ -2598,13 +2598,13 @@ export function OperationsPortal({
                               {enr.ticketCode}
                             </td>
                             <td className="py-3.5 px-4">
-                              <p className="font-semibold text-[#0B192C]">{enr.studentName}</p>
+                              <p className="font-semibold text-[#0F2D52]">{enr.studentName}</p>
                               <p className="text-[11px] text-slate-500">
                                 {enr.grade} · {enr.phoneMasked}
                               </p>
                             </td>
                             <td className="py-3.5 px-4 max-w-[220px]">
-                              <p className="font-medium text-[#0B192C] truncate">{enr.packageTitle}</p>
+                              <p className="font-medium text-[#0F2D52] truncate">{enr.packageTitle}</p>
                               {enr.note && (
                                 <p className="text-[11px] text-slate-500 truncate mt-0.5">{enr.note}</p>
                               )}
@@ -2613,7 +2613,7 @@ export function OperationsPortal({
                               {enr.assignedTeacherName || 'Giáo vụ Tuyển sinh'}
                             </td>
                             <td className="py-3.5 px-4 whitespace-nowrap">
-                              <span className="px-2 py-0.5 rounded border border-slate-300 bg-white font-mono text-[11px] text-[#0B192C]">
+                              <span className="px-2 py-0.5 rounded border border-slate-300 bg-white font-mono text-[11px] text-[#0F2D52]">
                                 {ENROLLMENT_STATUS_LABELS[enr.status].vi}
                               </span>
                             </td>
@@ -2631,7 +2631,7 @@ export function OperationsPortal({
                                     type="button"
                                     disabled={busyAction === `enr-${enr.id}`}
                                     onClick={() => handleAdvanceEnrollment(enr, 'confirmed')}
-                                    className="px-2.5 py-1 rounded border border-slate-300 hover:border-[#0B192C] text-[11px] font-semibold cursor-pointer"
+                                    className="px-2.5 py-1 rounded border border-slate-300 hover:border-[#0F2D52] text-[11px] font-semibold cursor-pointer"
                                   >
                                     Xác nhận lịch
                                   </button>
@@ -2641,7 +2641,7 @@ export function OperationsPortal({
                                     type="button"
                                     disabled={busyAction === `enr-${enr.id}`}
                                     onClick={() => handleAdvanceEnrollment(enr, 'assessing')}
-                                    className="px-2.5 py-1 rounded border border-slate-300 hover:border-[#0B192C] text-[11px] font-semibold cursor-pointer"
+                                    className="px-2.5 py-1 rounded border border-slate-300 hover:border-[#0F2D52] text-[11px] font-semibold cursor-pointer"
                                   >
                                     Đánh giá 1-1
                                   </button>
@@ -2651,7 +2651,7 @@ export function OperationsPortal({
                                     type="button"
                                     disabled={busyAction === `conv-${enr.id}`}
                                     onClick={() => handleConvertEnrollment(enr)}
-                                    className="px-2.5 py-1 rounded bg-[#0B192C] hover:bg-[#132844] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    className="px-2.5 py-1 rounded bg-[#0F2D52] hover:bg-[#163B6B] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     <span>Nhập học → Lộ trình</span>
                                     <ArrowRight className="w-3 h-3" aria-hidden="true" />
@@ -2688,7 +2688,7 @@ export function OperationsPortal({
             <section className="space-y-6">
               <div>
                 <p className="font-mono text-xs text-[#C8102E] font-semibold">03 / KNOWLEDGE HUB</p>
-                <h2 className="text-xl font-bold text-[#0B192C]">
+                <h2 className="text-xl font-bold text-[#0F2D52]">
                   {lang === 'vi'
                     ? 'Kho Thông tin & Phân luồng Đề xuất Cải tiến (5 Vai Trò)'
                     : 'Central Knowledge Hub & AI Proposal Routing'}
@@ -2742,14 +2742,14 @@ export function OperationsPortal({
                 className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
-                  <h3 className="text-sm font-bold text-[#0B192C]">
+                  <h3 className="text-sm font-bold text-[#0F2D52]">
                     Gửi đề xuất mới (Vai trò hiện tại: {roleLabelMap[effectiveRole]})
                   </h3>
                   <button
                     type="button"
                     disabled={triaging}
                     onClick={handleAiTriage}
-                    className="min-h-[36px] px-3.5 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    className="min-h-[36px] px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                   >
                     {triaging ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -2763,7 +2763,7 @@ export function OperationsPortal({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-7 space-y-3">
                     <div>
-                      <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                      <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                         Tiêu đề đề xuất *
                       </label>
                       <input
@@ -2773,11 +2773,11 @@ export function OperationsPortal({
                         value={propTitle}
                         onChange={(e) => setPropTitle(e.target.value)}
                         placeholder="VD: Bổ sung chế độ luyện đề bấm giờ 15 phút trên Gia sư AI 24/7"
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs focus:border-[#0B192C] focus:outline-none"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs focus:border-[#0F2D52] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                      <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                         Mô tả vấn đề & Lợi ích kỳ vọng *
                       </label>
                       <textarea
@@ -2787,7 +2787,7 @@ export function OperationsPortal({
                         value={propDesc}
                         onChange={(e) => setPropDesc(e.target.value)}
                         placeholder="Nêu rõ tình huống gặp phải và đề xuất cải thiện cho webapp hoặc quy trình dạy học..."
-                        className="w-full p-3 rounded-lg border border-slate-300 text-xs focus:border-[#0B192C] focus:outline-none resize-none"
+                        className="w-full p-3 rounded-lg border border-slate-300 text-xs focus:border-[#0F2D52] focus:outline-none resize-none"
                       />
                     </div>
                   </div>
@@ -2847,7 +2847,7 @@ export function OperationsPortal({
 
                     {aiTriagePreview && (
                       <div className="p-2.5 rounded bg-white border border-slate-200 text-[11px] space-y-1">
-                        <p className="font-semibold text-[#0B192C]">
+                        <p className="font-semibold text-[#0F2D52]">
                           AI đề xuất: {aiTriagePreview.priority} · SLA {aiTriagePreview.slaHours}h
                         </p>
                         <p className="text-slate-600 leading-relaxed">{aiTriagePreview.aiRationale}</p>
@@ -2934,7 +2934,7 @@ export function OperationsPortal({
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
                               <span className="font-bold text-[#C8102E]">{prop.proposalCode}</span>
-                              <span className="px-1.5 py-0.5 rounded border border-slate-300 bg-[#F8FAFC] font-bold text-[#0B192C]">
+                              <span className="px-1.5 py-0.5 rounded border border-slate-300 bg-[#F8FAFC] font-bold text-[#0F2D52]">
                                 {prop.priority}
                               </span>
                               <span className="text-slate-500">
@@ -2945,7 +2945,7 @@ export function OperationsPortal({
                                 Gửi bởi {prop.submitterName} ({roleLabelMap[prop.submitterRole]})
                               </span>
                             </div>
-                            <h3 className="text-base font-bold text-[#0B192C]">{prop.title}</h3>
+                            <h3 className="text-base font-bold text-[#0F2D52]">{prop.title}</h3>
                             <p className="text-xs text-slate-600 leading-relaxed">{prop.description}</p>
                           </div>
 
@@ -2955,7 +2955,7 @@ export function OperationsPortal({
                               isClosed={isClosed}
                               lang={lang}
                             />
-                            <span className="px-2 py-0.5 rounded border border-slate-200 bg-[#F8FAFC] text-[11px] font-mono text-[#0B192C]">
+                            <span className="px-2 py-0.5 rounded border border-slate-200 bg-[#F8FAFC] text-[11px] font-mono text-[#0F2D52]">
                               {PROPOSAL_STATUS_LABELS[prop.status].vi}
                             </span>
                           </div>
@@ -2964,7 +2964,7 @@ export function OperationsPortal({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 text-xs">
                           <div>
                             <p className="text-[11px] text-slate-500">Phân luồng trách nhiệm</p>
-                            <p className="font-semibold text-[#0B192C] mt-0.5">
+                            <p className="font-semibold text-[#0F2D52] mt-0.5">
                               {prop.assigneeName} ({OWNER_ROLE_LABELS[prop.ownerRole].vi})
                             </p>
                           </div>
@@ -3005,7 +3005,7 @@ export function OperationsPortal({
                                   type="button"
                                   disabled={busyAction === `prop-${prop.id}-progress`}
                                   onClick={() => handleProposalAction(prop, 'progress')}
-                                  className="h-9 px-3 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold cursor-pointer"
+                                  className="h-9 px-3 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-xs font-semibold cursor-pointer"
                                 >
                                   Nhận xử lý
                                 </button>
@@ -3014,7 +3014,7 @@ export function OperationsPortal({
                                 type="button"
                                 disabled={busyAction === `prop-${prop.id}-resolve`}
                                 onClick={() => handleProposalAction(prop, 'resolve')}
-                                className="h-9 px-3.5 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold cursor-pointer"
+                                className="h-9 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold cursor-pointer"
                               >
                                 Hoàn tất xử lý
                               </button>
@@ -3069,7 +3069,7 @@ export function OperationsPortal({
                         <div className="pt-2 border-t border-slate-100 space-y-2">
                           {prop.comments.map((cmt) => (
                             <div key={cmt.id} className="text-xs text-slate-700 bg-[#F8FAFC] px-3 py-2 rounded border border-slate-200">
-                              <span className="font-semibold text-[#0B192C]">{cmt.authorName}</span>{' '}
+                              <span className="font-semibold text-[#0F2D52]">{cmt.authorName}</span>{' '}
                               <span className="font-mono text-[10px] text-slate-500">
                                 ({roleLabelMap[cmt.authorRole]} · {formatShortDateTime(cmt.createdAtIso)}):
                               </span>{' '}
@@ -3094,7 +3094,7 @@ export function OperationsPortal({
                                   !(commentDrafts[prop.id] || '').trim()
                                 }
                                 onClick={() => handleProposalAction(prop, 'comment')}
-                                className="h-9 px-3 rounded-lg border border-slate-300 hover:border-[#0B192C] disabled:opacity-40 text-xs font-semibold cursor-pointer"
+                                className="h-9 px-3 rounded-lg border border-slate-300 hover:border-[#0F2D52] disabled:opacity-40 text-xs font-semibold cursor-pointer"
                               >
                                 Gửi trao đổi
                               </button>
@@ -3162,7 +3162,7 @@ export function OperationsPortal({
                       ? 'Tổng hợp trách nhiệm theo vai trò & Phân tích AI'
                       : 'Role Accountability & AI Synthesis'}
                   </p>
-                  <h2 className="text-xl font-bold text-[#0B192C]">
+                  <h2 className="text-xl font-bold text-[#0F2D52]">
                     {lang === 'vi'
                       ? 'Báo cáo Trách nhiệm Cá nhân & Cảnh báo Trễ hạn SLA'
                       : 'Individual Accountability Scorecard & SLA Alerts'}
@@ -3172,7 +3172,7 @@ export function OperationsPortal({
                   type="button"
                   disabled={loadingInsights}
                   onClick={handleRunProcessInsights}
-                  className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer self-start"
+                  className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer self-start"
                 >
                   {loadingInsights ? (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -3186,7 +3186,7 @@ export function OperationsPortal({
               {/* SLA Alerts Escalation Queue */}
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
-                  <h3 className="text-sm font-bold text-[#0B192C] flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-[#0F2D52] flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
                     <span>Hàng đợi Cảnh báo SLA (Quá hạn & Sắp đến hạn ≤6h)</span>
                   </h3>
@@ -3209,7 +3209,7 @@ export function OperationsPortal({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="font-mono font-bold text-[#C8102E]">{alert.code}</span>
-                            <span className="font-semibold text-[#0B192C] truncate">{alert.title}</span>
+                            <span className="font-semibold text-[#0F2D52] truncate">{alert.title}</span>
                           </div>
                           <p className="text-[11px] text-slate-500 mt-0.5">
                             Người chịu trách nhiệm: <span className="font-semibold text-slate-700">{alert.owner}</span>
@@ -3220,7 +3220,7 @@ export function OperationsPortal({
                           <button
                             type="button"
                             onClick={() => setActiveTab(alert.sourceTab)}
-                            className="px-2.5 py-1 rounded border border-slate-300 hover:border-[#0B192C] text-[11px] font-semibold cursor-pointer"
+                            className="px-2.5 py-1 rounded border border-slate-300 hover:border-[#0F2D52] text-[11px] font-semibold cursor-pointer"
                           >
                             Mở xử lý
                           </button>
@@ -3234,7 +3234,7 @@ export function OperationsPortal({
               {/* Accountability Scorecard Table */}
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200">
-                  <h3 className="text-sm font-bold text-[#0B192C]">
+                  <h3 className="text-sm font-bold text-[#0F2D52]">
                     Bảng Báo cáo Trách nhiệm theo Cá nhân & Vai trò
                   </h3>
                 </div>
@@ -3262,7 +3262,7 @@ export function OperationsPortal({
                       ) : (
                         scorecards.map((row) => (
                           <tr key={row.key} className="hover:bg-[#F8FAFC]">
-                            <td className="py-3 px-4 font-sans font-semibold text-[#0B192C]">
+                            <td className="py-3 px-4 font-sans font-semibold text-[#0F2D52]">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3298,7 +3298,7 @@ export function OperationsPortal({
                             <td className="py-3 px-4 text-right font-semibold text-[#C8102E]">
                               {row.overdueCount}
                             </td>
-                            <td className="py-3 px-4 text-right text-[#0B192C]">
+                            <td className="py-3 px-4 text-right text-[#0F2D52]">
                               {row.avgSatisfaction !== null ? `${row.avgSatisfaction}/5 ★` : '—'}
                             </td>
                           </tr>
@@ -3316,7 +3316,7 @@ export function OperationsPortal({
                     <p className="font-mono text-xs text-[#C8102E] font-semibold">
                       AI PROCESS IMPROVEMENT SYNTHESIS
                     </p>
-                    <h3 className="text-base font-bold text-[#0B192C] mt-1">
+                    <h3 className="text-base font-bold text-[#0F2D52] mt-1">
                       Báo cáo Đề xuất Nâng cao Quy trình & Chất lượng Dạy học
                     </h3>
                     <p className="text-sm text-slate-700 mt-2 leading-relaxed">
@@ -3326,12 +3326,12 @@ export function OperationsPortal({
 
                   {processInsights.bottlenecks.length > 0 && (
                     <div className="space-y-2.5">
-                      <h4 className="text-xs font-bold text-[#0B192C]">Điểm nghẽn quy trình phát hiện</h4>
+                      <h4 className="text-xs font-bold text-[#0F2D52]">Điểm nghẽn quy trình phát hiện</h4>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {processInsights.bottlenecks.map((bn, i) => (
                           <div key={i} className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 text-xs space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-[#0B192C]">{bn.area}</span>
+                              <span className="font-bold text-[#0F2D52]">{bn.area}</span>
                               <span
                                 className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
                                   bn.severity === 'high'
@@ -3345,7 +3345,7 @@ export function OperationsPortal({
                               </span>
                             </div>
                             <p className="text-slate-600">{bn.evidence}</p>
-                            <p className="text-[#0B192C] font-medium">Khuyến nghị: {bn.recommendedAction}</p>
+                            <p className="text-[#0F2D52] font-medium">Khuyến nghị: {bn.recommendedAction}</p>
                           </div>
                         ))}
                       </div>
@@ -3354,7 +3354,7 @@ export function OperationsPortal({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
                     <div className="p-4 rounded-lg border border-slate-200 bg-[#F8FAFC] space-y-2">
-                      <h4 className="text-xs font-bold text-[#0B192C]">Ưu tiên cải tiến Webapp</h4>
+                      <h4 className="text-xs font-bold text-[#0F2D52]">Ưu tiên cải tiến Webapp</h4>
                       <ul className="space-y-1.5 text-xs text-slate-700 list-disc pl-4">
                         {processInsights.webappImprovements.map((item, idx) => (
                           <li key={idx}>{item}</li>
@@ -3362,7 +3362,7 @@ export function OperationsPortal({
                       </ul>
                     </div>
                     <div className="p-4 rounded-lg border border-slate-200 bg-[#F8FAFC] space-y-2">
-                      <h4 className="text-xs font-bold text-[#0B192C]">Ưu tiên cải tiến Dạy học & Sư phạm</h4>
+                      <h4 className="text-xs font-bold text-[#0F2D52]">Ưu tiên cải tiến Dạy học & Sư phạm</h4>
                       <ul className="space-y-1.5 text-xs text-slate-700 list-disc pl-4">
                         {processInsights.teachingImprovements.map((item, idx) => (
                           <li key={idx}>{item}</li>
@@ -3383,7 +3383,7 @@ export function OperationsPortal({
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                 <div>
                   <p className="font-mono text-xs text-[#C8102E] font-semibold">05 / AUDIT LOG</p>
-                  <h2 className="text-xl font-bold text-[#0B192C]">
+                  <h2 className="text-xl font-bold text-[#0F2D52]">
                     {lang === 'vi'
                       ? 'Nhật ký Kiểm tra Quy trình Bất biến'
                       : 'Immutable Process Audit Trail'}
@@ -3440,19 +3440,19 @@ export function OperationsPortal({
                               {formatShortDateTime(log.createdAtIso)}
                             </td>
                             <td className="py-3 px-4 whitespace-nowrap">
-                              <p className="font-semibold text-[#0B192C]">{log.actorName}</p>
+                              <p className="font-semibold text-[#0F2D52]">{log.actorName}</p>
                               <p className="font-mono text-[10px] text-slate-500">
                                 {roleLabelMap[log.actorRole]}
                               </p>
                             </td>
-                            <td className="py-3 px-4 font-mono text-[11px] text-[#0B192C] whitespace-nowrap">
+                            <td className="py-3 px-4 font-mono text-[11px] text-[#0F2D52] whitespace-nowrap">
                               {log.actionType}
                             </td>
                             <td className="py-3 px-4 text-slate-700 max-w-md">{log.summary}</td>
                             <td className="py-3 px-4 font-mono text-[11px] whitespace-nowrap">
                               <span className="text-slate-400">{log.previousState || '—'}</span>
                               <span className="mx-1.5 text-slate-400">→</span>
-                              <span className="font-semibold text-[#0B192C]">{log.nextState}</span>
+                              <span className="font-semibold text-[#0F2D52]">{log.nextState}</span>
                             </td>
                           </tr>
                         ))
@@ -3471,7 +3471,7 @@ export function OperationsPortal({
             <section className="space-y-4">
               <div>
                 <p className="font-mono text-xs text-[#C8102E] font-semibold">06 / ACCESS CONTROL</p>
-                <h2 className="text-xl font-bold text-[#0B192C]">
+                <h2 className="text-xl font-bold text-[#0F2D52]">
                   Quản lý & Phân quyền 5 Vai Trò
                 </h2>
                 <p className="text-xs text-slate-600 mt-1">
@@ -3493,7 +3493,7 @@ export function OperationsPortal({
                     <tbody className="divide-y divide-slate-200">
                       {usersList.map((u) => (
                         <tr key={u.uid} className="hover:bg-[#F8FAFC]">
-                          <td className="py-3 px-4 font-semibold text-[#0B192C]">{u.displayName}</td>
+                          <td className="py-3 px-4 font-semibold text-[#0F2D52]">{u.displayName}</td>
                           <td className="py-3 px-4 font-mono text-slate-600">{u.email}</td>
                           <td className="py-3 px-4">
                             <span className="px-2 py-0.5 rounded border border-slate-300 bg-[#F8FAFC] font-mono text-[11px]">

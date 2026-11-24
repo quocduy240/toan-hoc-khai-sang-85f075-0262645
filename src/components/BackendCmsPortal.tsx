@@ -1,0 +1,1359 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ShieldCheck,
+  Lock,
+  LogIn,
+  LogOut,
+  Save,
+  Plus,
+  Trash2,
+  Database,
+  CheckCircle2,
+  AlertTriangle,
+  Sparkles,
+  BookOpen,
+  Users,
+  FileText,
+  HelpCircle,
+  Search,
+  Megaphone,
+  Layers,
+  Loader2,
+  Crown,
+  UserCog,
+} from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase';
+import type { CmsArticle, CmsCourse, CmsData, CmsFaculty, CmsFaq, Lang } from '../types/app';
+import type { AuditLogRecord, OpsRole, UserProfileRecord } from '../types/operations';
+import { BRAND_CONFIG, FALLBACK_CMS } from '../data/content';
+import {
+  OFFICIAL_ADMIN_EMAIL,
+  SUPER_ADMIN_EMAIL,
+  ensureUserProfile,
+  isBootstrappedAdminUser,
+  isSuperAdminUser,
+  saveSiteCmsAndAudit,
+  subscribeAuditLogs,
+  subscribeUsers,
+  updateUserRoleAndAudit,
+} from '../services/operationsService';
+
+interface BackendCmsPortalProps {
+  lang: Lang;
+  cms: CmsData;
+  onCmsUpdated: (next: CmsData) => void;
+  onBackToHome: () => void;
+  onOpenZpdClassroom: () => void;
+  onOpenOperationsPortal: () => void;
+}
+
+type BackendTab =
+  | 'brand'
+  | 'courses'
+  | 'faculty'
+  | 'articles'
+  | 'faqs'
+  | 'promo_seo'
+  | 'governance';
+
+export function BackendCmsPortal({
+  lang,
+  cms,
+  onCmsUpdated,
+  onBackToHome,
+  onOpenZpdClassroom,
+  onOpenOperationsPortal,
+}: BackendCmsPortalProps) {
+  const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
+  const [authReady, setAuthReady] = useState(false);
+  const [profile, setProfile] = useState<UserProfileRecord | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<BackendTab>('brand');
+  const [draft, setDraft] = useState<CmsData>(() => ({
+    ...FALLBACK_CMS,
+    ...cms,
+    faculty: cms.faculty && cms.faculty.length > 0 ? cms.faculty : FALLBACK_CMS.faculty || [],
+  }));
+  const [saving, setSaving] = useState(false);
+  const [saveBanner, setSaveBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Governance data (for SuperAdmin / Admin)
+  const [usersList, setUsersList] = useState<UserProfileRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+  const [busyRoleUid, setBusyRoleUid] = useState<string | null>(null);
+
+  const isSuperAdmin = isSuperAdminUser(authUser);
+  const isOfficialAdmin = isBootstrappedAdminUser(authUser) || profile?.role === 'admin';
+  const hasBackendAccess = isSuperAdmin || isOfficialAdmin;
+
+  useEffect(() => {
+    setDraft({
+      ...FALLBACK_CMS,
+      ...cms,
+      faculty: cms.faculty && cms.faculty.length > 0 ? cms.faculty : FALLBACK_CMS.faculty || [],
+    });
+  }, [cms]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setAuthUser(user);
+      if (user) {
+        try {
+          const p = await ensureUserProfile(user);
+          setProfile(p);
+        } catch (err) {
+          setAuthError(
+            err instanceof Error ? err.message : 'Không thể xác thực hồ sơ quản trị trên Firestore.'
+          );
+        }
+      } else {
+        setProfile(null);
+      }
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!authUser || !profile || !hasBackendAccess) return;
+    const unsubUsers = subscribeUsers(
+      profile.uid,
+      true,
+      (list) => setUsersList(list),
+      () => {}
+    );
+    const unsubLogs = subscribeAuditLogs(
+      profile.uid,
+      true,
+      (logs) => setAuditLogs(logs.slice(0, 20)),
+      () => {}
+    );
+    return () => {
+      unsubUsers();
+      unsubLogs();
+    };
+  }, [authUser, profile, hasBackendAccess]);
+
+  async function handleGoogleLogin() {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const user = result.user;
+      const p = await ensureUserProfile(user);
+      setProfile(p);
+      const allowed = isSuperAdminUser(user) || isBootstrappedAdminUser(user) || p.role === 'admin';
+      if (!allowed) {
+        setAuthError(
+          `Tài khoản ${user.email || ''} chưa được cấp quyền Quản trị Backend. Chỉ SuperAdmin (${SUPER_ADMIN_EMAIL}) hoặc Admin (${OFFICIAL_ADMIN_EMAIL}) mới có quyền xuất bản trực tiếp.`
+        );
+      } else {
+        setPreviewMode(false);
+      }
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Đăng nhập Google thất bại. Vui lòng thử lại.'
+      );
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleSignOut() {
+    await signOut(auth);
+    setProfile(null);
+    setPreviewMode(false);
+  }
+
+  async function handleSaveAll(customSummary?: string, overrideCms?: CmsData) {
+    const payload: CmsData = {
+      ...(overrideCms || draft),
+      updatedAt: new Date().toISOString(),
+    };
+    setSaving(true);
+    setSaveBanner(null);
+
+    try {
+      // 1. Sync to local Express runtime CMS API for instant server consistency
+      await fetch('/api/cms', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+
+      // 2. If signed in as verified SuperAdmin or Admin, persist permanently to Cloud Firestore + Audit Log
+      if (hasBackendAccess && profile) {
+        await saveSiteCmsAndAudit({
+          actor: profile,
+          cms: payload,
+          summary:
+            customSummary ||
+            `Cập nhật nội dung website chính thức ${payload.domain || BRAND_CONFIG.domain} qua TKS Backend CMS`,
+        });
+        onCmsUpdated(payload);
+        setSaveBanner({
+          type: 'ok',
+          text:
+            lang === 'vi'
+              ? 'Đã lưu vĩnh viễn lên Cloud Firestore & đồng bộ tức thì ra trang chính thức toankhaisang.app.'
+              : 'Published permanently to Cloud Firestore and synced live to toankhaisang.app.',
+        });
+      } else {
+        // Local preview mode update
+        onCmsUpdated(payload);
+        setSaveBanner({
+          type: 'ok',
+          text:
+            lang === 'vi'
+              ? 'Đã cập nhật trên phiên bản chạy thử cục bộ. Hãy đăng nhập SuperAdmin/Admin để lưu vĩnh viễn lên Cloud Firestore.'
+              : 'Applied to local preview session. Sign in as SuperAdmin/Admin to publish permanently to Cloud Firestore.',
+        });
+      }
+    } catch (err) {
+      setSaveBanner({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể lưu cấu hình CMS.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleResetMockdataPhase2() {
+    const freshMock: CmsData = {
+      ...FALLBACK_CMS,
+      updatedAt: new Date().toISOString(),
+    };
+    setDraft(freshMock);
+    await handleSaveAll(
+      'Khởi tạo & đồng bộ bộ Mockdata Chính thức TKS (Giai đoạn 2 · toankhaisang.app)',
+      freshMock
+    );
+  }
+
+  async function handleRoleUpdate(target: UserProfileRecord, nextRole: OpsRole) {
+    if (!profile || !isSuperAdmin) return;
+    setBusyRoleUid(target.uid);
+    try {
+      await updateUserRoleAndAudit({
+        actor: profile,
+        targetUser: target,
+        nextRole,
+        linkedStudentIds: target.linkedStudentIds || [],
+      });
+      setSaveBanner({
+        type: 'ok',
+        text: `Đã cập nhật vai trò của ${target.displayName} thành ${nextRole}.`,
+      });
+    } catch (err) {
+      setSaveBanner({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể cập nhật phân quyền.',
+      });
+    } finally {
+      setBusyRoleUid(null);
+    }
+  }
+
+  // Course CRUD helpers
+  function updateCourse(idx: number, patch: Partial<CmsCourse>) {
+    setDraft((prev) => ({
+      ...prev,
+      courses: prev.courses.map((c, i) => (i === idx ? { ...c, ...patch } : c)),
+    }));
+  }
+
+  function addCourse() {
+    const nextIdx = String(draft.courses.length + 1).padStart(2, '0');
+    const newCourse: CmsCourse = {
+      id: `course-${Date.now()}`,
+      index: nextIdx,
+      titleVi: 'Chương trình Tư duy Toán học Mới',
+      titleEn: 'New Mathematical Thinking Track',
+      gradeRange: 'Lớp 6 – 9',
+      classSize: 'Tối đa 6 HS',
+      tuitionVnd: '2.900.000₫',
+      billingUnitVi: '/ tháng (8 buổi)',
+      billingUnitEn: '/ month (8 sessions)',
+      summaryVi: 'Thiết kế theo phương pháp Vùng phát triển gần (ZPD) kết hợp lớp học đa bảng tương tác.',
+      summaryEn: 'Designed around Vygotsky’s ZPD framework with interactive multi-board classes.',
+      outcomesVi: ['Nắm vững bản chất tư duy', 'Tự giải quyết bài toán lạ theo giàn giáo ZPD'],
+      outcomesEn: ['Master conceptual foundations', 'Solve unfamiliar problems via ZPD scaffolding'],
+      featured: false,
+    };
+    setDraft((prev) => ({ ...prev, courses: [...prev.courses, newCourse] }));
+  }
+
+  function deleteCourse(idx: number) {
+    setDraft((prev) => ({
+      ...prev,
+      courses: prev.courses.filter((_, i) => i !== idx),
+    }));
+  }
+
+  // Faculty CRUD helpers
+  const facultyList: CmsFaculty[] = draft.faculty || [];
+
+  function updateFaculty(idx: number, patch: Partial<CmsFaculty>) {
+    setDraft((prev) => ({
+      ...prev,
+      faculty: (prev.faculty || []).map((f, i) => (i === idx ? { ...f, ...patch } : f)),
+    }));
+  }
+
+  function addFaculty() {
+    const next: CmsFaculty = {
+      id: `mentor-${Date.now()}`,
+      name: 'Thầy/Cô Chuyên môn TKS',
+      roleVi: 'Giáo viên Toán Tư duy ZPD',
+      roleEn: 'ZPD Mathematics Mentor',
+      credentialsVi: 'Cử nhân/Thạc sĩ Sư phạm Toán · Đào tạo đa cấp học',
+      credentialsEn: 'M.Sc. Mathematics Education · Cross-Grade Mentor',
+      focusVi: 'Số học, Đại số & Hình học trực quan',
+      focusEn: 'Arithmetic, Algebra & Visual Geometry',
+      philosophyVi: '“Khai sáng cho trẻ - Hạnh phúc của thầy.”',
+      philosophyEn: '“Enlightening the child — The joy of the teacher.”',
+    };
+    setDraft((prev) => ({ ...prev, faculty: [...(prev.faculty || []), next] }));
+  }
+
+  function deleteFaculty(idx: number) {
+    setDraft((prev) => ({
+      ...prev,
+      faculty: (prev.faculty || []).filter((_, i) => i !== idx),
+    }));
+  }
+
+  // Article CRUD helpers
+  function updateArticle(idx: number, patch: Partial<CmsArticle>) {
+    setDraft((prev) => ({
+      ...prev,
+      articles: prev.articles.map((a, i) => (i === idx ? { ...a, ...patch } : a)),
+    }));
+  }
+
+  function addArticle() {
+    const next: CmsArticle = {
+      id: `art-${Date.now()}`,
+      slug: `bai-viet-tks-${Date.now()}`,
+      categoryVi: 'Phương pháp ZPD',
+      categoryEn: 'ZPD Pedagogy',
+      titleVi: 'Ứng dụng Vùng phát triển gần (ZPD) trong lớp học Toán đa bảng TKS',
+      titleEn: 'Applying ZPD in TKS Multi-Board Mathematics Classes',
+      excerptVi:
+        'Cách đặt bài toán vừa tầm với sự nâng đỡ đúng lúc giúp học sinh tự khai sáng tư duy Toán học.',
+      excerptEn: 'How calibrated ZPD scaffolding helps students unlock independent math thinking.',
+      bodyVi: [
+        'Triết lý của Toán Học Khai Sáng (TKS) là "Khai sáng cho trẻ - Hạnh phúc của thầy". Mọi giờ học đều tập trung vào Vùng phát triển gần (ZPD) của từng học sinh.',
+        'Nhờ lớp học đa bảng tương tác, một giáo viên đa năng có thể điều phối đồng thời 3–4 bảng lớp và gom tách nhóm xuyên cấp bất kỳ lúc nào.',
+      ],
+      bodyEn: [
+        'TKS operates on the philosophy "Enlightening the child — The joy of the teacher", focusing every session inside each student’s Zone of Proximal Development.',
+        'Through interactive multi-board classrooms, one mentor seamlessly orchestrates 3–4 grade boards and cross-grade bridges.',
+      ],
+      readMinutes: 5,
+      publishedDate: new Date().toISOString().slice(0, 10),
+      source: 'editorial',
+    };
+    setDraft((prev) => ({ ...prev, articles: [next, ...prev.articles] }));
+  }
+
+  function deleteArticle(idx: number) {
+    setDraft((prev) => ({
+      ...prev,
+      articles: prev.articles.filter((_, i) => i !== idx),
+    }));
+  }
+
+  // FAQ CRUD helpers
+  function updateFaq(idx: number, patch: Partial<CmsFaq>) {
+    setDraft((prev) => ({
+      ...prev,
+      faqs: prev.faqs.map((f, i) => (i === idx ? { ...f, ...patch } : f)),
+    }));
+  }
+
+  function addFaq() {
+    const next: CmsFaq = {
+      id: `faq-${Date.now()}`,
+      questionVi: 'Câu hỏi mới của phụ huynh về chương trình TKS?',
+      questionEn: 'New parent question about TKS programs?',
+      answerVi: 'Nhập nội dung giải đáp chuẩn sư phạm tại đây.',
+      answerEn: 'Enter clear pedagogical answer here.',
+    };
+    setDraft((prev) => ({ ...prev, faqs: [...prev.faqs, next] }));
+  }
+
+  function deleteFaq(idx: number) {
+    setDraft((prev) => ({
+      ...prev,
+      faqs: prev.faqs.filter((_, i) => i !== idx),
+    }));
+  }
+
+  // =========================================================================
+  // LOGIN GATE (when not authenticated as SuperAdmin/Admin and not in Preview)
+  // =========================================================================
+  if (!hasBackendAccess && !previewMode) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
+        <header className="bg-white border-b border-slate-200">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-[#0F2D52] hover:text-[#C8102E] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Quay lại toankhaisang.app</span>
+            </button>
+            <span className="font-mono text-xs text-slate-500">
+              TKS Backend CMS · Giai đoạn 2
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
+          <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            {/* Left Authority Panel */}
+            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-7 sm:p-9 flex flex-col justify-between space-y-6">
+              <div>
+                <p className="font-mono text-xs font-semibold text-[#C8102E]">
+                  CỔNG QUẢN TRỊ BACKEND CMS CHÍNH THỨC · GIAI ĐOẠN 2
+                </p>
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F2D52] mt-2 leading-tight">
+                  Quản trị toàn bộ nền tảng Toán Học Khai Sáng (TKS)
+                </h1>
+                <p className="text-sm text-slate-600 mt-3 leading-relaxed">
+                  Tên miền chính thức <strong className="font-mono text-[#0F2D52]">toankhaisang.app</strong> ·
+                  Slogan: <strong>Trao Trí Thức - Gửi Yêu Thương</strong> · Triết lý:{' '}
+                  <strong>Khai sáng cho trẻ - Hạnh phúc của thầy.</strong>
+                </p>
+              </div>
+
+              <div className="space-y-3 pt-4 border-t border-slate-200 text-xs">
+                <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 flex items-start gap-3">
+                  <Crown className="w-4 h-4 text-[#C8102E] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <p className="font-semibold text-[#0F2D52]">
+                      SuperAdmin (Toàn quyền Hệ thống & Phân quyền)
+                    </p>
+                    <p className="font-mono text-slate-600 mt-0.5">{SUPER_ADMIN_EMAIL}</p>
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 flex items-start gap-3">
+                  <ShieldCheck className="w-4 h-4 text-[#0F2D52] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <p className="font-semibold text-[#0F2D52]">
+                      Admin Chính thức (Toàn quyền biên tập & xuất bản CMS)
+                    </p>
+                    <p className="font-mono text-slate-600 mt-0.5">{OFFICIAL_ADMIN_EMAIL}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Login Box */}
+            <div className="lg:col-span-5 bg-[#0F2D52] text-white rounded-xl p-7 sm:p-8 flex flex-col justify-between space-y-6">
+              <div className="space-y-3">
+                <div className="w-10 h-10 rounded-lg bg-white/10 flex items-center justify-center">
+                  <Lock className="w-5 h-5 text-white" aria-hidden="true" />
+                </div>
+                <h2 className="font-display text-xl font-bold text-white">
+                  Đăng nhập Quản trị Backend
+                </h2>
+                <p className="text-xs text-slate-200 leading-relaxed">
+                  Xác thực qua Google Firebase Auth để mở khóa quyền lưu trực tiếp lên Cloud Firestore
+                  và ghi nhận Nhật ký kiểm toán (Audit Log).
+                </p>
+              </div>
+
+              {authError && (
+                <div className="p-3 rounded-lg bg-red-950/60 border border-red-400/40 text-xs text-red-100 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-300 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{authError}</span>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={authLoading || !authReady}
+                  onClick={() => void handleGoogleLogin()}
+                  className="w-full min-h-[46px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  {authLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <LogIn className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>Đăng nhập Google (SuperAdmin / Admin)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode(true)}
+                  className="w-full min-h-[42px] px-4 rounded-lg border border-white/25 hover:bg-white/10 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Database className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Mở CMS Chạy thử Mockdata (Local Preview)</span>
+                </button>
+
+                {authUser && !hasBackendAccess && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="w-full text-xs text-slate-300 hover:text-white underline cursor-pointer pt-1"
+                  >
+                    Đăng xuất tài khoản {authUser.email} để đổi tài khoản quản trị
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // AUTHENTICATED / PREVIEW BACKEND CMS WORKSPACE
+  // =========================================================================
+  const navItems: Array<{ id: BackendTab; label: string; icon: typeof Layers }> = [
+    { id: 'brand', label: 'Thương hiệu & Hero', icon: Sparkles },
+    { id: 'courses', label: `Chương trình (${draft.courses.length})`, icon: BookOpen },
+    { id: 'faculty', label: `Giáo viên (${facultyList.length})`, icon: Users },
+    { id: 'articles', label: `Bài viết (${draft.articles.length})`, icon: FileText },
+    { id: 'faqs', label: `FAQ (${draft.faqs.length})`, icon: HelpCircle },
+    { id: 'promo_seo', label: 'Ưu đãi & SEO', icon: Megaphone },
+    { id: 'governance', label: 'Phân quyền & Mockdata', icon: UserCog },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
+      {/* Top Backend Bar */}
+      <header className="sticky top-0 z-30 bg-[#0F2D52] text-white border-b border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Trang chủ TKS</span>
+            </button>
+            <span aria-hidden="true" className="text-white/25">
+              /
+            </span>
+            <div className="min-w-0">
+              <p className="font-display text-sm font-bold text-white truncate">
+                TKS Backend CMS · Giai đoạn 2
+              </p>
+              <p className="font-mono text-[11px] text-slate-300 truncate">
+                {hasBackendAccess
+                  ? `${isSuperAdmin ? 'SuperAdmin' : 'Admin'} · ${authUser?.email}`
+                  : 'Chế độ Chạy thử Mockdata (Local Preview)'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenZpdClassroom}
+              className="hidden md:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Lớp học Đa bảng ZPD</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenOperationsPortal}
+              className="hidden lg:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>Cổng SLA 5 Vai trò</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSaveAll()}
+              className="h-9 px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {saving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>{hasBackendAccess ? 'Xuất bản lên Firestore' : 'Áp dụng thử nghiệm'}</span>
+            </button>
+            {authUser ? (
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                title="Đăng xuất"
+                className="h-9 w-9 rounded-lg border border-white/20 hover:bg-white/10 inline-flex items-center justify-center text-slate-200 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleGoogleLogin()}
+                className="h-9 px-3 rounded-lg bg-white text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Đăng nhập Google</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Backend Layout */}
+      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
+        {/* Left Navigation Sidebar */}
+        <aside className="lg:col-span-3 space-y-4">
+          <nav className="bg-white border border-slate-200 rounded-xl p-2 space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer text-left ${
+                    active
+                      ? 'bg-[#0F2D52] text-white'
+                      : 'text-[#0F2D52] hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
+            <p className="font-semibold text-[#0F2D52]">Trạng thái Xuất bản</p>
+            <p className="text-slate-600 leading-relaxed">
+              {hasBackendAccess
+                ? 'Kết nối trực tiếp Cloud Firestore (/site_cms/main). Mọi chỉnh sửa sẽ cập nhật ngay trên toankhaisang.app.'
+                : 'Đang chỉnh sửa ở chế độ Mockdata cục bộ. Đăng nhập Google bằng SuperAdmin hoặc Admin để xuất bản chính thức.'}
+            </p>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleResetMockdataPhase2()}
+              className="w-full h-9 px-3 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Nạp Mockdata Chuẩn TKS</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Right Editor Canvas */}
+        <main className="lg:col-span-9 space-y-5">
+          {saveBanner && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                saveBanner.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-red-50 border-red-200 text-red-900'
+              }`}
+            >
+              {saveBanner.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-[#C8102E] shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              <span>{saveBanner.text}</span>
+            </div>
+          )}
+
+          {/* TAB 1: BRAND, SLOGAN, PHILOSOPHY & HERO */}
+          {activeTab === 'brand' && (
+            <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+                  Bản sắc Thương hiệu, Triết lý Dạy học & Phần mở đầu (Hero)
+                </h2>
+                <p className="text-xs text-slate-600 mt-1">
+                  Chỉnh sửa tên thương hiệu, viết tắt (TKS), tên miền, Slogan, Triết lý dạy học và toàn bộ tiêu đề trang chủ.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Tên thương hiệu</span>
+                  <input
+                    type="text"
+                    value={draft.brandName || BRAND_CONFIG.name}
+                    onChange={(e) => setDraft({ ...draft, brandName: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Tên viết tắt</span>
+                  <input
+                    type="text"
+                    value={draft.brandShortName || BRAND_CONFIG.shortName}
+                    onChange={(e) => setDraft({ ...draft, brandShortName: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Tên miền chính thức</span>
+                  <input
+                    type="text"
+                    value={draft.domain || BRAND_CONFIG.domain}
+                    onChange={(e) => setDraft({ ...draft, domain: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Slogan chính thức (Tiếng Việt)</span>
+                  <input
+                    type="text"
+                    value={draft.sloganVi || BRAND_CONFIG.sloganVi}
+                    onChange={(e) => setDraft({ ...draft, sloganVi: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Triết lý dạy học TKS (Tiếng Việt)</span>
+                  <input
+                    type="text"
+                    value={draft.philosophyVi || BRAND_CONFIG.philosophyVi}
+                    onChange={(e) => setDraft({ ...draft, philosophyVi: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Thanh thông báo trên cùng (VI)</span>
+                  <input
+                    type="text"
+                    value={draft.announcementVi}
+                    onChange={(e) => setDraft({ ...draft, announcementVi: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Thanh thông báo trên cùng (EN)</span>
+                  <input
+                    type="text"
+                    value={draft.announcementEn}
+                    onChange={(e) => setDraft({ ...draft, announcementEn: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Tiêu đề lớn Hero (VI)</span>
+                  <input
+                    type="text"
+                    value={draft.heroHeadlineVi}
+                    onChange={(e) => setDraft({ ...draft, heroHeadlineVi: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Tiêu đề lớn Hero (EN)</span>
+                  <input
+                    type="text"
+                    value={draft.heroHeadlineEn}
+                    onChange={(e) => setDraft({ ...draft, heroHeadlineEn: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Đoạn giới thiệu Hero (VI)</span>
+                  <textarea
+                    rows={3}
+                    value={draft.heroSubheadVi}
+                    onChange={(e) => setDraft({ ...draft, heroSubheadVi: e.target.value })}
+                    className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold text-[#0F2D52]">Đoạn giới thiệu Hero (EN)</span>
+                  <textarea
+                    rows={3}
+                    value={draft.heroSubheadEn}
+                    onChange={(e) => setDraft({ ...draft, heroSubheadEn: e.target.value })}
+                    className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+              </div>
+            </section>
+          )}
+
+          {/* TAB 2: COURSES & TUITION */}
+          {activeTab === 'courses' && (
+            <section className="space-y-4">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+                    Quản trị Chương trình học & Học phí
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Thêm mới, chỉnh sửa học phí, sĩ số, mô tả và chuẩn đầu ra cho từng lộ trình.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addCourse}
+                  className="h-9 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Thêm chương trình</span>
+                </button>
+              </div>
+
+              {draft.courses.map((course, idx) => (
+                <div
+                  key={course.id}
+                  className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                    <span className="font-mono text-xs font-bold text-[#C8102E]">
+                      #{course.index} · {course.id}
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F2D52] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={course.featured}
+                          onChange={(e) => updateCourse(idx, { featured: e.target.checked })}
+                        />
+                        <span>Phổ biến nhất</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => deleteCourse(idx)}
+                        className="text-xs text-[#C8102E] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Xóa</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <label className="space-y-1">
+                      <span className="font-semibold text-[#0F2D52]">Tên chương trình (VI)</span>
+                      <input
+                        type="text"
+                        value={course.titleVi}
+                        onChange={(e) => updateCourse(idx, { titleVi: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-[#0F2D52]">Tên chương trình (EN)</span>
+                      <input
+                        type="text"
+                        value={course.titleEn}
+                        onChange={(e) => updateCourse(idx, { titleEn: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-[#0F2D52]">Khối lớp</span>
+                      <input
+                        type="text"
+                        value={course.gradeRange}
+                        onChange={(e) => updateCourse(idx, { gradeRange: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-[#0F2D52]">Học phí hiển thị</span>
+                      <input
+                        type="text"
+                        value={course.tuitionVnd}
+                        onChange={(e) => updateCourse(idx, { tuitionVnd: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1 text-xs">
+                    <span className="font-semibold text-[#0F2D52]">Mô tả tóm tắt (VI)</span>
+                    <textarea
+                      rows={2}
+                      value={course.summaryVi}
+                      onChange={(e) => updateCourse(idx, { summaryVi: e.target.value })}
+                      className="w-full p-2.5 rounded-lg border border-slate-300 text-[#0F2D52]"
+                    />
+                  </label>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {/* TAB 3: FACULTY */}
+          {activeTab === 'faculty' && (
+            <section className="space-y-4">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+                    Quản trị Đội ngũ Giáo viên TKS
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Cập nhật hồ sơ giảng viên, học vị và tuyên ngôn sư phạm hiển thị trên trang chủ.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addFaculty}
+                  className="h-9 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Thêm giáo viên</span>
+                </button>
+              </div>
+
+              {facultyList.map((member, idx) => (
+                <div
+                  key={member.id}
+                  className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                    <span className="font-semibold text-sm text-[#0F2D52]">{member.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => deleteFaculty(idx)}
+                      className="text-xs text-[#C8102E] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Xóa</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <label className="space-y-1">
+                      <span className="font-semibold text-[#0F2D52]">Họ tên & Học vị</span>
+                      <input
+                        type="text"
+                        value={member.name}
+                        onChange={(e) => updateFaculty(idx, { name: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-[#0F2D52]">Chức danh (VI)</span>
+                      <input
+                        type="text"
+                        value={member.roleVi}
+                        onChange={(e) => updateFaculty(idx, { roleVi: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="font-semibold text-[#0F2D52]">Kinh nghiệm & Thành tích (VI)</span>
+                      <input
+                        type="text"
+                        value={member.credentialsVi}
+                        onChange={(e) => updateFaculty(idx, { credentialsVi: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="font-semibold text-[#0F2D52]">Triết lý giảng dạy (VI)</span>
+                      <textarea
+                        rows={2}
+                        value={member.philosophyVi}
+                        onChange={(e) => updateFaculty(idx, { philosophyVi: e.target.value })}
+                        className="w-full p-2.5 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {/* TAB 4: ARTICLES */}
+          {activeTab === 'articles' && (
+            <section className="space-y-4">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+                    Quản trị Bài viết & Thư viện Học thuật
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Xuất bản bài viết mới hoặc biên tập nội dung hiện có trên toankhaisang.app.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addArticle}
+                  className="h-9 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Tạo bài viết mới</span>
+                </button>
+              </div>
+
+              {draft.articles.map((art, idx) => (
+                <div
+                  key={art.id}
+                  className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                    <span className="font-mono text-slate-500">
+                      {art.publishedDate} · {art.categoryVi}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => deleteArticle(idx)}
+                      className="text-[#C8102E] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Xóa</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="font-semibold text-[#0F2D52]">Tiêu đề bài viết (VI)</span>
+                      <input
+                        type="text"
+                        value={art.titleVi}
+                        onChange={(e) => updateArticle(idx, { titleVi: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-[#0F2D52]">Chuyên mục (VI)</span>
+                      <input
+                        type="text"
+                        value={art.categoryVi}
+                        onChange={(e) => updateArticle(idx, { categoryVi: e.target.value })}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-[#0F2D52]">Tóm tắt (VI)</span>
+                    <textarea
+                      rows={2}
+                      value={art.excerptVi}
+                      onChange={(e) => updateArticle(idx, { excerptVi: e.target.value })}
+                      className="w-full p-2.5 rounded-lg border border-slate-300 text-[#0F2D52]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-[#0F2D52]">
+                      Nội dung chính (mỗi dòng là 1 đoạn văn)
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={art.bodyVi.join('\n')}
+                      onChange={(e) =>
+                        updateArticle(idx, {
+                          bodyVi: e.target.value
+                            .split('\n')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      className="w-full p-2.5 rounded-lg border border-slate-300 text-[#0F2D52]"
+                    />
+                  </label>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {/* TAB 5: FAQS */}
+          {activeTab === 'faqs' && (
+            <section className="space-y-4">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+                    Quản trị Câu hỏi thường gặp (FAQ)
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Cập nhật câu hỏi & giải đáp trực tiếp cho phụ huynh trước khi đăng ký đánh giá.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addFaq}
+                  className="h-9 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Thêm câu hỏi</span>
+                </button>
+              </div>
+
+              {draft.faqs.map((faq, idx) => (
+                <div
+                  key={faq.id}
+                  className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-slate-500">FAQ #{idx + 1}</span>
+                    <button
+                      type="button"
+                      onClick={() => deleteFaq(idx)}
+                      className="text-[#C8102E] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Xóa</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={faq.questionVi}
+                    onChange={(e) => updateFaq(idx, { questionVi: e.target.value })}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-semibold text-[#0F2D52]"
+                  />
+                  <textarea
+                    rows={2}
+                    value={faq.answerVi}
+                    onChange={(e) => updateFaq(idx, { answerVi: e.target.value })}
+                    className="w-full p-2.5 rounded-lg border border-slate-300 text-[#0F2D52]"
+                  />
+                </div>
+              ))}
+            </section>
+          )}
+
+          {/* TAB 6: PROMO & SEO */}
+          {activeTab === 'promo_seo' && (
+            <section className="space-y-5">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-base font-bold text-[#0F2D52]">
+                    Ưu đãi Học kỳ (Promotion Banner)
+                  </h2>
+                  <label className="inline-flex items-center gap-2 font-semibold text-[#0F2D52] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.promotion.active}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          promotion: { ...draft.promotion, active: e.target.checked },
+                        })
+                      }
+                    />
+                    <span>Hiển thị ưu đãi trên trang chủ</span>
+                  </label>
+                </div>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0F2D52]">Tiêu đề ưu đãi (VI)</span>
+                  <input
+                    type="text"
+                    value={draft.promotion.headlineVi}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        promotion: { ...draft.promotion, headlineVi: e.target.value },
+                      })
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0F2D52]">Chi tiết ưu đãi (VI)</span>
+                  <textarea
+                    rows={2}
+                    value={draft.promotion.detailVi}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        promotion: { ...draft.promotion, detailVi: e.target.value },
+                      })
+                    }
+                    className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 text-xs">
+                <div className="flex items-center gap-2">
+                  <Search className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                  <h2 className="font-display text-base font-bold text-[#0F2D52]">
+                    Cấu hình SEO On-Page & Schema.org ({draft.domain || BRAND_CONFIG.domain})
+                  </h2>
+                </div>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0F2D52]">Meta Title</span>
+                  <input
+                    type="text"
+                    value={draft.seo.metaTitle}
+                    onChange={(e) =>
+                      setDraft({ ...draft, seo: { ...draft.seo, metaTitle: e.target.value } })
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0F2D52]">Meta Description</span>
+                  <textarea
+                    rows={2}
+                    value={draft.seo.metaDescription}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        seo: { ...draft.seo, metaDescription: e.target.value },
+                      })
+                    }
+                    className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0F2D52]">
+                    Từ khóa SEO (ngăn cách bởi dấu phẩy)
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.seo.keywords.join(', ')}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        seo: {
+                          ...draft.seo,
+                          keywords: e.target.value
+                            .split(',')
+                            .map((k) => k.trim())
+                            .filter(Boolean),
+                        },
+                      })
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                  />
+                </label>
+              </div>
+            </section>
+          )}
+
+          {/* TAB 7: GOVERNANCE & AUDIT */}
+          {activeTab === 'governance' && (
+            <section className="space-y-5">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+                  Cơ cấu Phân quyền Quản trị TKS (SuperAdmin & Admin)
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1">
+                    <p className="font-bold text-[#C8102E] flex items-center gap-1.5">
+                      <Crown className="w-4 h-4" aria-hidden="true" />
+                      <span>SuperAdmin (Chủ sở hữu hệ thống)</span>
+                    </p>
+                    <p className="font-mono text-sm font-semibold text-[#0F2D52]">
+                      {SUPER_ADMIN_EMAIL}
+                    </p>
+                    <p className="text-slate-600">
+                      Toàn quyền CMS, bổ nhiệm/thu hồi Admin, khởi tạo Mockdata & kiểm toán toàn hệ thống.
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1">
+                    <p className="font-bold text-[#0F2D52] flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                      <span>Admin Chính thức</span>
+                    </p>
+                    <p className="font-mono text-sm font-semibold text-[#0F2D52]">
+                      {OFFICIAL_ADMIN_EMAIL}
+                    </p>
+                    <p className="text-slate-600">
+                      Toàn quyền chỉnh sửa nội dung website, chương trình, giáo viên, bài viết, SEO & Cổng Vận Hành.
+                    </p>
+                  </div>
+                </div>
+
+                {usersList.length > 0 && (
+                  <div className="pt-4 border-t border-slate-200 space-y-2.5">
+                    <p className="text-xs font-semibold text-[#0F2D52]">
+                      Danh sách Tài khoản đã đăng nhập ({usersList.length})
+                    </p>
+                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+                      {usersList.map((u) => (
+                        <div
+                          key={u.uid}
+                          className="px-4 py-2.5 bg-white flex flex-wrap items-center justify-between gap-3 text-xs"
+                        >
+                          <div>
+                            <p className="font-semibold text-[#0F2D52]">{u.displayName}</p>
+                            <p className="font-mono text-[11px] text-slate-500">{u.email}</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] text-slate-600">
+                              Vai trò: <strong>{u.role}</strong>
+                            </span>
+                            {isSuperAdmin && u.email.toLowerCase() !== SUPER_ADMIN_EMAIL && (
+                              <select
+                                disabled={busyRoleUid === u.uid}
+                                value={u.role}
+                                onChange={(e) =>
+                                  void handleRoleUpdate(u, e.target.value as OpsRole)
+                                }
+                                className="h-8 px-2 rounded border border-slate-300 bg-white text-xs text-[#0F2D52]"
+                              >
+                                <option value="admin">admin</option>
+                                <option value="teacher">teacher</option>
+                                <option value="parent">parent</option>
+                                <option value="student">student</option>
+                                <option value="applicant">applicant</option>
+                              </select>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {auditLogs.length > 0 && (
+                  <div className="pt-4 border-t border-slate-200 space-y-2">
+                    <p className="text-xs font-semibold text-[#0F2D52]">
+                      Nhật ký thay đổi CMS & Hệ thống gần nhất
+                    </p>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                      {auditLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="p-2.5 rounded-lg bg-[#F8FAFC] border border-slate-200 text-[11px] flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span>
+                            <strong className="text-[#0F2D52]">{log.actorName}</strong> ·{' '}
+                            <span className="font-mono text-[#C8102E]">{log.actionType}</span> ·{' '}
+                            {log.summary}
+                          </span>
+                          <span className="font-mono text-slate-400 tabular-nums">
+                            {new Date(log.createdAtIso).toLocaleString('vi-VN')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

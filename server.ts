@@ -1,11 +1,27 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { Request, Response } from 'express';
+import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Type } from '@google/genai';
+import { INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
+import {
+  DEFAULT_ZPD_DISTRIBUTION,
+  createEmptyWhiteboards,
+  type BoardWhiteboardData,
+  type ClassroomPeer,
+  type ClientWsEvent,
+  type ServerWsEvent,
+  type SharedClassroomState,
+  type WhiteboardNote,
+  type WhiteboardStroke,
+  type ZpdDistributionMap,
+  type ZpdDistributionRule,
+} from './src/types/zpdWhiteboard.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -117,7 +133,26 @@ interface CmsPromotion {
   validUntil: string;
 }
 
+interface CmsFaculty {
+  id: string;
+  initials: string;
+  name: string;
+  roleVi: string;
+  roleEn: string;
+  credentialsVi: string;
+  credentialsEn: string;
+  philosophyVi: string;
+  philosophyEn: string;
+}
+
 interface CmsData {
+  brandName?: string;
+  brandShortName?: string;
+  domain?: string;
+  sloganVi?: string;
+  sloganEn?: string;
+  philosophyVi?: string;
+  philosophyEn?: string;
   announcementVi: string;
   announcementEn: string;
   heroHeadlineVi: string;
@@ -125,6 +160,7 @@ interface CmsData {
   heroSubheadVi: string;
   heroSubheadEn: string;
   courses: CmsCourse[];
+  faculty?: CmsFaculty[];
   faqs: CmsFaq[];
   articles: CmsArticle[];
   seo: CmsSeo;
@@ -135,17 +171,25 @@ interface CmsData {
 const OFFICIAL_DOMAIN = 'toankhaisang.app';
 const OFFICIAL_ORIGIN = 'https://toankhaisang.app';
 const OFFICIAL_SLOGAN = 'Trao Trí Thức - Gửi Yêu Thương';
+const OFFICIAL_PHILOSOPHY = 'Khai sáng cho trẻ - Hạnh phúc của thầy.';
 
 function createDefaultCms(): CmsData {
   return {
-    announcementVi: `${OFFICIAL_DOMAIN} · ${OFFICIAL_SLOGAN} · Đánh giá năng lực đầu vào miễn phí 1-1`,
-    announcementEn: `${OFFICIAL_DOMAIN} · Sharing Knowledge, Sending Love · Complimentary 1-on-1 Diagnostic Assessment`,
+    brandName: 'Toán Học Khai Sáng',
+    brandShortName: 'TKS',
+    domain: OFFICIAL_DOMAIN,
+    sloganVi: OFFICIAL_SLOGAN,
+    sloganEn: 'Sharing Knowledge — Sending Love',
+    philosophyVi: OFFICIAL_PHILOSOPHY,
+    philosophyEn: 'Enlightening the child — the joy of the teacher.',
+    announcementVi: `${OFFICIAL_DOMAIN} · ${OFFICIAL_SLOGAN} · ${OFFICIAL_PHILOSOPHY}`,
+    announcementEn: `${OFFICIAL_DOMAIN} · Sharing Knowledge, Sending Love · Enlightening the child — the joy of the teacher.`,
     heroHeadlineVi: 'Khai sáng trí tuệ qua từng bước giải Toán',
     heroHeadlineEn: 'Awaken clear thinking through every mathematical proof',
     heroSubheadVi:
-      'Không học vẹt công thức hay chép bài mẫu. Chúng tôi rèn phương pháp phân tích đề, tư duy phản biện và kỹ năng tự giải quyết vấn đề cho học sinh lớp 4–12, đồng hành cùng Gia sư AI Socratic 24/7.',
+      'Triết lý TKS: "Khai sáng cho trẻ - Hạnh phúc của thầy." Không học vẹt công thức hay chép bài mẫu. Chúng tôi rèn phương pháp phân tích đề, tư duy phản biện theo Vùng Phát Triển Gần (ZPD) cho học sinh lớp 4–12 cùng Gia sư AI Socratic 24/7.',
     heroSubheadEn:
-      'No rote memorization or template copying. We train structured problem analysis, logical reasoning, and independent proof-building for grades 4–12, backed by a 24/7 Socratic AI Math Tutor.',
+      'TKS Philosophy: "Enlightening the child — the joy of the teacher." No rote memorization. We train structured problem analysis and Vygotsky ZPD scaffolding for grades 4–12, backed by a 24/7 Socratic AI Math Tutor.',
     courses: [
       {
         id: 'foundation-number',
@@ -278,6 +322,41 @@ function createDefaultCms(): CmsData {
           criteriaVi: 'Hoàn thành hồ sơ tự chứng minh chuyên đề & bảo vệ lập luận trước Hội đồng học thuật',
           criteriaEn: 'Original proof portfolio defense with the Academic Mentoring Council',
         },
+      },
+    ],
+    faculty: [
+      {
+        id: 'mentor-minh',
+        initials: 'NM',
+        name: 'ThS. Nguyễn Minh Khôi',
+        roleVi: 'Giám đốc Học thuật · Toán THCS & Chuyên',
+        roleEn: 'Academic Director · Secondary & Olympiad Math',
+        credentialsVi: '12 năm bồi dưỡng HSG Toán cấp Thành phố, cựu giảng viên Toán Đại học Khoa học Tự nhiên.',
+        credentialsEn: '12 years coaching municipal Olympiad medalists; former Mathematics lecturer.',
+        philosophyVi: '“Khai sáng cho trẻ - Hạnh phúc của thầy: một câu hỏi gợi mở đúng lúc quý hơn mười bài giải mẫu chép sẵn.”',
+        philosophyEn: '“Enlightening the child is the joy of the teacher: one timely probing question outweighs ten copied solutions.”',
+      },
+      {
+        id: 'mentor-lan',
+        initials: 'TL',
+        name: 'Cô Trần Phương Lan',
+        roleVi: 'Trưởng bộ môn Toán Tiểu học & Chuyển cấp',
+        roleEn: 'Head of Upper-Primary & Transition Math',
+        credentialsVi: '10 năm thiết kế giáo trình Sơ đồ đoạn thẳng Singapore & tư duy Số học lớp 4–6.',
+        credentialsEn: '10 years designing Singapore bar-modeling and Grade 4–6 number sense curricula.',
+        philosophyVi: '“Giúp con nhìn thấy câu chuyện trực quan phía sau mỗi con số thì con sẽ tự yêu môn Toán.”',
+        philosophyEn: '“When children see the visual story behind every number, confidence follows naturally.”',
+      },
+      {
+        id: 'mentor-duc',
+        initials: 'HĐ',
+        name: 'Thầy Hoàng Anh Đức',
+        roleVi: 'Chuyên gia Luyện thi THPT & Giải tích Trực quan',
+        roleEn: 'Lead Calculus & National Exam Mentor',
+        credentialsVi: '9 năm luyện thi THPT Quốc gia, hơn 180 học sinh đạt 9.0+ môn Toán bằng tư duy bản chất.',
+        credentialsEn: '9 years in National Exam preparation; 180+ students scoring 9.0+ through conceptual rigor.',
+        philosophyVi: '“Hiểu hình học đằng sau hàm số và tích phân giúp học sinh xử lý câu vận dụng cao nhanh mà chắc.”',
+        philosophyEn: '“Understanding the geometry behind calculus makes high-difficulty problems fast and calm.”',
       },
     ],
     faqs: [
@@ -568,6 +647,13 @@ app.put('/api/cms', (req: Request, res: Response) => {
 
   const nextState: CmsData = {
     ...cmsState,
+    brandName: cleanText(body.brandName, 80) || cmsState.brandName,
+    brandShortName: cleanText(body.brandShortName, 16) || cmsState.brandShortName,
+    domain: cleanText(body.domain, 80) || cmsState.domain,
+    sloganVi: cleanText(body.sloganVi, 140) || cmsState.sloganVi,
+    sloganEn: cleanText(body.sloganEn, 140) || cmsState.sloganEn,
+    philosophyVi: cleanText(body.philosophyVi, 180) || cmsState.philosophyVi,
+    philosophyEn: cleanText(body.philosophyEn, 180) || cmsState.philosophyEn,
     announcementVi: cleanText(body.announcementVi, 220) || cmsState.announcementVi,
     announcementEn: cleanText(body.announcementEn, 220) || cmsState.announcementEn,
     heroHeadlineVi: cleanText(body.heroHeadlineVi, 120) || cmsState.heroHeadlineVi,
@@ -576,6 +662,24 @@ app.put('/api/cms', (req: Request, res: Response) => {
     heroSubheadEn: cleanText(body.heroSubheadEn, 360) || cmsState.heroSubheadEn,
     updatedAt: new Date().toISOString(),
   };
+
+  if (Array.isArray(body.faculty) && body.faculty.length > 0 && body.faculty.length <= 12) {
+    nextState.faculty = body.faculty.map((raw, idx) => {
+      const f = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      const fallback = (cmsState.faculty ?? [])[idx] ?? (cmsState.faculty ?? [])[0];
+      return {
+        id: cleanText(f.id, 40) || `mentor-${idx + 1}`,
+        initials: cleanText(f.initials, 6) || fallback?.initials || 'TK',
+        name: cleanText(f.name, 80) || fallback?.name || 'Giáo viên TKS',
+        roleVi: cleanText(f.roleVi, 120) || fallback?.roleVi || '',
+        roleEn: cleanText(f.roleEn, 120) || fallback?.roleEn || '',
+        credentialsVi: cleanText(f.credentialsVi, 240) || fallback?.credentialsVi || '',
+        credentialsEn: cleanText(f.credentialsEn, 240) || fallback?.credentialsEn || '',
+        philosophyVi: cleanText(f.philosophyVi, 240) || fallback?.philosophyVi || '',
+        philosophyEn: cleanText(f.philosophyEn, 240) || fallback?.philosophyEn || '',
+      };
+    });
+  }
 
   if (Array.isArray(body.courses) && body.courses.length > 0 && body.courses.length <= 8) {
     nextState.courses = body.courses.map((raw, idx) => {
@@ -776,18 +880,20 @@ app.post('/api/tutor', async (req: Request, res: Response) => {
 
   const systemInstruction =
     lang === 'vi'
-      ? `Bạn là Gia sư Toán học 24/7 của trung tâm "Toán Học Khai Sáng" (${OFFICIAL_DOMAIN}), đồng hành cùng học sinh ${grade}.
-Slogan: "${OFFICIAL_SLOGAN}". Triết lý: "Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán".
+      ? `Bạn là Gia sư Toán học 24/7 của trung tâm "Toán Học Khai Sáng" (TKS · ${OFFICIAL_DOMAIN}), đồng hành cùng học sinh ${grade}.
+Slogan: "${OFFICIAL_SLOGAN}". Triết lý dạy học TKS: "${OFFICIAL_PHILOSOPHY}".
 ${modeDirective}
-Quy tắc trình bày:
+Quy tắc sư phạm & ZPD (Lev Vygotsky):
+- Nếu tin nhắn có chứa khối [TKS_ZPD_CLASSROOM_JSON_STATE], hãy đọc kỹ trạng thái các bảng lớp học (Lớp 5–11), học sinh đang bế tắc (stuck), tham số đồ thị tương tác và nhóm Cầu nối Tri thức Xuyên cấp để trả lời trúng đích theo đúng lý thuyết Vùng Phát Triển Gần (giàn giáo 3 nấc, liên kết kiến thức giữa các lớp).
 - Nếu học sinh đính kèm ảnh đề bài hoặc ảnh bài làm, hãy đọc chính xác đề trong ảnh trước khi hướng dẫn.
 - Ngôn ngữ tiếng Việt chuẩn mực, ấm áp, khuyến khích tư duy độc lập.
 - Viết công thức rõ ràng bằng ký hiệu toán học dễ đọc (ví dụ: x², √x, Δ = b² - 4ac, ∠ABC, =>), KHÔNG dùng cú pháp LaTeX có dấu $$ rối mắt.
 - Ngắn gọn, chia mục 1, 2, 3 rành mạch (tối đa khoảng 200–260 từ mỗi lượt để đọc tốt trên điện thoại).`
-      : `You are the 24/7 Mathematics Tutor for "Toán Học Khai Sáng" (${OFFICIAL_DOMAIN}) supporting a ${grade} student.
-Slogan: "${OFFICIAL_SLOGAN}" (Sharing Knowledge, Sending Love). Philosophy: Teach mathematical thinking, problem-solving skills, and intellectual clarity.
+      : `You are the 24/7 Mathematics Tutor for "Toán Học Khai Sáng" (TKS · ${OFFICIAL_DOMAIN}) supporting a ${grade} student.
+Slogan: "${OFFICIAL_SLOGAN}" (Sharing Knowledge, Sending Love). Teaching Philosophy: "${OFFICIAL_PHILOSOPHY}" (Enlightening the child — the joy of the teacher).
 ${modeDirective}
-Formatting rules:
+Formatting & ZPD rules:
+- If [TKS_ZPD_CLASSROOM_JSON_STATE] is attached, inspect the live multi-grade boards, stuck students, graph parameters, and cross-grade bridge state to provide Vygotsky ZPD scaffolding.
 - If an image of a math problem is attached, read it carefully before guiding.
 - Warm, concise, structured numbered steps (180–240 words max).
 - Use clean Unicode math notation (x², √x, Δ = b² - 4ac, ∠ABC, =>) instead of raw LaTeX dollar signs.`;
@@ -2076,6 +2182,200 @@ app.get('/sitemap.xml', (_req: Request, res: Response) => {
   res.type('application/xml').send(xml);
 });
 
+// ============================================================================
+// REAL-TIME SHARED ZPD WHITEBOARD SERVER (AUTHORITATIVE STATE + WEBSOCKETS)
+// ============================================================================
+
+const ALLOWED_BOARD_IDS = new Set(['board-1', 'board-2', 'board-3', 'board-4', 'bridge']);
+const ALLOWED_ZPD_LEVELS = new Set(['independent', 'in_zpd', 'stuck']);
+const ALLOWED_TARGET_BOARDS = new Set(['own', 'board-1', 'board-2', 'board-3', 'board-4', 'bridge']);
+const ALLOWED_TIERS = new Set(['auto', 'current', 'zpd', 'stretch']);
+
+interface ZpdPeerConnection {
+  ws: WebSocket;
+  peer: ClassroomPeer;
+}
+
+interface ZpdRoomRuntime {
+  state: SharedClassroomState;
+  connections: Map<string, ZpdPeerConnection>;
+}
+
+const zpdRooms = new Map<string, ZpdRoomRuntime>();
+
+function sanitizeRoomId(raw: unknown): string {
+  const s = cleanText(raw, 64).replace(/[^a-zA-Z0-9_-]/g, '');
+  return s.length >= 2 ? s : 'tks-zpd-room-1';
+}
+
+function createInitialZpdRoomState(roomId: string): SharedClassroomState {
+  return {
+    roomId,
+    version: 1,
+    teacherName: 'ThS. Nguyễn Minh Khôi',
+    focusedBoardId: null,
+    bridgeActive: false,
+    bridgeScaffoldStep: 1,
+    slopeParam: 2,
+    interceptParam: -1,
+    tangentX: 1,
+    boardTiers: {
+      'board-1': 'zpd',
+      'board-2': 'zpd',
+      'board-3': 'zpd',
+      'board-4': 'zpd',
+    },
+    zpdDistribution: {
+      independent: { ...DEFAULT_ZPD_DISTRIBUTION.independent },
+      in_zpd: { ...DEFAULT_ZPD_DISTRIBUTION.in_zpd },
+      stuck: { ...DEFAULT_ZPD_DISTRIBUTION.stuck },
+    },
+    boardWhiteboards: createEmptyWhiteboards(),
+    students: INITIAL_ZPD_STUDENTS.map((s) => ({ ...s })),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function getOrCreateZpdRoom(roomId: string): ZpdRoomRuntime {
+  const safeId = sanitizeRoomId(roomId);
+  let room = zpdRooms.get(safeId);
+  if (!room) {
+    room = {
+      state: createInitialZpdRoomState(safeId),
+      connections: new Map(),
+    };
+    zpdRooms.set(safeId, room);
+  }
+  return room;
+}
+
+function sanitizeDistributionRule(
+  level: 'independent' | 'in_zpd' | 'stuck',
+  raw: Partial<ZpdDistributionRule>,
+  fallback: ZpdDistributionRule
+): ZpdDistributionRule {
+  const targetBoardId =
+    typeof raw.targetBoardId === 'string' && ALLOWED_TARGET_BOARDS.has(raw.targetBoardId)
+      ? (raw.targetBoardId as ZpdDistributionRule['targetBoardId'])
+      : fallback.targetBoardId;
+  const forcedTier =
+    typeof raw.forcedTier === 'string' && ALLOWED_TIERS.has(raw.forcedTier)
+      ? (raw.forcedTier as ZpdDistributionRule['forcedTier'])
+      : fallback.forcedTier;
+  const rawScaffold = Number(raw.minScaffoldLevel);
+  const minScaffoldLevel =
+    rawScaffold === 0 || rawScaffold === 1 || rawScaffold === 2 || rawScaffold === 3
+      ? rawScaffold
+      : fallback.minScaffoldLevel;
+  const syncMode =
+    raw.syncMode === 'follow-teacher' || raw.syncMode === 'independent'
+      ? raw.syncMode
+      : fallback.syncMode;
+  const allowStudentDraw =
+    typeof raw.allowStudentDraw === 'boolean' ? raw.allowStudentDraw : fallback.allowStudentDraw;
+  const broadcastNote =
+    typeof raw.broadcastNote === 'string'
+      ? cleanText(raw.broadcastNote, 240)
+      : fallback.broadcastNote;
+
+  return {
+    zpdLevel: level,
+    targetBoardId,
+    forcedTier,
+    minScaffoldLevel,
+    syncMode,
+    allowStudentDraw,
+    broadcastNote,
+  };
+}
+
+function sanitizeStroke(
+  raw: unknown,
+  authorRole: 'teacher' | 'student',
+  authorName: string
+): WhiteboardStroke | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Record<string, unknown>;
+  const id = cleanText(s.id, 64) || `stk-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const tool = s.tool === 'highlighter' || s.tool === 'arrow' ? s.tool : 'pen';
+  const color = /^#[0-9A-Fa-f]{6}$/.test(String(s.color || '')) ? String(s.color) : '#0F2D52';
+  const widthNum = Number(s.width);
+  const width = Number.isFinite(widthNum) ? Math.min(18, Math.max(1.5, widthNum)) : 2.5;
+  if (!Array.isArray(s.points) || s.points.length < 2) return null;
+
+  const points = s.points
+    .slice(0, 220)
+    .map((pt) => {
+      const p = (pt && typeof pt === 'object' ? pt : {}) as Record<string, unknown>;
+      const x = Number(p.x);
+      const y = Number(p.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      return {
+        x: Math.max(0, Math.min(1, Math.round(x * 10000) / 10000)),
+        y: Math.max(0, Math.min(1, Math.round(y * 10000) / 10000)),
+      };
+    })
+    .filter((pt): pt is { x: number; y: number } => pt !== null);
+
+  if (points.length < 2) return null;
+  return {
+    id,
+    tool,
+    color,
+    width,
+    points,
+    authorRole,
+    authorName: cleanText(authorName, 60) || (authorRole === 'teacher' ? 'Giáo viên' : 'Học sinh'),
+    createdAt: Number(s.createdAt) || Date.now(),
+  };
+}
+
+function sanitizeNote(
+  raw: unknown,
+  authorRole: 'teacher' | 'student',
+  authorName: string
+): WhiteboardNote | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const n = raw as Record<string, unknown>;
+  const text = cleanText(n.text, 120);
+  if (!text) return null;
+  const id = cleanText(n.id, 64) || `note-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const color = /^#[0-9A-Fa-f]{6}$/.test(String(n.color || '')) ? String(n.color) : '#0F2D52';
+  const x = Number(n.x);
+  const y = Number(n.y);
+  return {
+    id,
+    x: Number.isFinite(x) ? Math.max(0.03, Math.min(0.92, Math.round(x * 10000) / 10000)) : 0.1,
+    y: Number.isFinite(y) ? Math.max(0.06, Math.min(0.9, Math.round(y * 10000) / 10000)) : 0.15,
+    text,
+    color,
+    authorRole,
+    authorName: cleanText(authorName, 60) || (authorRole === 'teacher' ? 'Giáo viên' : 'Học sinh'),
+    createdAt: Number(n.createdAt) || Date.now(),
+  };
+}
+
+function broadcastToRoom(room: ZpdRoomRuntime, event: ServerWsEvent) {
+  const encoded = JSON.stringify(event);
+  for (const conn of room.connections.values()) {
+    if (conn.ws.readyState === WebSocket.OPEN) {
+      conn.ws.send(encoded);
+    }
+  }
+}
+
+function getRoomPeers(room: ZpdRoomRuntime): ClassroomPeer[] {
+  return Array.from(room.connections.values()).map((c) => c.peer);
+}
+
+app.get('/api/zpd/rooms/:roomId', (req: Request, res: Response) => {
+  const room = getOrCreateZpdRoom(req.params.roomId);
+  res.json({
+    state: room.state,
+    peers: getRoomPeers(room),
+  });
+});
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -2097,8 +2397,396 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Toán Học Khai Sáng server running on http://0.0.0.0:${PORT}`);
+  const httpServer = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+    if (reqUrl.pathname === '/ws/zpd-whiteboard') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  wss.on('connection', (ws: WebSocket, request: http.IncomingMessage) => {
+    const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+    const roomId = sanitizeRoomId(reqUrl.searchParams.get('roomId') || 'tks-zpd-room-1');
+    const initialRole = reqUrl.searchParams.get('role') === 'student' ? 'student' : 'teacher';
+    const initialName =
+      cleanText(reqUrl.searchParams.get('name'), 60) ||
+      (initialRole === 'teacher' ? 'Giáo viên TKS' : 'Học sinh TKS');
+    const initialStudentId = cleanText(reqUrl.searchParams.get('studentId'), 40) || undefined;
+
+    const room = getOrCreateZpdRoom(roomId);
+    const peerId = `peer-${crypto.randomBytes(4).toString('hex')}`;
+    const peer: ClassroomPeer = {
+      peerId,
+      role: initialRole,
+      displayName: initialName,
+      studentId: initialStudentId,
+      joinedAt: new Date().toISOString(),
+    };
+
+    room.connections.set(peerId, { ws, peer });
+
+    // Send full authoritative initial state to connecting client
+    const initEvent: ServerWsEvent = {
+      type: 'session:init',
+      payload: {
+        peerId,
+        state: room.state,
+        peers: getRoomPeers(room),
+      },
+    };
+    ws.send(JSON.stringify(initEvent));
+
+    // Notify all peers of updated presence
+    broadcastToRoom(room, {
+      type: 'presence:update',
+      payload: { peers: getRoomPeers(room) },
+    });
+
+    ws.on('message', (rawData) => {
+      let msg: ClientWsEvent | null = null;
+      try {
+        msg = JSON.parse(String(rawData)) as ClientWsEvent;
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+
+      const conn = room.connections.get(peerId);
+      if (!conn) return;
+      const nowIso = new Date().toISOString();
+
+      switch (msg.type) {
+        case 'presence:identify': {
+          const p = msg.payload;
+          conn.peer = {
+            ...conn.peer,
+            role: p.role === 'student' ? 'student' : 'teacher',
+            displayName: cleanText(p.displayName, 60) || conn.peer.displayName,
+            studentId: cleanText(p.studentId, 40) || undefined,
+            zpdLevel:
+              p.zpdLevel && ALLOWED_ZPD_LEVELS.has(p.zpdLevel) ? p.zpdLevel : conn.peer.zpdLevel,
+          };
+          broadcastToRoom(room, {
+            type: 'presence:update',
+            payload: { peers: getRoomPeers(room) },
+          });
+          break;
+        }
+
+        case 'distribution:update': {
+          if (conn.peer.role !== 'teacher') {
+            ws.send(
+              JSON.stringify({
+                type: 'error',
+                payload: { message: 'Chỉ Giáo viên mới có quyền phân phối góc nhìn bảng theo ZPD.' },
+              } satisfies ServerWsEvent)
+            );
+            return;
+          }
+          const level = msg.payload?.zpdLevel;
+          if (!level || !ALLOWED_ZPD_LEVELS.has(level)) return;
+          const prevRule = room.state.zpdDistribution[level];
+          const nextRule = sanitizeDistributionRule(level, msg.payload.patch || {}, prevRule);
+          room.state.zpdDistribution = {
+            ...room.state.zpdDistribution,
+            [level]: nextRule,
+          };
+          // Auto-open bridge if any ZPD group is distributed to 'bridge'
+          if (nextRule.targetBoardId === 'bridge') {
+            room.state.bridgeActive = true;
+          }
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'distribution:updated',
+            payload: {
+              version: room.state.version,
+              zpdDistribution: room.state.zpdDistribution,
+              bridgeActive: room.state.bridgeActive,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'distribution:replace_all': {
+          if (conn.peer.role !== 'teacher') return;
+          const incomingDist = msg.payload?.zpdDistribution;
+          if (!incomingDist || typeof incomingDist !== 'object') return;
+          const nextMap: ZpdDistributionMap = {
+            independent: sanitizeDistributionRule(
+              'independent',
+              incomingDist.independent || {},
+              room.state.zpdDistribution.independent
+            ),
+            in_zpd: sanitizeDistributionRule(
+              'in_zpd',
+              incomingDist.in_zpd || {},
+              room.state.zpdDistribution.in_zpd
+            ),
+            stuck: sanitizeDistributionRule(
+              'stuck',
+              incomingDist.stuck || {},
+              room.state.zpdDistribution.stuck
+            ),
+          };
+          room.state.zpdDistribution = nextMap;
+          if (typeof msg.payload.bridgeActive === 'boolean') {
+            room.state.bridgeActive = msg.payload.bridgeActive;
+          } else if (
+            Object.values(nextMap).some((r) => r.targetBoardId === 'bridge')
+          ) {
+            room.state.bridgeActive = true;
+          }
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'distribution:updated',
+            payload: {
+              version: room.state.version,
+              zpdDistribution: room.state.zpdDistribution,
+              bridgeActive: room.state.bridgeActive,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'classroom:patch': {
+          const patch = msg.payload;
+          if (!patch || typeof patch !== 'object') return;
+          const safePatch: Partial<SharedClassroomState> = {};
+
+          if (typeof patch.focusedBoardId === 'string' && ALLOWED_BOARD_IDS.has(patch.focusedBoardId)) {
+            safePatch.focusedBoardId = patch.focusedBoardId;
+            room.state.focusedBoardId = patch.focusedBoardId;
+          } else if (patch.focusedBoardId === null) {
+            safePatch.focusedBoardId = null;
+            room.state.focusedBoardId = null;
+          }
+
+          if (typeof patch.bridgeActive === 'boolean') {
+            safePatch.bridgeActive = patch.bridgeActive;
+            room.state.bridgeActive = patch.bridgeActive;
+          }
+          if (
+            patch.bridgeScaffoldStep === 0 ||
+            patch.bridgeScaffoldStep === 1 ||
+            patch.bridgeScaffoldStep === 2 ||
+            patch.bridgeScaffoldStep === 3
+          ) {
+            safePatch.bridgeScaffoldStep = patch.bridgeScaffoldStep;
+            room.state.bridgeScaffoldStep = patch.bridgeScaffoldStep;
+          }
+          if (typeof patch.slopeParam === 'number' && Number.isFinite(patch.slopeParam)) {
+            const clamped = Math.max(-5, Math.min(5, patch.slopeParam));
+            safePatch.slopeParam = clamped;
+            room.state.slopeParam = clamped;
+          }
+          if (typeof patch.interceptParam === 'number' && Number.isFinite(patch.interceptParam)) {
+            const clamped = Math.max(-5, Math.min(5, patch.interceptParam));
+            safePatch.interceptParam = clamped;
+            room.state.interceptParam = clamped;
+          }
+          if (typeof patch.tangentX === 'number' && Number.isFinite(patch.tangentX)) {
+            const clamped = Math.max(-3, Math.min(3, patch.tangentX));
+            safePatch.tangentX = clamped;
+            room.state.tangentX = clamped;
+          }
+          if (patch.boardTiers && typeof patch.boardTiers === 'object') {
+            const nextTiers = { ...room.state.boardTiers };
+            for (const [bId, tier] of Object.entries(patch.boardTiers)) {
+              if (
+                ALLOWED_BOARD_IDS.has(bId) &&
+                (tier === 'current' || tier === 'zpd' || tier === 'stretch')
+              ) {
+                nextTiers[bId] = tier;
+              }
+            }
+            safePatch.boardTiers = nextTiers;
+            room.state.boardTiers = nextTiers;
+          }
+          if (Array.isArray(patch.students) && patch.students.length > 0 && patch.students.length <= 24) {
+            safePatch.students = patch.students;
+            room.state.students = patch.students;
+          }
+
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'classroom:patched',
+            payload: {
+              version: room.state.version,
+              patch: safePatch,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'whiteboard:add_stroke': {
+          const boardId = cleanText(msg.payload?.boardId, 24);
+          if (!ALLOWED_BOARD_IDS.has(boardId)) return;
+
+          // If student is drawing, verify their ZPD group has draw permission
+          if (conn.peer.role === 'student') {
+            const stu = room.state.students.find((s) => s.id === conn.peer.studentId);
+            const zpdLvl = stu?.zpdState || conn.peer.zpdLevel || 'in_zpd';
+            if (!room.state.zpdDistribution[zpdLvl]?.allowStudentDraw) {
+              ws.send(
+                JSON.stringify({
+                  type: 'error',
+                  payload: { message: 'Giáo viên đang khóa quyền vẽ bảng cho nhóm ZPD của bạn.' },
+                } satisfies ServerWsEvent)
+              );
+              return;
+            }
+          }
+
+          const stroke = sanitizeStroke(msg.payload.stroke, conn.peer.role, conn.peer.displayName);
+          if (!stroke) return;
+          const board: BoardWhiteboardData = room.state.boardWhiteboards[boardId] || {
+            strokes: [],
+            notes: [],
+          };
+          // Idempotent duplicate check
+          if (board.strokes.some((s) => s.id === stroke.id)) return;
+          board.strokes = [...board.strokes.slice(-149), stroke];
+          room.state.boardWhiteboards[boardId] = board;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+
+          broadcastToRoom(room, {
+            type: 'whiteboard:stroke_added',
+            payload: {
+              version: room.state.version,
+              boardId,
+              stroke,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'whiteboard:add_note': {
+          const boardId = cleanText(msg.payload?.boardId, 24);
+          if (!ALLOWED_BOARD_IDS.has(boardId)) return;
+          if (conn.peer.role === 'student') {
+            const stu = room.state.students.find((s) => s.id === conn.peer.studentId);
+            const zpdLvl = stu?.zpdState || conn.peer.zpdLevel || 'in_zpd';
+            if (!room.state.zpdDistribution[zpdLvl]?.allowStudentDraw) return;
+          }
+          const note = sanitizeNote(msg.payload.note, conn.peer.role, conn.peer.displayName);
+          if (!note) return;
+          const board: BoardWhiteboardData = room.state.boardWhiteboards[boardId] || {
+            strokes: [],
+            notes: [],
+          };
+          if (board.notes.some((n) => n.id === note.id)) return;
+          board.notes = [...board.notes.slice(-29), note];
+          room.state.boardWhiteboards[boardId] = board;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+
+          broadcastToRoom(room, {
+            type: 'whiteboard:note_added',
+            payload: {
+              version: room.state.version,
+              boardId,
+              note,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'whiteboard:undo': {
+          const boardId = cleanText(msg.payload?.boardId, 24);
+          if (!ALLOWED_BOARD_IDS.has(boardId)) return;
+          const board: BoardWhiteboardData = room.state.boardWhiteboards[boardId] || {
+            strokes: [],
+            notes: [],
+          };
+          if (board.strokes.length > 0) {
+            board.strokes = board.strokes.slice(0, -1);
+          } else if (board.notes.length > 0) {
+            board.notes = board.notes.slice(0, -1);
+          } else {
+            return;
+          }
+          room.state.boardWhiteboards[boardId] = board;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'whiteboard:board_replaced',
+            payload: {
+              version: room.state.version,
+              boardId,
+              board,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'whiteboard:clear': {
+          if (conn.peer.role !== 'teacher') return;
+          const boardId = cleanText(msg.payload?.boardId, 24);
+          if (!ALLOWED_BOARD_IDS.has(boardId)) return;
+          const emptyBoard: BoardWhiteboardData = { strokes: [], notes: [] };
+          room.state.boardWhiteboards[boardId] = emptyBoard;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'whiteboard:board_replaced',
+            payload: {
+              version: room.state.version,
+              boardId,
+              board: emptyBoard,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'session:hydrate': {
+          if (conn.peer.role !== 'teacher') return;
+          const hydrated = msg.payload?.state;
+          if (!hydrated || typeof hydrated !== 'object') return;
+          room.state = {
+            ...room.state,
+            ...hydrated,
+            roomId: room.state.roomId,
+            version: room.state.version + 1,
+            updatedAt: nowIso,
+          };
+          broadcastToRoom(room, {
+            type: 'session:hydrated',
+            payload: { state: room.state },
+          });
+          break;
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      room.connections.delete(peerId);
+      broadcastToRoom(room, {
+        type: 'presence:update',
+        payload: { peers: getRoomPeers(room) },
+      });
+    });
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Toán Học Khai Sáng server + ZPD WebSocket running on http://0.0.0.0:${PORT}`);
   });
 }
 

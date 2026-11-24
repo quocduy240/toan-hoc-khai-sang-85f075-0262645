@@ -336,7 +336,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
   return (
     <section
       id="gia-su-ai"
-      className="py-16 lg:py-24 bg-[#0B192C] text-white border-y border-white/10"
+      className="py-16 lg:py-24 bg-[#0F2D52] text-white border-y border-white/10"
       aria-labelledby="tutor-section-heading"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -367,7 +367,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
           {/* LEFT ZONE: Unified 3-Mode Learning Stage (7 cols) */}
           <div className="lg:col-span-7 flex flex-col bg-[#10233C] border border-white/12 rounded-xl overflow-hidden">
             {/* Primary 3-Tab Studio Switcher */}
-            <div className="p-3 sm:p-4 border-b border-white/10 bg-[#0B192C] flex flex-wrap items-center justify-between gap-2">
+            <div className="p-3 sm:p-4 border-b border-white/10 bg-[#0F2D52] flex flex-wrap items-center justify-between gap-2">
               <div
                 role="tablist"
                 aria-label={lang === 'vi' ? 'Chế độ phòng tự học' : 'Study studio modes'}
@@ -433,7 +433,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
               <>
                 {/* Tutor Controls: Mode + Grade + Reset */}
                 <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-[#0D1E34] flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#0B192C] border border-white/10 rounded-lg">
+                  <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#0F2D52] border border-white/10 rounded-lg">
                     {(
                       [
                         { id: 'socratic', vi: 'Gợi mở Socratic', en: 'Socratic' },
@@ -447,7 +447,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                         onClick={() => setMode(item.id)}
                         className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           mode === item.id
-                            ? 'bg-white text-[#0B192C]'
+                            ? 'bg-white text-[#0F2D52]'
                             : 'text-slate-300 hover:text-white'
                         }`}
                       >
@@ -464,7 +464,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                       id="tutor-grade-select"
                       value={tutorGrade}
                       onChange={(e) => setTutorGrade(e.target.value)}
-                      className="h-8 px-2.5 rounded-md bg-[#0B192C] border border-white/15 text-xs font-medium text-white focus:border-[#C8102E] focus:outline-none"
+                      className="h-8 px-2.5 rounded-md bg-[#0F2D52] border border-white/15 text-xs font-medium text-white focus:border-[#C8102E] focus:outline-none"
                     >
                       {gradeOptions.map((g) => (
                         <option key={g} value={g}>
@@ -485,7 +485,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
 
                 {/* 3-Tier Socratic Scaffolding Ladder */}
                 {mode === 'socratic' && (
-                  <div className="px-4 sm:px-5 py-2.5 border-b border-white/10 bg-[#0B192C] flex flex-wrap items-center justify-between gap-2">
+                  <div className="px-4 sm:px-5 py-2.5 border-b border-white/10 bg-[#0F2D52] flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-slate-400">
                       {lang === 'vi' ? 'Thang gợi ý Socratic:' : 'Scaffolding Ladder:'}
                     </span>
@@ -542,8 +542,8 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                       <div
                         className={`max-w-[92%] rounded-lg px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
                           msg.role === 'user'
-                            ? 'bg-white text-[#0B192C] font-medium'
-                            : 'bg-[#0B192C] border border-white/12 text-slate-100'
+                            ? 'bg-white text-[#0F2D52] font-medium'
+                            : 'bg-[#0F2D52] border border-white/12 text-slate-100'
                         }`}
                       >
                         {msg.text}
@@ -620,7 +620,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                         type="button"
                         disabled={isSending}
                         onClick={() => sendTutorMessage(sample.prompt, sample.grade, 1)}
-                        className="px-2.5 py-1 text-xs font-medium text-slate-200 bg-[#0B192C] border border-white/15 rounded-md hover:border-white/40 hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                        className="px-2.5 py-1 text-xs font-medium text-slate-200 bg-[#0F2D52] border border-white/15 rounded-md hover:border-white/40 hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
                       >
                         {sample.label}
                       </button>
@@ -630,7 +630,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
 
                 {/* Attached Photo Preview Bar */}
                 {attachedImage && (
-                  <div className="px-4 sm:px-5 py-2.5 bg-[#0B192C] border-t border-white/10 flex items-center justify-between gap-3">
+                  <div className="px-4 sm:px-5 py-2.5 bg-[#0F2D52] border-t border-white/10 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <img
                         src={attachedImage.previewUrl}
@@ -663,7 +663,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                     e.preventDefault();
                     sendTutorMessage();
                   }}
-                  className="p-4 border-t border-white/10 bg-[#0B192C] flex flex-col sm:flex-row gap-2.5"
+                  className="p-4 border-t border-white/10 bg-[#0F2D52] flex flex-col sm:flex-row gap-2.5"
                 >
                   <input
                     ref={fileInputRef}
@@ -717,30 +717,30 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
           </div>
 
           {/* RIGHT ZONE: Automated 4-Week Study Roadmap Deck (5 cols) */}
-          <div className="lg:col-span-5 flex flex-col bg-white text-[#0B192C] rounded-xl border border-slate-200 p-5 sm:p-6">
+          <div className="lg:col-span-5 flex flex-col bg-white text-[#0F2D52] rounded-xl border border-slate-200 p-5 sm:p-6">
             <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-200">
               <div>
                 <p className="text-xs font-medium text-slate-500">
                   {lang === 'vi' ? 'Tự động hóa học thuật AI' : 'AI Academic Automation'}
                 </p>
-                <h3 className="text-lg font-bold text-[#0B192C] mt-1">
+                <h3 className="text-lg font-bold text-[#0F2D52] mt-1">
                   {lang === 'vi' ? 'Tạo lộ trình 4 tuần tự động' : 'Generate 4-Week Study Roadmap'}
                 </h3>
               </div>
-              <SlidersHorizontal className="w-5 h-5 text-[#0B192C] shrink-0 mt-1" strokeWidth={1.75} aria-hidden="true" />
+              <SlidersHorizontal className="w-5 h-5 text-[#0F2D52] shrink-0 mt-1" strokeWidth={1.75} aria-hidden="true" />
             </div>
 
             <form onSubmit={handleGenerateRoadmap} className="mt-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label htmlFor="diag-grade" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                  <label htmlFor="diag-grade" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                     {lang === 'vi' ? 'Khối lớp hiện tại' : 'Current Grade'}
                   </label>
                   <select
                     id="diag-grade"
                     value={diagGrade}
                     onChange={(e) => setDiagGrade(e.target.value)}
-                    className="w-full h-11 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                    className="w-full h-11 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
                   >
                     {gradeOptions.map((g) => (
                       <option key={g} value={g}>
@@ -751,14 +751,14 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                 </div>
 
                 <div>
-                  <label htmlFor="diag-goal" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                  <label htmlFor="diag-goal" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                     {lang === 'vi' ? 'Mục tiêu ưu tiên' : 'Primary Goal'}
                   </label>
                   <select
                     id="diag-goal"
                     value={diagGoal}
                     onChange={(e) => setDiagGoal(e.target.value)}
-                    className="w-full h-11 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                    className="w-full h-11 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
                   >
                     {goalOptions.map((g) => (
                       <option key={g} value={g}>
@@ -770,7 +770,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
               </div>
 
               <div>
-                <label htmlFor="diag-topic" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                <label htmlFor="diag-topic" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                   {lang === 'vi' ? 'Chuyên đề con hay gặp khó khăn' : 'Topics needing the most clarity'}
                 </label>
                 <input
@@ -779,13 +779,13 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                   maxLength={120}
                   value={weakTopic}
                   onChange={(e) => setWeakTopic(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
                 />
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="diag-hours" className="text-xs font-semibold text-[#0B192C]">
+                  <label htmlFor="diag-hours" className="text-xs font-semibold text-[#0F2D52]">
                     {lang === 'vi' ? 'Thời lượng tự học mỗi tuần' : 'Weekly self-study budget'}
                   </label>
                   <span className="font-mono text-xs font-semibold text-[#C8102E] tabular-nums">
@@ -813,7 +813,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
               <button
                 type="submit"
                 disabled={isGeneratingPlan}
-                className="w-full min-h-[44px] px-5 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-sm font-medium transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] px-5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-60 text-white text-sm font-medium transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isGeneratingPlan ? (
                   <>
@@ -840,7 +840,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
             <div className="mt-5 pt-5 border-t border-slate-200 flex-1 flex flex-col">
               {!plan ? (
                 <div className="flex-1 flex flex-col justify-center bg-[#F8FAFC] border border-slate-200 rounded-lg p-4">
-                  <p className="text-sm font-semibold text-[#0B192C]">
+                  <p className="text-sm font-semibold text-[#0F2D52]">
                     {lang === 'vi' ? 'Lộ trình cá nhân hóa sẽ hiển thị tại đây' : 'Your personalized 4-week plan appears here'}
                   </p>
                   <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
@@ -861,11 +861,11 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                   <div className="divide-y divide-slate-200 border-y border-slate-200">
                     {plan.weeks.slice(0, 4).map((w) => (
                       <div key={w.weekNumber} className="py-2.5 flex items-start gap-3">
-                        <span className="font-mono text-xs font-semibold text-[#0B192C] tabular-nums shrink-0 mt-0.5">
+                        <span className="font-mono text-xs font-semibold text-[#0F2D52] tabular-nums shrink-0 mt-0.5">
                           {lang === 'vi' ? `T0${w.weekNumber}` : `W0${w.weekNumber}`}
                         </span>
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-[#0B192C]">{w.focusTitle}</p>
+                          <p className="text-xs font-semibold text-[#0F2D52]">{w.focusTitle}</p>
                           <p className="text-xs text-slate-600 mt-0.5">{w.coreSkill}</p>
                           <p className="text-[11px] font-mono text-slate-500 mt-1">{w.practiceQuota}</p>
                         </div>
@@ -874,7 +874,7 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                   </div>
 
                   <div className="flex items-start gap-2 text-xs text-slate-700">
-                    <CheckCircle2 className="w-4 h-4 text-[#0B192C] shrink-0 mt-0.5" aria-hidden="true" />
+                    <CheckCircle2 className="w-4 h-4 text-[#0F2D52] shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{plan.expectedOutcome}</span>
                   </div>
 

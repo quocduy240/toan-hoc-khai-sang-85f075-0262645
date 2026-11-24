@@ -341,7 +341,7 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
     <div className="flex flex-col h-full">
       {/* Level Selector Bar */}
       <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-[#0D1E34] flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#0B192C] border border-white/10 rounded-lg">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#0F2D52] border border-white/10 rounded-lg">
           {(['primary', 'secondary', 'highschool'] as const).map((lvl) => (
             <button
               key={lvl}
@@ -372,7 +372,7 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
           const pickedId = answers[q.id];
           const pickedOption = q.options.find((o) => o.id === pickedId);
           return (
-            <div key={q.id} className="p-4 rounded-lg bg-[#0B192C] border border-white/10 space-y-3">
+            <div key={q.id} className="p-4 rounded-lg bg-[#0F2D52] border border-white/10 space-y-3">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
                 <span className="font-mono text-[#E8455E]">0{idx + 1} / 03</span>
                 <span>{lang === 'vi' ? q.skillVi : q.skillEn}</span>
@@ -393,7 +393,7 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
                       className={`w-full text-left px-3.5 py-2.5 rounded-lg border text-xs leading-relaxed transition-colors cursor-pointer ${
                         selected
                           ? opt.isOptimal
-                            ? 'bg-white text-[#0B192C] border-white font-semibold'
+                            ? 'bg-white text-[#0F2D52] border-white font-semibold'
                             : 'bg-[#C8102E]/20 text-white border-[#C8102E] font-medium'
                           : 'bg-[#10233C] text-slate-200 border-white/12 hover:border-white/35'
                       }`}
@@ -415,7 +415,7 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
 
         {/* Diagnostic Result Summary Card */}
         {completed && (
-          <div className="p-4 rounded-lg bg-white text-[#0B192C] border border-slate-200 space-y-3">
+          <div className="p-4 rounded-lg bg-white text-[#0F2D52] border border-slate-200 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-[#C8102E]" aria-hidden="true" />

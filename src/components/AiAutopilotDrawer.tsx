@@ -171,14 +171,14 @@ export function AiAutopilotDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0B192C]/55 flex justify-end"
+      className="fixed inset-0 z-50 bg-[#0F2D52]/55 flex justify-end"
       role="dialog"
       aria-modal="true"
       aria-labelledby="autopilot-drawer-title"
     >
       <div className="w-full max-w-2xl bg-white h-full flex flex-col border-l border-slate-200 overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 bg-[#0B192C] text-white flex items-center justify-between gap-4">
+        <div className="px-6 py-4 bg-[#0F2D52] text-white flex items-center justify-between gap-4">
           <div>
             <p className="text-xs text-slate-300">
               {lang === 'vi'
@@ -206,7 +206,7 @@ export function AiAutopilotDrawer({
               type="button"
               onClick={() => setTab('article')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                tab === 'article' ? 'bg-white text-[#0B192C] shadow-sm' : 'text-slate-600 hover:text-[#0B192C]'
+                tab === 'article' ? 'bg-white text-[#0F2D52] shadow-sm' : 'text-slate-600 hover:text-[#0F2D52]'
               }`}
             >
               <FileText className="w-3.5 h-3.5" aria-hidden="true" />
@@ -217,7 +217,7 @@ export function AiAutopilotDrawer({
               type="button"
               onClick={() => setTab('seo')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                tab === 'seo' ? 'bg-white text-[#0B192C] shadow-sm' : 'text-slate-600 hover:text-[#0B192C]'
+                tab === 'seo' ? 'bg-white text-[#0F2D52] shadow-sm' : 'text-slate-600 hover:text-[#0F2D52]'
               }`}
             >
               <Search className="w-3.5 h-3.5" aria-hidden="true" />
@@ -228,7 +228,7 @@ export function AiAutopilotDrawer({
               type="button"
               onClick={() => setTab('promo')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                tab === 'promo' ? 'bg-white text-[#0B192C] shadow-sm' : 'text-slate-600 hover:text-[#0B192C]'
+                tab === 'promo' ? 'bg-white text-[#0F2D52] shadow-sm' : 'text-slate-600 hover:text-[#0F2D52]'
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -243,7 +243,7 @@ export function AiAutopilotDrawer({
           {tab === 'article' && (
             <div className="space-y-5">
               <div>
-                <h3 className="text-base font-bold text-[#0B192C]">
+                <h3 className="text-base font-bold text-[#0F2D52]">
                   {lang === 'vi'
                     ? 'Tự viết & đăng bài mới theo lịch ngành Giáo dục'
                     : 'Auto-Write & Publish Industry Articles'}
@@ -257,7 +257,7 @@ export function AiAutopilotDrawer({
 
               <form onSubmit={handleRunArticleAutopilot} className="space-y-4">
                 <div>
-                  <label htmlFor="ap-topic" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                  <label htmlFor="ap-topic" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                     {lang === 'vi' ? 'Chủ đề bài viết' : 'Article Topic'}
                   </label>
                   <input
@@ -266,7 +266,7 @@ export function AiAutopilotDrawer({
                     maxLength={140}
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0B192C]"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
                   />
                   <div className="flex flex-wrap gap-1.5 mt-2">
                     {TOPIC_PRESETS.map((preset) => (
@@ -283,7 +283,7 @@ export function AiAutopilotDrawer({
                 </div>
 
                 <div>
-                  <label htmlFor="ap-audience" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                  <label htmlFor="ap-audience" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                     {lang === 'vi' ? 'Đối tượng độc giả' : 'Target Audience'}
                   </label>
                   <input
@@ -292,7 +292,7 @@ export function AiAutopilotDrawer({
                     maxLength={60}
                     value={audience}
                     onChange={(e) => setAudience(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0B192C]"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
                   />
                 </div>
 
@@ -337,7 +337,7 @@ export function AiAutopilotDrawer({
 
               {generatedArticle && (
                 <div className="p-4 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0B192C]">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0F2D52]">
                     <CheckCircle2 className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
                     <span>
                       {lang === 'vi'
@@ -349,7 +349,7 @@ export function AiAutopilotDrawer({
                     {generatedArticle.categoryVi} · {generatedArticle.readMinutes} phút đọc ·{' '}
                     {generatedArticle.publishedDate}
                   </p>
-                  <h4 className="text-sm font-bold text-[#0B192C]">{generatedArticle.titleVi}</h4>
+                  <h4 className="text-sm font-bold text-[#0F2D52]">{generatedArticle.titleVi}</h4>
                   <p className="text-xs text-slate-600 leading-relaxed">{generatedArticle.excerptVi}</p>
                 </div>
               )}
@@ -360,7 +360,7 @@ export function AiAutopilotDrawer({
           {tab === 'seo' && (
             <div className="space-y-5">
               <div>
-                <h3 className="text-base font-bold text-[#0B192C]">
+                <h3 className="text-base font-bold text-[#0F2D52]">
                   {lang === 'vi'
                     ? 'Tự tối ưu hóa SEO On-page, Meta & Schema JSON-LD'
                     : 'Auto-Optimize On-Page SEO, Meta & JSON-LD Schema'}
@@ -374,7 +374,7 @@ export function AiAutopilotDrawer({
 
               <form onSubmit={handleRunSeoAutopilot} className="space-y-4">
                 <div>
-                  <label htmlFor="ap-kw" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                  <label htmlFor="ap-kw" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                     {lang === 'vi' ? 'Từ khóa trọng tâm cần tối ưu' : 'Primary Target Keyword'}
                   </label>
                   <input
@@ -383,14 +383,14 @@ export function AiAutopilotDrawer({
                     maxLength={80}
                     value={focusKeyword}
                     onChange={(e) => setFocusKeyword(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0B192C]"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={seoLoading}
-                  className="min-h-[44px] px-5 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  className="min-h-[44px] px-5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
                 >
                   {seoLoading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                   <span>
@@ -419,21 +419,21 @@ export function AiAutopilotDrawer({
                 </p>
                 <div className="p-3.5 bg-white border border-slate-200 rounded-md space-y-1">
                   <p className="font-mono text-[11px] text-slate-500">https://toankhaisang.app</p>
-                  <p className="text-sm font-semibold text-[#0B192C]">{activeSeo.metaTitle}</p>
+                  <p className="text-sm font-semibold text-[#0F2D52]">{activeSeo.metaTitle}</p>
                   <p className="text-xs text-slate-600 leading-relaxed">{activeSeo.metaDescription}</p>
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums">
                   <div className="p-2.5 bg-white border border-slate-200 rounded">
                     <span className="text-slate-500 block text-[11px]">Title length</span>
-                    <span className="font-semibold text-[#0B192C]">{activeSeo.metaTitle.length} chars</span>
+                    <span className="font-semibold text-[#0F2D52]">{activeSeo.metaTitle.length} chars</span>
                   </div>
                   <div className="p-2.5 bg-white border border-slate-200 rounded">
                     <span className="text-slate-500 block text-[11px]">Schema Type</span>
-                    <span className="font-semibold text-[#0B192C]">{activeSeo.schemaType}</span>
+                    <span className="font-semibold text-[#0F2D52]">{activeSeo.schemaType}</span>
                   </div>
                 </div>
                 <p className="text-xs text-slate-600">
-                  <span className="font-semibold text-[#0B192C]">Keywords: </span>
+                  <span className="font-semibold text-[#0F2D52]">Keywords: </span>
                   {activeSeo.keywords.join(' · ')}
                 </p>
               </div>
@@ -444,7 +444,7 @@ export function AiAutopilotDrawer({
           {tab === 'promo' && (
             <div className="space-y-5">
               <div>
-                <h3 className="text-base font-bold text-[#0B192C]">
+                <h3 className="text-base font-bold text-[#0F2D52]">
                   {lang === 'vi'
                     ? 'Tự cập nhật khuyến mãi & Tóm tắt báo cáo khách hàng'
                     : 'Auto-Update Promotions & Summarize Anonymized Leads'}
@@ -461,19 +461,19 @@ export function AiAutopilotDrawer({
                 <div className="grid grid-cols-3 gap-3 p-3.5 bg-[#F8FAFC] border border-slate-200 rounded-lg text-xs">
                   <div>
                     <p className="text-slate-500">{lang === 'vi' ? 'Tổng hồ sơ' : 'Total Leads'}</p>
-                    <p className="font-mono text-lg font-bold text-[#0B192C] tabular-nums mt-0.5">
+                    <p className="font-mono text-lg font-bold text-[#0F2D52] tabular-nums mt-0.5">
                       {leadStats.totalBookings}
                     </p>
                   </div>
                   <div>
                     <p className="text-slate-500">{lang === 'vi' ? 'Khối quan tâm nhất' : 'Top Grade'}</p>
-                    <p className="font-semibold text-[#0B192C] mt-1">
+                    <p className="font-semibold text-[#0F2D52] mt-1">
                       {leadStats.byGrade[0]?.grade ?? 'Lớp 8'}
                     </p>
                   </div>
                   <div>
                     <p className="text-slate-500">{lang === 'vi' ? 'Khung giờ cao điểm' : 'Peak Slot'}</p>
-                    <p className="font-semibold text-[#0B192C] mt-1 truncate" title={leadStats.peakSlot}>
+                    <p className="font-semibold text-[#0F2D52] mt-1 truncate" title={leadStats.peakSlot}>
                       {leadStats.peakSlot.split('(')[0].trim()}
                     </p>
                   </div>
@@ -482,7 +482,7 @@ export function AiAutopilotDrawer({
 
               <form onSubmit={handleRunPromoReport} className="space-y-4">
                 <div>
-                  <label htmlFor="ap-goal" className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                  <label htmlFor="ap-goal" className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                     {lang === 'vi' ? 'Mục tiêu đợt tuyển sinh' : 'Campaign Objective'}
                   </label>
                   <input
@@ -491,7 +491,7 @@ export function AiAutopilotDrawer({
                     maxLength={120}
                     value={campaignGoal}
                     onChange={(e) => setCampaignGoal(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0B192C]"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
                   />
                 </div>
 
@@ -540,7 +540,7 @@ export function AiAutopilotDrawer({
                     <p className="font-semibold text-[#C8102E]">
                       {lang === 'vi' ? 'Thông điệp ưu đãi mới' : 'Updated Offer Headline'}
                     </p>
-                    <p className="text-sm font-bold text-[#0B192C] mt-1">
+                    <p className="text-sm font-bold text-[#0F2D52] mt-1">
                       {lang === 'vi' ? promoReport.promotion.headlineVi : promoReport.promotion.headlineEn}
                     </p>
                     <p className="text-slate-600 mt-1">
@@ -550,7 +550,7 @@ export function AiAutopilotDrawer({
                   </div>
 
                   <div className="pt-3 border-t border-slate-200">
-                    <p className="font-semibold text-[#0B192C]">
+                    <p className="font-semibold text-[#0F2D52]">
                       {lang === 'vi' ? 'Tóm tắt báo cáo khách hàng' : 'Executive Lead Summary'}
                     </p>
                     <p className="text-slate-700 mt-1 leading-relaxed">{promoReport.executiveSummary}</p>
@@ -558,7 +558,7 @@ export function AiAutopilotDrawer({
                   </div>
 
                   <div className="pt-3 border-t border-slate-200">
-                    <p className="font-semibold text-[#0B192C] mb-1.5">
+                    <p className="font-semibold text-[#0F2D52] mb-1.5">
                       {lang === 'vi' ? '3 Hành động đề xuất cho tư vấn tuyển sinh:' : '3 Recommended Actions:'}
                     </p>
                     <ul className="space-y-1.5 text-slate-700">

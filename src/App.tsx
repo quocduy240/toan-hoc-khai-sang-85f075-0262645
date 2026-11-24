@@ -13,6 +13,8 @@ import {
   Award,
   Search,
   Download,
+  Lock,
+  Compass,
 } from 'lucide-react';
 import {
   ASSET_IMAGES,
@@ -37,13 +39,30 @@ import { StudioCompanionDock } from './components/StudioCompanionDock';
 import { TuitionEstimator } from './components/TuitionEstimator';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
 import { OperationsPortal } from './components/OperationsPortal';
+import { BackendCmsPortal } from './components/BackendCmsPortal';
+import { ZpdMultiBoardClassroom } from './components/ZpdMultiBoardClassroom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 import { auth } from './firebase';
-import { createEnrollmentAndAudit, ensureUserProfile } from './services/operationsService';
+import {
+  createEnrollmentAndAudit,
+  ensureUserProfile,
+  subscribeSiteCms,
+} from './services/operationsService';
+
+type ActiveView = 'public' | 'operations' | 'backend' | 'zpd';
+
+function getInitialViewFromHash(): ActiveView {
+  if (typeof window === 'undefined') return 'public';
+  const hash = window.location.hash.toLowerCase();
+  if (hash === '#backend' || hash === '#admin' || hash === '#cms') return 'backend';
+  if (hash === '#zpd' || hash === '#classroom') return 'zpd';
+  if (hash === '#operations' || hash === '#ops') return 'operations';
+  return 'public';
+}
 
 export default function App() {
-  const [activeView, setActiveView] = useState<'public' | 'operations'>('public');
+  const [activeView, setActiveView] = useState<ActiveView>(getInitialViewFromHash);
   const [lang, setLang] = useState<Lang>('vi');
   const [cms, setCms] = useState<CmsData>(FALLBACK_CMS);
   const [cmsOpen, setCmsOpen] = useState(false);
@@ -66,22 +85,92 @@ export default function App() {
   const [prefilledGrade, setPrefilledGrade] = useState<string>('Lớp 8');
   const [prefilledNote, setPrefilledNote] = useState<string>('');
 
+  function navigateView(nextView: ActiveView) {
+    setActiveView(nextView);
+    if (typeof window !== 'undefined') {
+      const targetHash =
+        nextView === 'backend'
+          ? '#backend'
+          : nextView === 'zpd'
+          ? '#zpd'
+          : nextView === 'operations'
+          ? '#operations'
+          : '';
+      if (targetHash) {
+        window.history.replaceState(null, '', targetHash);
+      } else if (
+        window.location.hash === '#backend' ||
+        window.location.hash === '#zpd' ||
+        window.location.hash === '#operations'
+      ) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = getInitialViewFromHash();
+      if (next !== 'public') {
+        setActiveView(next);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   useEffect(() => {
     let active = true;
     fetch('/api/cms')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: CmsData | null) => {
         if (active && data && Array.isArray(data.courses)) {
-          setCms(data);
+          setCms((prev) => ({
+            ...prev,
+            ...data,
+            faculty: data.faculty && data.faculty.length > 0 ? data.faculty : prev.faculty,
+          }));
         }
       })
       .catch(() => {
         // Keep zero-latency FALLBACK_CMS if initial fetch is offline
       });
+
+    // Live Firestore Phase 2 CMS subscription (SuperAdmin / Admin live publishing)
+    const unsubscribeFirestoreCms = subscribeSiteCms((remoteCms) => {
+      if (active && remoteCms && Array.isArray(remoteCms.courses)) {
+        setCms((prev) => ({
+          ...prev,
+          ...remoteCms,
+          faculty:
+            remoteCms.faculty && remoteCms.faculty.length > 0
+              ? remoteCms.faculty
+              : prev.faculty,
+        }));
+      }
+    });
+
     return () => {
       active = false;
+      unsubscribeFirestoreCms();
     };
   }, []);
+
+  const brandName = cms.brandName?.trim() || BRAND_CONFIG.name;
+  const brandShortName = cms.brandShortName?.trim() || BRAND_CONFIG.shortName;
+  const activeDomain = cms.domain?.trim() || BRAND_CONFIG.domain;
+  const activeOrigin = activeDomain.startsWith('http') ? activeDomain : `https://${activeDomain}`;
+  const activeSlogan =
+    lang === 'vi'
+      ? cms.sloganVi?.trim() || BRAND_CONFIG.sloganVi
+      : cms.sloganEn?.trim() || BRAND_CONFIG.sloganEn;
+  const activePhilosophy =
+    lang === 'vi'
+      ? cms.philosophyVi?.trim() || BRAND_CONFIG.philosophyVi
+      : cms.philosophyEn?.trim() || BRAND_CONFIG.philosophyEn;
+  const activeFaculty =
+    cms.faculty && cms.faculty.length > 0 ? cms.faculty : FACULTY_PROFILES;
 
   // Sync live On-Page SEO Meta, OpenGraph, Canonical & Schema.org JSON-LD whenever CMS/AI Auto-Pilot updates SEO
   useEffect(() => {
@@ -94,29 +183,30 @@ export default function App() {
     setMeta('meta[name="description"]', cms.seo.metaDescription);
     setMeta('meta[property="og:title"]', cms.seo.metaTitle);
     setMeta('meta[property="og:description"]', cms.seo.metaDescription);
-    setMeta('meta[property="og:url"]', `${BRAND_CONFIG.origin}/`);
+    setMeta('meta[property="og:url"]', `${activeOrigin}/`);
     setMeta('meta[name="twitter:title"]', cms.seo.metaTitle);
     setMeta('meta[name="twitter:description"]', cms.seo.metaDescription);
     const canonicalEl = document.querySelector('link[rel="canonical"]');
     if (canonicalEl) {
-      canonicalEl.setAttribute('href', `${BRAND_CONFIG.origin}/`);
+      canonicalEl.setAttribute('href', `${activeOrigin}/`);
     }
     const ldScript = document.getElementById('khaisang-jsonld');
     if (ldScript) {
       const schemaObj = {
         '@context': 'https://schema.org',
         '@type': cms.seo.schemaType || 'EducationalOrganization',
-        name: BRAND_CONFIG.name,
-        url: BRAND_CONFIG.origin,
-        slogan: BRAND_CONFIG.sloganVi,
-        description: cms.seo.metaDescription,
+        name: brandName,
+        alternateName: brandShortName,
+        url: activeOrigin,
+        slogan: cms.sloganVi || BRAND_CONFIG.sloganVi,
+        description: `${cms.seo.metaDescription} Triết lý ${brandShortName}: ${cms.philosophyVi || BRAND_CONFIG.philosophyVi}`,
         keywords: cms.seo.keywords.join(', '),
         educationalLevel: 'Grades 4-12',
         availableLanguage: ['vi', 'en'],
       };
       ldScript.textContent = JSON.stringify(schemaObj);
     }
-  }, [cms.seo]);
+  }, [cms.seo, cms.sloganVi, cms.philosophyVi, brandName, brandShortName, activeOrigin]);
 
   const ui = getUiText(lang);
 
@@ -268,7 +358,33 @@ export default function App() {
           lang={lang}
           courses={cms.courses}
           onToggleLang={setLang}
-          onBackToHome={() => setActiveView('public')}
+          onBackToHome={() => navigateView('public')}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (activeView === 'backend') {
+    return (
+      <ErrorBoundary>
+        <BackendCmsPortal
+          lang={lang}
+          cms={cms}
+          onCmsUpdated={(next) => setCms(next)}
+          onBackToHome={() => navigateView('public')}
+          onOpenZpdClassroom={() => navigateView('zpd')}
+          onOpenOperationsPortal={() => navigateView('operations')}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (activeView === 'zpd') {
+    return (
+      <ErrorBoundary>
+        <ZpdMultiBoardClassroom
+          lang={lang}
+          onBackToHome={() => navigateView('public')}
         />
       </ErrorBoundary>
     );
@@ -276,51 +392,52 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-[#F8FAFC] text-[#0B192C] flex flex-col">
+      <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
       {/* STRICT 3-ZONE TOP BAR CONTRACT */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Single text element wordmark */}
           <a
             href="#top"
-            className="font-display text-lg font-bold tracking-tight text-[#0B192C] whitespace-nowrap shrink-0"
+            className="font-display text-lg font-bold tracking-tight text-[#0F2D52] whitespace-nowrap shrink-0"
           >
-            Toán Học Khai Sáng
+            {brandName}
           </a>
 
           {/* Zone 2: 5 concise single-line text nav links */}
           <nav
             aria-label={lang === 'vi' ? 'Điều hướng chính' : 'Primary navigation'}
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
+            className="hidden md:flex items-center gap-7 text-sm font-medium text-[#1E4B85]"
           >
             <a
               href="#phuong-phap"
-              className="hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0"
             >
               {ui.nav.method}
             </a>
             <a
               href="#gia-su-ai"
-              className="hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0"
             >
               {ui.nav.tutor}
             </a>
+            <button
+              type="button"
+              onClick={() => navigateView('zpd')}
+              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Lớp học ZPD' : 'ZPD Classroom'}
+            </button>
             <a
               href="#chuong-trinh"
-              className="hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0"
             >
               {ui.nav.programs}
             </a>
-            <a
-              href="#bai-viet"
-              className="hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0"
-            >
-              {ui.nav.articles}
-            </a>
             <button
               type="button"
-              onClick={() => setActiveView('operations')}
-              className="hover:text-[#C8102E] text-[#0B192C] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => navigateView('operations')}
+              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {lang === 'vi' ? 'Cổng Vận Hành' : 'Operations Portal'}
             </button>
@@ -340,7 +457,7 @@ export default function App() {
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-expanded={mobileMenuOpen}
               aria-label={lang === 'vi' ? 'Mở menu' : 'Toggle menu'}
-              className="md:hidden w-11 h-11 rounded-lg border border-slate-200 flex items-center justify-center text-[#0B192C] cursor-pointer"
+              className="md:hidden w-11 h-11 rounded-lg border border-slate-200 flex items-center justify-center text-[#0F2D52] cursor-pointer"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -360,7 +477,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => scrollToSection(item.id)}
-                className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-[#0B192C] hover:bg-slate-100 cursor-pointer"
+                className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
               >
                 {item.label}
               </button>
@@ -369,11 +486,31 @@ export default function App() {
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
-                setActiveView('operations');
+                navigateView('zpd');
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Lớp học Online Đa bảng ZPD (Vygotsky)' : 'ZPD Multi-Board Online Classroom'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                navigateView('operations');
               }}
               className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#C8102E] hover:bg-slate-100 cursor-pointer"
             >
               {lang === 'vi' ? 'Cổng Vận Hành (5 Vai Trò)' : 'Operations Portal (5 Roles)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                navigateView('backend');
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] bg-slate-50 border border-slate-200 hover:bg-slate-100 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Đăng nhập Backend CMS (Giai đoạn 2)' : 'Backend CMS Login (Phase 2)'}
             </button>
             <button
               type="button"
@@ -392,25 +529,25 @@ export default function App() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-16 lg:pb-20">
             {/* Quiet Editorial Notice & Workspace Controls Line (zero pills) */}
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-7 mb-8 lg:mb-12 border-b border-slate-200 text-xs text-slate-600">
-              <p className="font-medium text-[#0B192C]">
+              <p className="font-medium text-[#0F2D52]">
                 {lang === 'vi' ? cms.announcementVi : cms.announcementEn}
               </p>
 
-              {/* Workspace Utility Controls: Multilingual + CMS + AI Auto-Pilot */}
+              {/* Workspace Utility Controls: Multilingual + Backend CMS + Quick CMS + AI Auto-Pilot */}
               <div className="flex flex-wrap items-center gap-3.5 shrink-0">
                 <div
                   className="inline-flex items-center gap-1.5"
                   role="group"
                   aria-label={ui.hero.langLabel}
                 >
-                  <Globe className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                  <Globe className="w-3.5 h-3.5 text-[#1E4B85]" aria-hidden="true" />
                   <button
                     type="button"
                     onClick={() => setLang('vi')}
                     className={`px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
                       lang === 'vi'
-                        ? 'bg-[#0B192C] text-white'
-                        : 'text-slate-600 hover:text-[#0B192C]'
+                        ? 'bg-[#0F2D52] text-white'
+                        : 'text-[#1E4B85] hover:text-[#0F2D52]'
                     }`}
                   >
                     VI
@@ -420,8 +557,8 @@ export default function App() {
                     onClick={() => setLang('en')}
                     className={`px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
                       lang === 'en'
-                        ? 'bg-[#0B192C] text-white'
-                        : 'text-slate-600 hover:text-[#0B192C]'
+                        ? 'bg-[#0F2D52] text-white'
+                        : 'text-[#1E4B85] hover:text-[#0F2D52]'
                     }`}
                   >
                     EN
@@ -434,8 +571,21 @@ export default function App() {
 
                 <button
                   type="button"
+                  onClick={() => navigateView('backend')}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F2D52] hover:text-[#C8102E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Backend CMS' : 'Backend CMS'}</span>
+                </button>
+
+                <span aria-hidden="true" className="text-slate-300">
+                  /
+                </span>
+
+                <button
+                  type="button"
                   onClick={() => setCmsOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-[#0B192C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E4B85] hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{ui.hero.cmsBtn}</span>
@@ -462,17 +612,22 @@ export default function App() {
               <div className="lg:col-span-6 flex flex-col justify-between py-1">
                 <div>
                   <p className="text-xs font-semibold tracking-wide text-[#C8102E] mb-3">
-                    {ui.hero.kicker}
+                    {activeDomain} · {activeSlogan}
                   </p>
-                  <h1 className="font-display text-3xl sm:text-5xl lg:text-[52px] font-bold tracking-tight text-[#0B192C] leading-[1.12]">
+                  <h1 className="font-display text-3xl sm:text-5xl lg:text-[52px] font-bold tracking-tight text-[#0F2D52] leading-[1.12]">
                     {lang === 'vi' ? cms.heroHeadlineVi : cms.heroHeadlineEn}
                   </h1>
-                  <p className="mt-6 text-base text-slate-600 leading-[1.7] max-w-[60ch]">
+                  <p className="mt-4 text-sm sm:text-base font-semibold text-[#163B6B]">
+                    {lang === 'vi'
+                      ? `Triết lý ${brandShortName}: “${activePhilosophy}”`
+                      : `${brandShortName} Philosophy: “${activePhilosophy}”`}
+                  </p>
+                  <p className="mt-4 text-base text-[#1E4B85]/90 leading-[1.7] max-w-[60ch]">
                     {lang === 'vi' ? cms.heroSubheadVi : cms.heroSubheadEn}
                   </p>
                 </div>
 
-                <div className="mt-9 pt-8 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="mt-9 pt-8 border-t border-slate-200 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3.5">
                   <button
                     type="button"
                     onClick={() => scrollToSection('dang-ky')}
@@ -484,8 +639,17 @@ export default function App() {
 
                   <button
                     type="button"
+                    onClick={() => navigateView('zpd')}
+                    className="min-h-[48px] px-5 py-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Compass className="w-4 h-4" aria-hidden="true" />
+                    <span>{lang === 'vi' ? 'Lớp học Đa bảng ZPD' : 'ZPD Multi-Board Class'}</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => scrollToSection('gia-su-ai')}
-                    className="min-h-[48px] px-5 py-3 rounded-lg border border-slate-300 hover:border-[#0B192C] text-[#0B192C] text-sm font-semibold transition-colors inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[48px] px-5 py-3 rounded-lg border border-[#0F2D52]/25 hover:border-[#0F2D52] text-[#0F2D52] text-sm font-semibold transition-colors inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {ui.hero.secondaryCta}
                   </button>
@@ -494,7 +658,7 @@ export default function App() {
 
               {/* Right Focal Editorial Visual (6 cols, stretched full height) */}
               <div className="lg:col-span-6 flex">
-                <div className="relative w-full min-h-[300px] sm:min-h-[380px] lg:min-h-[440px] rounded-xl overflow-hidden border border-slate-200 bg-[#0B192C]">
+                <div className="relative w-full min-h-[300px] sm:min-h-[380px] lg:min-h-[440px] rounded-xl overflow-hidden border border-slate-200 bg-[#0F2D52]">
                   <ResilientImage
                     src={ASSET_IMAGES.hero}
                     alt={
@@ -505,7 +669,7 @@ export default function App() {
                     loading="eager"
                     className="w-full h-full object-cover"
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0B192C]/90 via-[#0B192C]/45 to-transparent p-6 pt-16 text-white">
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0F2D52]/90 via-[#0F2D52]/45 to-transparent p-6 pt-16 text-white">
                     <p className="text-sm sm:text-base font-semibold leading-snug">
                       {ui.hero.imageCaptionTitle}
                     </p>
@@ -522,10 +686,10 @@ export default function App() {
               <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
                 {VALUE_METRICS.map((m) => (
                   <div key={m.value} className="py-6 sm:px-6 first:pl-0 last:pr-0">
-                    <p className="font-mono text-2xl sm:text-3xl font-semibold text-[#0B192C] tabular-nums tracking-tight">
+                    <p className="font-mono text-2xl sm:text-3xl font-semibold text-[#0F2D52] tabular-nums tracking-tight">
                       {m.value}
                     </p>
-                    <p className="text-sm font-semibold text-[#0B192C] mt-1.5">
+                    <p className="text-sm font-semibold text-[#0F2D52] mt-1.5">
                       {lang === 'vi' ? m.labelVi : m.labelEn}
                     </p>
                     <p className="text-xs text-slate-600 mt-1 leading-relaxed">
@@ -546,7 +710,7 @@ export default function App() {
               <div className="lg:col-span-6 space-y-8">
                 <div>
                   <p className="text-xs font-medium text-slate-500 mb-3">{ui.method.kicker}</p>
-                  <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight">
+                  <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0F2D52] leading-tight">
                     {ui.method.heading}
                   </h2>
                   <p className="mt-4 text-slate-600 text-base leading-relaxed">{ui.method.subhead}</p>
@@ -559,7 +723,7 @@ export default function App() {
                         {pillar.number}.
                       </span>
                       <div>
-                        <h3 className="text-base font-bold text-[#0B192C]">
+                        <h3 className="text-base font-bold text-[#0F2D52]">
                           {lang === 'vi' ? pillar.titleVi : pillar.titleEn}
                         </h3>
                         <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
@@ -581,13 +745,13 @@ export default function App() {
                     />
                   </div>
                   <figcaption className="px-5 py-3.5 text-xs text-slate-600 flex items-center justify-between gap-2">
-                    <span className="font-medium text-[#0B192C]">{ui.method.mentoringCaption}</span>
+                    <span className="font-medium text-[#0F2D52]">{ui.method.mentoringCaption}</span>
                     <span className="font-mono text-slate-400">01 / 02</span>
                   </figcaption>
                 </figure>
 
                 <figure className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                  <div className="aspect-[16/9] w-full overflow-hidden bg-[#0B192C]">
+                  <div className="aspect-[16/9] w-full overflow-hidden bg-[#0F2D52]">
                     <ResilientImage
                       src={ASSET_IMAGES.geometry}
                       alt={ui.method.geometryCaption}
@@ -595,7 +759,7 @@ export default function App() {
                     />
                   </div>
                   <figcaption className="px-5 py-3.5 text-xs text-slate-600 flex items-center justify-between gap-2">
-                    <span className="font-medium text-[#0B192C]">{ui.method.geometryCaption}</span>
+                    <span className="font-medium text-[#0F2D52]">{ui.method.geometryCaption}</span>
                     <span className="font-mono text-slate-400">02 / 02</span>
                   </figcaption>
                 </figure>
@@ -609,7 +773,7 @@ export default function App() {
                   <p className="text-xs font-medium text-slate-500">
                     {lang === 'vi' ? 'Bảng đối chiếu phương pháp' : 'Pedagogy Comparison'}
                   </p>
-                  <h3 className="text-xl font-bold text-[#0B192C] mt-1">
+                  <h3 className="text-xl font-bold text-[#0F2D52] mt-1">
                     {lang === 'vi'
                       ? 'Học vẹt công thức vs. Toán Học Khai Sáng'
                       : 'Rote Memorization vs. Toán Học Khai Sáng'}
@@ -623,7 +787,7 @@ export default function App() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-[#0B192C]">
+                    <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-[#0F2D52]">
                       <th className="py-3.5 px-6 w-[28%]">
                         {lang === 'vi' ? 'Tình huống thực tế' : 'Learning Scenario'}
                       </th>
@@ -638,13 +802,13 @@ export default function App() {
                   <tbody className="divide-y divide-slate-200 text-sm">
                     {COMPARISON_ROWS.map((row, idx) => (
                       <tr key={idx}>
-                        <td className="py-4 px-6 font-semibold text-[#0B192C] align-top">
+                        <td className="py-4 px-6 font-semibold text-[#0F2D52] align-top">
                           {lang === 'vi' ? row.dimensionVi : row.dimensionEn}
                         </td>
                         <td className="py-4 px-6 text-slate-500 align-top leading-relaxed">
                           {lang === 'vi' ? row.roteVi : row.roteEn}
                         </td>
-                        <td className="py-4 px-6 text-[#0B192C] font-medium align-top leading-relaxed bg-[#F8FAFC]/60">
+                        <td className="py-4 px-6 text-[#0F2D52] font-medium align-top leading-relaxed bg-[#F8FAFC]/60">
                           {lang === 'vi' ? row.enlightenedVi : row.enlightenedEn}
                         </td>
                       </tr>
@@ -654,28 +818,67 @@ export default function App() {
               </div>
             </div>
 
-            {/* Part C: Faculty & Mentor Profiles */}
+            {/* Part B2: Vygotsky ZPD Multi-Board Classroom Spotlight */}
+            <div className="bg-[#0F2D52] text-white rounded-xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+              <div className="space-y-2.5 max-w-3xl">
+                <p className="text-xs font-mono uppercase tracking-wide text-[#F87171]">
+                  {lang === 'vi'
+                    ? 'Ứng dụng Vùng Phát Triển Gần (ZPD — Lev Vygotsky) · Triết lý TKS'
+                    : 'Vygotsky Zone of Proximal Development (ZPD) · TKS Philosophy'}
+                </p>
+                <h3 className="text-xl sm:text-2xl font-bold text-white leading-snug">
+                  {lang === 'vi'
+                    ? 'Lớp học Online Đa bảng ZPD: 1 Giáo viên dạy song song 4 cấp lớp & Cầu nối Tri thức Xuyên cấp'
+                    : 'ZPD Multi-Board Online Classroom: 1 Versatile Teacher, 4 Parallel Grade Boards & Cross-Grade Bridges'}
+                </h3>
+                <p className="text-sm text-slate-200 leading-relaxed">
+                  {lang === 'vi'
+                    ? 'Tái hiện mô hình 4 bảng lớp học thực tế ngay trên nền tảng trực tuyến: giao bài tập phân tầng 3 vùng (Hiện tại · ZPD · Vượt ngưỡng), mở Giàn giáo 3 nấc, đồ thị tương tác Mafs, kiểm chứng đại số ComputeEngine và gom nhóm học sinh từ Lớp 5–11 vào chung 1 Bảng Liên Thông khi giải quyết điểm nghẽn tư duy.'
+                    : 'Replicates 4 physical classroom boards online with 3-zone ZPD problem tiers, 3-step scaffolding, Mafs graphs, ComputeEngine algebraic verification, and instant cross-grade grouping.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateView('zpd')}
+                className="min-h-[48px] px-6 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Compass className="w-4 h-4" aria-hidden="true" />
+                <span>
+                  {lang === 'vi' ? 'Vào Phòng học Đa bảng ZPD' : 'Launch ZPD Classroom'}
+                </span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Part C: Faculty & Mentor Profiles (CMS-Managed) */}
             <div>
               <div className="max-w-2xl mb-8">
                 <p className="text-xs font-medium text-slate-500 mb-2">{ui.faculty.kicker}</p>
-                <h3 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0B192C]">
+                <h3 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F2D52]">
                   {ui.faculty.heading}
                 </h3>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {FACULTY_PROFILES.map((mentor) => (
+                {activeFaculty.map((mentor) => (
                   <article
                     key={mentor.id}
                     className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between space-y-5"
                   >
                     <div>
                       <div className="flex items-center gap-3.5 pb-4 border-b border-slate-200">
-                        <div className="w-11 h-11 rounded-lg bg-[#0B192C] text-white font-mono text-sm font-semibold flex items-center justify-center shrink-0">
-                          {mentor.initials}
+                        <div className="w-11 h-11 rounded-lg bg-[#0F2D52] text-white font-mono text-sm font-semibold flex items-center justify-center shrink-0">
+                          {mentor.initials ||
+                            mentor.name
+                              .split(/\s+/)
+                              .filter(Boolean)
+                              .slice(-2)
+                              .map((part) => part[0])
+                              .join('')
+                              .toUpperCase()}
                         </div>
                         <div className="min-w-0">
-                          <h4 className="text-base font-bold text-[#0B192C] truncate">{mentor.name}</h4>
+                          <h4 className="text-base font-bold text-[#0F2D52] truncate">{mentor.name}</h4>
                           <p className="text-xs text-slate-600 mt-0.5">
                             {lang === 'vi' ? mentor.roleVi : mentor.roleEn}
                           </p>
@@ -685,7 +888,7 @@ export default function App() {
                         {lang === 'vi' ? mentor.credentialsVi : mentor.credentialsEn}
                       </p>
                     </div>
-                    <p className="text-sm text-[#0B192C] leading-relaxed">
+                    <p className="text-sm text-[#0F2D52] leading-relaxed">
                       {lang === 'vi' ? mentor.philosophyVi : mentor.philosophyEn}
                     </p>
                   </article>
@@ -707,7 +910,7 @@ export default function App() {
             <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-10">
               <div className="max-w-2xl">
                 <p className="text-xs font-medium text-slate-500 mb-3">{ui.programs.kicker}</p>
-                <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight">
+                <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0F2D52] leading-tight">
                   {ui.programs.heading}
                 </h2>
                 <p className="mt-4 text-slate-600 text-base leading-relaxed">{ui.programs.subhead}</p>
@@ -717,7 +920,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openCertificateModal(null, 'verify')}
-                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Award className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
                   <span>{lang === 'vi' ? 'Tra cứu chứng chỉ' : 'Verify Credential'}</span>
@@ -725,7 +928,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCmsOpen(true)}
-                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{ui.hero.cmsBtn}</span>
@@ -739,7 +942,7 @@ export default function App() {
                 <div className="flex items-start gap-3.5">
                   <ShieldCheck className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
-                    <p className="text-sm font-bold text-[#0B192C]">
+                    <p className="text-sm font-bold text-[#0F2D52]">
                       {lang === 'vi' ? cms.promotion.headlineVi : cms.promotion.headlineEn}
                     </p>
                     <p className="text-xs text-slate-600 mt-1 leading-relaxed">
@@ -749,7 +952,7 @@ export default function App() {
                 </div>
                 <p className="font-mono text-xs text-slate-500 whitespace-nowrap shrink-0 tabular-nums">
                   {lang === 'vi' ? 'Hiệu lực đến: ' : 'Valid until: '}
-                  <span className="font-semibold text-[#0B192C]">{cms.promotion.validUntil}</span>
+                  <span className="font-semibold text-[#0F2D52]">{cms.promotion.validUntil}</span>
                 </p>
               </div>
             )}
@@ -763,8 +966,8 @@ export default function App() {
                     key={course.id}
                     className={`flex flex-col justify-between rounded-xl border p-6 sm:p-8 transition-colors ${
                       course.featured
-                        ? 'bg-[#0B192C] text-white border-[#0B192C]'
-                        : 'bg-[#F8FAFC] text-[#0B192C] border-slate-200'
+                        ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                        : 'bg-[#F8FAFC] text-[#0F2D52] border-slate-200'
                     }`}
                   >
                     <div>
@@ -791,7 +994,7 @@ export default function App() {
 
                       <h3
                         className={`mt-3 text-xl font-bold tracking-tight ${
-                          course.featured ? 'text-white' : 'text-[#0B192C]'
+                          course.featured ? 'text-white' : 'text-[#0F2D52]'
                         }`}
                       >
                         {lang === 'vi' ? course.titleVi : course.titleEn}
@@ -866,7 +1069,7 @@ export default function App() {
                                 </p>
                                 <p
                                   className={`text-xs font-semibold mt-0.5 leading-snug ${
-                                    course.featured ? 'text-white' : 'text-[#0B192C]'
+                                    course.featured ? 'text-white' : 'text-[#0F2D52]'
                                   }`}
                                 >
                                   {lang === 'vi'
@@ -891,7 +1094,7 @@ export default function App() {
                               className={`text-[11px] font-semibold underline underline-offset-4 whitespace-nowrap shrink-0 mt-1 cursor-pointer transition-colors ${
                                 course.featured
                                   ? 'text-slate-200 hover:text-white'
-                                  : 'text-[#0B192C] hover:text-[#C8102E]'
+                                  : 'text-[#0F2D52] hover:text-[#C8102E]'
                               }`}
                             >
                               {lang === 'vi' ? 'Xem mẫu' : 'Preview'}
@@ -909,8 +1112,8 @@ export default function App() {
                           course.featured
                             ? 'bg-[#C8102E] hover:bg-[#A30D25] text-white'
                             : isSelected
-                            ? 'bg-[#0B192C] text-white'
-                            : 'bg-white border border-slate-300 hover:border-[#0B192C] text-[#0B192C]'
+                            ? 'bg-[#0F2D52] text-white'
+                            : 'bg-white border border-slate-300 hover:border-[#0F2D52] text-[#0F2D52]'
                         }`}
                       >
                         <span>{ui.programs.selectBtn}</span>
@@ -939,7 +1142,7 @@ export default function App() {
                       ? 'Minh bạch tiến độ cho phụ huynh bận rộn'
                       : 'Weekly Transparency for Busy Parents'}
                   </p>
-                  <h3 className="text-xl sm:text-2xl font-bold text-[#0B192C]">
+                  <h3 className="text-xl sm:text-2xl font-bold text-[#0F2D52]">
                     {lang === 'vi'
                       ? 'Bản xem trước Báo cáo tuần gửi tự động qua Zalo'
                       : 'Preview: Automated Weekly Parent Zalo Progress Digest'}
@@ -953,7 +1156,7 @@ export default function App() {
 
                 <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 pb-3.5 border-b border-slate-200">
-                    <p className="text-xs font-bold text-[#0B192C]">
+                    <p className="text-xs font-bold text-[#0F2D52]">
                       {lang === 'vi'
                         ? ZALO_WEEKLY_REPORT_SAMPLE.studentLabelVi
                         : ZALO_WEEKLY_REPORT_SAMPLE.studentLabelEn}
@@ -974,7 +1177,7 @@ export default function App() {
                         <p className="text-[11px] text-slate-500">
                           {lang === 'vi' ? metric.labelVi : metric.labelEn}
                         </p>
-                        <p className="font-mono text-base font-bold text-[#0B192C] mt-1 tabular-nums">
+                        <p className="font-mono text-base font-bold text-[#0F2D52] mt-1 tabular-nums">
                           {metric.value}
                         </p>
                         <p className="font-mono text-[11px] text-[#C8102E] mt-0.5">{metric.delta}</p>
@@ -984,7 +1187,7 @@ export default function App() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 text-xs leading-relaxed">
                     <div>
-                      <p className="font-semibold text-[#0B192C] mb-1">
+                      <p className="font-semibold text-[#0F2D52] mb-1">
                         {lang === 'vi' ? 'Điểm sáng tuần này' : 'Weekly Breakthrough'}
                       </p>
                       <p className="text-slate-600">
@@ -994,7 +1197,7 @@ export default function App() {
                       </p>
                     </div>
                     <div>
-                      <p className="font-semibold text-[#0B192C] mb-1">
+                      <p className="font-semibold text-[#0F2D52] mb-1">
                         {lang === 'vi' ? 'Trọng tâm rèn tuần tới' : 'Next Week Focus'}
                       </p>
                       <p className="text-slate-600">
@@ -1021,7 +1224,7 @@ export default function App() {
                       type="button"
                       onClick={handleDownloadWeeklyPdf}
                       disabled={pdfExportState === 'generating'}
-                      className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-60 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {pdfExportState === 'done' ? (
                         <Check className="w-3.5 h-3.5 text-[#FF6B81]" aria-hidden="true" />
@@ -1061,7 +1264,7 @@ export default function App() {
                 <p className="text-xs font-medium text-slate-500 mb-3">{ui.proof.kicker}</p>
                 <h2
                   id="outcomes-heading"
-                  className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight"
+                  className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0F2D52] leading-tight"
                 >
                   {ui.proof.heading}
                 </h2>
@@ -1103,8 +1306,8 @@ export default function App() {
                       aria-pressed={active}
                       className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
-                          ? 'bg-[#0B192C] text-white'
-                          : 'bg-white border border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
+                          ? 'bg-[#0F2D52] text-white'
+                          : 'bg-white border border-slate-300 text-[#0F2D52] hover:border-[#0F2D52]'
                       }`}
                     >
                       {lang === 'vi' ? tab.labelVi : tab.labelEn}
@@ -1130,7 +1333,7 @@ export default function App() {
                     onClick={() => setActiveStoryId(story.id)}
                     className={`flex flex-col justify-between rounded-xl border p-6 transition-colors duration-200 cursor-pointer ${
                       isActive
-                        ? 'bg-white border-[#0B192C] ring-1 ring-[#0B192C]/15'
+                        ? 'bg-white border-[#0F2D52] ring-1 ring-[#0F2D52]/15'
                         : 'bg-white border-slate-200 hover:border-slate-400'
                     }`}
                   >
@@ -1147,11 +1350,11 @@ export default function App() {
                       </p>
 
                       <div className="mt-4 pt-4 border-t border-slate-200 flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-lg bg-[#0B192C] text-white font-mono text-xs font-semibold flex items-center justify-center shrink-0">
+                        <div className="w-10 h-10 rounded-lg bg-[#0F2D52] text-white font-mono text-xs font-semibold flex items-center justify-center shrink-0">
                           {story.initials}
                         </div>
                         <div className="min-w-0">
-                          <h3 className="text-sm font-bold text-[#0B192C] truncate">
+                          <h3 className="text-sm font-bold text-[#0F2D52] truncate">
                             {story.student}
                           </h3>
                           <p className="text-xs text-slate-500 truncate">
@@ -1174,10 +1377,10 @@ export default function App() {
                           </span>
                         </div>
                         <div className="flex items-start justify-between gap-3">
-                          <span className="font-semibold text-[#0B192C] shrink-0">
+                          <span className="font-semibold text-[#0F2D52] shrink-0">
                             {lang === 'vi' ? 'Kết quả' : 'Outcome'}
                           </span>
-                          <span className="text-right font-semibold text-[#0B192C]">
+                          <span className="text-right font-semibold text-[#0F2D52]">
                             {lang === 'vi' ? story.afterVi : story.afterEn}
                           </span>
                         </div>
@@ -1194,8 +1397,8 @@ export default function App() {
                         aria-pressed={isActive}
                         className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                           isActive
-                            ? 'bg-[#0B192C] text-white'
-                            : 'border border-slate-300 text-[#0B192C] hover:border-[#0B192C]'
+                            ? 'bg-[#0F2D52] text-white'
+                            : 'border border-slate-300 text-[#0F2D52] hover:border-[#0F2D52]'
                         }`}
                       >
                         {isActive && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -1240,12 +1443,12 @@ export default function App() {
                     </div>
                     <figcaption className="p-5 text-xs text-slate-600 border-t border-slate-200 flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="font-semibold text-[#0B192C]">{ui.proof.photoCaption}</p>
+                        <p className="font-semibold text-[#0F2D52]">{ui.proof.photoCaption}</p>
                         <p className="mt-1 text-slate-500">
                           {lang === 'vi' ? activeStory.trackTitleVi : activeStory.trackTitleEn}
                         </p>
                       </div>
-                      <span className="font-mono text-[11px] font-semibold text-[#0B192C] whitespace-nowrap shrink-0 tabular-nums">
+                      <span className="font-mono text-[11px] font-semibold text-[#0F2D52] whitespace-nowrap shrink-0 tabular-nums">
                         {activeStory.certificateCode}
                       </span>
                     </figcaption>
@@ -1260,7 +1463,7 @@ export default function App() {
                           {lang === 'vi' ? 'Phân tích hồ sơ' : 'Case Study Breakdown'} · 0
                           {activeStoryIndex + 1} / 0{filteredOutcomes.length}
                         </p>
-                        <h3 className="text-lg sm:text-xl font-bold text-[#0B192C] mt-1">
+                        <h3 className="text-lg sm:text-xl font-bold text-[#0F2D52] mt-1">
                           {activeStory.student} ·{' '}
                           <span className="font-normal text-slate-600">
                             {lang === 'vi' ? activeStory.contextVi : activeStory.contextEn}
@@ -1278,7 +1481,7 @@ export default function App() {
                                 filteredOutcomes.length;
                               setActiveStoryId(filteredOutcomes[prev].id);
                             }}
-                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 hover:border-[#0B192C] text-xs font-medium text-[#0B192C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 hover:border-[#0F2D52] text-xs font-medium text-[#0F2D52] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             {lang === 'vi' ? 'Trước' : 'Prev'}
                           </button>
@@ -1288,7 +1491,7 @@ export default function App() {
                               const next = (activeStoryIndex + 1) % filteredOutcomes.length;
                               setActiveStoryId(filteredOutcomes[next].id);
                             }}
-                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 hover:border-[#0B192C] text-xs font-medium text-[#0B192C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 hover:border-[#0F2D52] text-xs font-medium text-[#0F2D52] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             {lang === 'vi' ? 'Tiếp theo' : 'Next'}
                           </button>
@@ -1301,7 +1504,7 @@ export default function App() {
                         <p className="text-xs text-slate-500">
                           {lang === 'vi' ? 'Điểm xuất phát' : 'Starting Baseline'}
                         </p>
-                        <p className="text-sm font-semibold text-[#0B192C] mt-1 leading-snug">
+                        <p className="text-sm font-semibold text-[#0F2D52] mt-1 leading-snug">
                           {lang === 'vi' ? activeStory.beforeVi : activeStory.beforeEn}
                         </p>
                       </div>
@@ -1317,14 +1520,14 @@ export default function App() {
                         <p className="text-xs text-slate-500">
                           {lang === 'vi' ? 'Tần suất Gia sư AI 24/7' : '24/7 AI Tutor Cadence'}
                         </p>
-                        <p className="font-mono text-sm font-semibold text-[#0B192C] mt-1 tabular-nums">
+                        <p className="font-mono text-sm font-semibold text-[#0F2D52] mt-1 tabular-nums">
                           {lang === 'vi' ? activeStory.aiSessionsVi : activeStory.aiSessionsEn}
                         </p>
                       </div>
                     </div>
 
                     <div className="py-5 space-y-2">
-                      <p className="text-xs font-semibold text-[#0B192C]">
+                      <p className="text-xs font-semibold text-[#0F2D52]">
                         {lang === 'vi'
                           ? 'Phương pháp Socratic & lộ trình đã áp dụng'
                           : 'Applied Socratic Routine & Track'}
@@ -1340,7 +1543,7 @@ export default function App() {
                       <span className="text-slate-500">
                         {lang === 'vi' ? 'Chương trình tương ứng: ' : 'Matched track: '}
                       </span>
-                      <span className="font-semibold text-[#0B192C]">
+                      <span className="font-semibold text-[#0F2D52]">
                         {lang === 'vi' ? activeStory.trackTitleVi : activeStory.trackTitleEn}
                       </span>
                     </div>
@@ -1378,7 +1581,7 @@ export default function App() {
             <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-10">
               <div className="max-w-2xl">
                 <p className="text-xs font-medium text-slate-500 mb-3">{ui.articles.kicker}</p>
-                <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0B192C] leading-tight">
+                <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#0F2D52] leading-tight">
                   {ui.articles.heading}
                 </h2>
               </div>
@@ -1387,7 +1590,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCmsOpen(true)}
-                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0B192C] text-xs font-semibold text-[#0B192C] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{ui.hero.cmsBtn}</span>
@@ -1395,7 +1598,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setAutopilotOpen(true)}
-                  className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{ui.articles.aiWriteCta}</span>
@@ -1412,8 +1615,8 @@ export default function App() {
                   aria-pressed={articleCategoryFilter === 'all'}
                   className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     articleCategoryFilter === 'all'
-                      ? 'bg-[#0B192C] text-white'
-                      : 'bg-[#F8FAFC] border border-slate-200 text-[#0B192C] hover:border-[#0B192C]'
+                      ? 'bg-[#0F2D52] text-white'
+                      : 'bg-[#F8FAFC] border border-slate-200 text-[#0F2D52] hover:border-[#0F2D52]'
                   }`}
                 >
                   {lang === 'vi'
@@ -1430,8 +1633,8 @@ export default function App() {
                       aria-pressed={active}
                       className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
-                          ? 'bg-[#0B192C] text-white'
-                          : 'bg-[#F8FAFC] border border-slate-200 text-[#0B192C] hover:border-[#0B192C]'
+                          ? 'bg-[#0F2D52] text-white'
+                          : 'bg-[#F8FAFC] border border-slate-200 text-[#0F2D52] hover:border-[#0F2D52]'
                       }`}
                     >
                       {lang === 'vi' ? cat.labelVi : cat.labelEn}
@@ -1458,14 +1661,14 @@ export default function App() {
                       ? 'Tìm theo phương pháp, hình học, sơ đồ...'
                       : 'Search geometry, bar models, Socratic...'
                   }
-                  className="w-full min-h-[40px] pl-10 pr-4 rounded-lg bg-[#F8FAFC] border border-slate-300 text-xs text-[#0B192C] focus:outline-none focus:border-[#0B192C] focus:bg-white"
+                  className="w-full min-h-[40px] pl-10 pr-4 rounded-lg bg-[#F8FAFC] border border-slate-300 text-xs text-[#0F2D52] focus:outline-none focus:border-[#0F2D52] focus:bg-white"
                 />
               </div>
             </div>
 
             {filteredArticles.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-10 text-center space-y-3">
-                <p className="text-sm font-semibold text-[#0B192C]">
+                <p className="text-sm font-semibold text-[#0F2D52]">
                   {lang === 'vi'
                     ? 'Không tìm thấy bài viết khớp với từ khóa hiện tại.'
                     : 'No articles matched your current search criteria.'}
@@ -1476,7 +1679,7 @@ export default function App() {
                     setArticleSearch('');
                     setArticleCategoryFilter('all');
                   }}
-                  className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] text-white text-xs font-semibold cursor-pointer"
+                  className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] text-white text-xs font-semibold cursor-pointer"
                 >
                   {lang === 'vi' ? 'Đặt lại bộ lọc bài viết' : 'Reset article filters'}
                 </button>
@@ -1499,7 +1702,7 @@ export default function App() {
                         <span className="font-mono tabular-nums">{article.publishedDate}</span>
                       </div>
 
-                      <h3 className="mt-3 text-lg font-bold text-[#0B192C] leading-snug">
+                      <h3 className="mt-3 text-lg font-bold text-[#0F2D52] leading-snug">
                         {lang === 'vi' ? article.titleVi : article.titleEn}
                       </h3>
 
@@ -1551,7 +1754,7 @@ export default function App() {
                 <p className="text-xs font-medium text-slate-500 mb-3">{ui.faq.kicker}</p>
                 <h2
                   id="faq-heading"
-                  className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0B192C]"
+                  className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F2D52]"
                 >
                   {ui.faq.heading}
                 </h2>
@@ -1584,14 +1787,14 @@ export default function App() {
                       ? 'Tìm kiếm theo từ khóa: Gia sư AI, mất gốc, Zalo, hoàn học phí...'
                       : 'Filter questions by keyword: AI Tutor, gaps, Zalo, refund...'
                   }
-                  className="w-full min-h-[44px] pl-11 pr-11 rounded-lg bg-[#F8FAFC] border border-slate-300 text-sm text-[#0B192C] placeholder:text-slate-400 focus:outline-none focus:border-[#0B192C] focus:bg-white transition-colors"
+                  className="w-full min-h-[44px] pl-11 pr-11 rounded-lg bg-[#F8FAFC] border border-slate-300 text-sm text-[#0F2D52] placeholder:text-slate-400 focus:outline-none focus:border-[#0F2D52] focus:bg-white transition-colors"
                 />
                 {faqSearch.trim().length > 0 && (
                   <button
                     type="button"
                     onClick={() => setFaqSearch('')}
                     aria-label={lang === 'vi' ? 'Xóa từ khóa tìm kiếm' : 'Clear search'}
-                    className="w-8 h-8 rounded-md hover:bg-slate-200/70 text-slate-500 hover:text-[#0B192C] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+                    className="w-8 h-8 rounded-md hover:bg-slate-200/70 text-slate-500 hover:text-[#0F2D52] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -1601,7 +1804,7 @@ export default function App() {
 
             {filteredFaqs.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-8 text-center space-y-3">
-                <p className="text-sm font-semibold text-[#0B192C]">
+                <p className="text-sm font-semibold text-[#0F2D52]">
                   {lang === 'vi'
                     ? `Không tìm thấy câu hỏi nào khớp với “${faqSearch.trim()}”.`
                     : `No FAQ entries matched “${faqSearch.trim()}”.`}
@@ -1614,7 +1817,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setFaqSearch('')}
-                  className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold cursor-pointer transition-colors"
+                  className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold cursor-pointer transition-colors"
                 >
                   {lang === 'vi' ? 'Hiển thị tất cả câu hỏi' : 'Show all questions'}
                 </button>
@@ -1639,7 +1842,7 @@ export default function App() {
                         }}
                         className="w-full py-5 flex items-center justify-between gap-4 text-left cursor-pointer"
                       >
-                        <span className="text-base font-semibold text-[#0B192C]">
+                        <span className="text-base font-semibold text-[#0F2D52]">
                           {lang === 'vi' ? faq.questionVi : faq.questionEn}
                         </span>
                         <ChevronDown
@@ -1664,26 +1867,32 @@ export default function App() {
       </main>
 
       {/* QUIET EDITORIAL FOOTER */}
-      <footer className="bg-[#0B192C] text-slate-300 border-t border-white/10 pb-20 sm:pb-14">
+      <footer className="bg-[#0F2D52] text-slate-200 border-t border-white/10 pb-20 sm:pb-14">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-10 border-b border-white/10">
             <div className="md:col-span-5 space-y-3">
               <div>
-                <p className="font-display text-lg font-bold text-white">{BRAND_CONFIG.name}</p>
+                <p className="font-display text-lg font-bold text-white">
+                  {brandName} ({brandShortName})
+                </p>
                 <p className="text-xs font-semibold tracking-wide text-[#F87171] mt-1">
-                  {ui.footer.slogan}
+                  {activeSlogan}
+                </p>
+                <p className="text-xs font-medium text-slate-200 mt-1">
+                  {lang === 'vi' ? `Triết lý ${brandShortName}: ` : `${brandShortName} Philosophy: `}
+                  “{activePhilosophy}”
                 </p>
               </div>
               <p className="text-sm text-slate-300 leading-relaxed max-w-md">{ui.footer.mission}</p>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-300">
                 {ui.footer.subdomainLabel}{' '}
                 <a
-                  href={BRAND_CONFIG.origin}
+                  href={activeOrigin}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-mono text-slate-200 hover:text-white underline underline-offset-2"
+                  className="font-mono text-white hover:underline underline-offset-2"
                 >
-                  {BRAND_CONFIG.domain}
+                  {activeDomain}
                 </a>
               </p>
             </div>
@@ -1713,7 +1922,14 @@ export default function App() {
                 </a>
                 <button
                   type="button"
-                  onClick={() => setActiveView('operations')}
+                  onClick={() => navigateView('zpd')}
+                  className="text-left text-white font-semibold hover:text-[#FF6B81] transition-colors cursor-pointer"
+                >
+                  {lang === 'vi' ? 'Phòng học Đa bảng ZPD' : 'ZPD Multi-Board Class'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateView('operations')}
                   className="text-left text-white font-semibold hover:text-[#FF6B81] transition-colors cursor-pointer"
                 >
                   {lang === 'vi' ? 'Cổng Vận Hành 5 Vai Trò' : '5-Role Operations Portal'}
@@ -1723,20 +1939,28 @@ export default function App() {
 
             <div className="md:col-span-3 space-y-3">
               <p className="text-xs font-semibold text-white">
-                {lang === 'vi' ? 'Quản trị & Ngôn ngữ' : 'Operations & Language'}
+                {lang === 'vi' ? 'Quản trị CMS & Ngôn ngữ' : 'Backend CMS & Language'}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => navigateView('backend')}
+                  className="px-3 py-1.5 rounded-md bg-white text-[#0F2D52] hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Lock className="w-3 h-3 text-[#C8102E]" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Đăng nhập Backend CMS' : 'Backend CMS Login'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')}
-                  className="px-3 py-1.5 rounded-md border border-white/15 hover:border-white/40 text-xs font-medium text-white transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-md border border-white/20 hover:border-white/50 text-xs font-medium text-white transition-colors cursor-pointer"
                 >
                   {lang === 'vi' ? 'English' : 'Tiếng Việt'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setCmsOpen(true)}
-                  className="px-3 py-1.5 rounded-md border border-white/15 hover:border-white/40 text-xs font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-md border border-white/20 hover:border-white/50 text-xs font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
                 >
                   {ui.footer.cmsLink}
                 </button>
@@ -1751,8 +1975,10 @@ export default function App() {
             </div>
           </div>
 
-          <div className="pt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-400">
-            <p>© {new Date().getFullYear()} Toán Học Khai Sáng.</p>
+          <div className="pt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-300">
+            <p>
+              © {new Date().getFullYear()} {brandName} ({brandShortName}) · {activeDomain}
+            </p>
             <p>{ui.footer.privacy}</p>
           </div>
         </div>
@@ -1761,7 +1987,7 @@ export default function App() {
       {/* ARTICLE READER MODAL */}
       {readingArticle && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B192C]/60 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#0F2D52]/60 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="article-reader-title"
@@ -1776,7 +2002,7 @@ export default function App() {
                 </p>
                 <h2
                   id="article-reader-title"
-                  className="text-lg sm:text-xl font-bold text-[#0B192C] mt-1 leading-snug"
+                  className="text-lg sm:text-xl font-bold text-[#0F2D52] mt-1 leading-snug"
                 >
                   {lang === 'vi' ? readingArticle.titleVi : readingArticle.titleEn}
                 </h2>
@@ -1785,7 +2011,7 @@ export default function App() {
                 type="button"
                 onClick={() => setReadingArticle(null)}
                 aria-label="Close article"
-                className="w-9 h-9 rounded-lg border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-[#0B192C] shrink-0 cursor-pointer"
+                className="w-9 h-9 rounded-lg border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-[#0F2D52] shrink-0 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

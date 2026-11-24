@@ -457,7 +457,7 @@ export function CmsDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0B192C]/55 flex justify-end"
+      className="fixed inset-0 z-50 bg-[#0F2D52]/55 flex justify-end"
       role="dialog"
       aria-modal="true"
       aria-labelledby="cms-drawer-title"
@@ -469,7 +469,7 @@ export function CmsDrawer({
             <p className="text-xs font-medium text-slate-500">
               {lang === 'vi' ? 'Quản trị bài viết & nội dung trực tiếp' : 'Live Content & Article CMS'}
             </p>
-            <h2 id="cms-drawer-title" className="text-lg font-bold text-[#0B192C]">
+            <h2 id="cms-drawer-title" className="text-lg font-bold text-[#0F2D52]">
               {lang === 'vi' ? 'Quản trị CMS · Toán Học Khai Sáng' : 'CMS Manager · Toán Học Khai Sáng'}
             </h2>
           </div>
@@ -477,7 +477,7 @@ export function CmsDrawer({
             type="button"
             onClick={onClose}
             aria-label={lang === 'vi' ? 'Đóng trình quản trị' : 'Close CMS'}
-            className="w-10 h-10 rounded-lg border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-[#0B192C] transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-lg border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-[#0F2D52] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -505,8 +505,8 @@ export function CmsDrawer({
                 }}
                 className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === tab.id
-                    ? 'bg-white text-[#0B192C] shadow-sm'
-                    : 'text-slate-600 hover:text-[#0B192C]'
+                    ? 'bg-white text-[#0F2D52] shadow-sm'
+                    : 'text-slate-600 hover:text-[#0F2D52]'
                 }`}
               >
                 {lang === 'vi' ? tab.vi : tab.en}
@@ -529,8 +529,8 @@ export function CmsDrawer({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
           {statusMessage && (
-            <div className="p-3 rounded-lg bg-slate-100 border border-slate-300 text-xs text-[#0B192C] flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#0B192C] shrink-0" aria-hidden="true" />
+            <div className="p-3 rounded-lg bg-slate-100 border border-slate-300 text-xs text-[#0F2D52] flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#0F2D52] shrink-0" aria-hidden="true" />
               <span>{statusMessage}</span>
             </div>
           )}
@@ -545,7 +545,7 @@ export function CmsDrawer({
             <div className="space-y-5">
               {/* Create Article Box */}
               <div className="p-4 border border-slate-200 rounded-lg bg-[#F8FAFC] space-y-3">
-                <p className="text-xs font-bold text-[#0B192C]">
+                <p className="text-xs font-bold text-[#0F2D52]">
                   {lang === 'vi' ? 'Thêm bài viết chuyên môn mới' : 'Create New Editorial Article'}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -555,7 +555,7 @@ export function CmsDrawer({
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder={lang === 'vi' ? 'Tiêu đề bài viết...' : 'Article title...'}
-                    className="h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0B192C]"
+                    className="h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0F2D52]"
                   />
                   <input
                     type="text"
@@ -563,7 +563,7 @@ export function CmsDrawer({
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value)}
                     placeholder={lang === 'vi' ? 'Chuyên mục...' : 'Category...'}
-                    className="h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0B192C]"
+                    className="h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0F2D52]"
                   />
                 </div>
                 <input
@@ -572,7 +572,7 @@ export function CmsDrawer({
                   value={newExcerpt}
                   onChange={(e) => setNewExcerpt(e.target.value)}
                   placeholder={lang === 'vi' ? 'Đoạn sapo tóm tắt ngắn...' : 'Short excerpt...'}
-                  className="w-full h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0B192C]"
+                  className="w-full h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-[#0F2D52]"
                 />
                 <textarea
                   rows={3}
@@ -584,12 +584,12 @@ export function CmsDrawer({
                       ? 'Nội dung bài viết (xuống dòng để tách đoạn)...'
                       : 'Article paragraphs (new line per paragraph)...'
                   }
-                  className="w-full p-2.5 rounded-md border border-slate-300 bg-white text-xs text-[#0B192C] resize-none"
+                  className="w-full p-2.5 rounded-md border border-slate-300 bg-white text-xs text-[#0F2D52] resize-none"
                 />
                 <button
                   type="button"
                   onClick={handleAddArticle}
-                  className="h-9 px-3.5 rounded-md bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-9 px-3.5 rounded-md bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{lang === 'vi' ? 'Thêm vào danh sách bài' : 'Add Article'}</span>
@@ -631,7 +631,7 @@ export function CmsDrawer({
                         updated[idx] = { ...art, titleVi: e.target.value };
                         setDraft({ ...draft, articles: updated });
                       }}
-                      className="w-full h-9 px-2.5 rounded border border-slate-300 text-xs font-semibold text-[#0B192C]"
+                      className="w-full h-9 px-2.5 rounded border border-slate-300 text-xs font-semibold text-[#0F2D52]"
                     />
                     <textarea
                       rows={2}
@@ -653,7 +653,7 @@ export function CmsDrawer({
           {activeTab === 'hero' && (
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                <label className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                   {lang === 'vi' ? 'Thông báo tuyển sinh (Tiếng Việt)' : 'Announcement Banner (VI)'}
                 </label>
                 <input
@@ -661,11 +661,11 @@ export function CmsDrawer({
                   maxLength={220}
                   value={draft.announcementVi}
                   onChange={(e) => setDraft({ ...draft, announcementVi: e.target.value })}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0B192C]"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                <label className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                   {lang === 'vi' ? 'Tiêu đề chính Hero (Tiếng Việt)' : 'Hero Headline (VI)'}
                 </label>
                 <input
@@ -673,11 +673,11 @@ export function CmsDrawer({
                   maxLength={120}
                   value={draft.heroHeadlineVi}
                   onChange={(e) => setDraft({ ...draft, heroHeadlineVi: e.target.value })}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0B192C]"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                <label className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                   {lang === 'vi' ? 'Mô tả Hero (Tiếng Việt)' : 'Hero Subheading (VI)'}
                 </label>
                 <textarea
@@ -685,11 +685,11 @@ export function CmsDrawer({
                   maxLength={360}
                   value={draft.heroSubheadVi}
                   onChange={(e) => setDraft({ ...draft, heroSubheadVi: e.target.value })}
-                  className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0B192C] resize-none"
+                  className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52] resize-none"
                 />
               </div>
               <div className="pt-3 border-t border-slate-200">
-                <label className="block text-xs font-semibold text-[#0B192C] mb-1.5">
+                <label className="block text-xs font-semibold text-[#0F2D52] mb-1.5">
                   Hero Headline (English)
                 </label>
                 <input
@@ -697,7 +697,7 @@ export function CmsDrawer({
                   maxLength={120}
                   value={draft.heroHeadlineEn}
                   onChange={(e) => setDraft({ ...draft, heroHeadlineEn: e.target.value })}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0B192C]"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
                 />
               </div>
             </div>
@@ -714,7 +714,7 @@ export function CmsDrawer({
                     <span>{course.classSize}</span>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                       {lang === 'vi' ? 'Tên chương trình' : 'Course Title (VI)'}
                     </label>
                     <input
@@ -726,12 +726,12 @@ export function CmsDrawer({
                         updated[idx] = { ...course, titleVi: e.target.value };
                         setDraft({ ...draft, courses: updated });
                       }}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C]"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52]"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                      <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                         {lang === 'vi' ? 'Học phí' : 'Tuition'}
                       </label>
                       <input
@@ -743,11 +743,11 @@ export function CmsDrawer({
                           updated[idx] = { ...course, tuitionVnd: e.target.value };
                           setDraft({ ...draft, courses: updated });
                         }}
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-[#0B192C]"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-[#0F2D52]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                      <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                         {lang === 'vi' ? 'Sĩ số lớp' : 'Class Size'}
                       </label>
                       <input
@@ -759,12 +759,12 @@ export function CmsDrawer({
                           updated[idx] = { ...course, classSize: e.target.value };
                           setDraft({ ...draft, courses: updated });
                         }}
-                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C]"
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52]"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                       {lang === 'vi' ? 'Tóm tắt nội dung' : 'Summary (VI)'}
                     </label>
                     <textarea
@@ -776,7 +776,7 @@ export function CmsDrawer({
                         updated[idx] = { ...course, summaryVi: e.target.value };
                         setDraft({ ...draft, courses: updated });
                       }}
-                      className="w-full p-2.5 rounded-lg border border-slate-300 bg-white text-xs text-[#0B192C] resize-none"
+                      className="w-full p-2.5 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52] resize-none"
                     />
                   </div>
                 </div>
@@ -789,7 +789,7 @@ export function CmsDrawer({
               {draft.faqs.map((faq, idx) => (
                 <div key={faq.id} className="p-4 border border-slate-200 rounded-lg space-y-2.5 bg-[#F8FAFC]">
                   <div>
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                       {lang === 'vi' ? `Câu hỏi ${idx + 1}` : `Question ${idx + 1} (VI)`}
                     </label>
                     <input
@@ -801,11 +801,11 @@ export function CmsDrawer({
                         updated[idx] = { ...faq, questionVi: e.target.value };
                         setDraft({ ...draft, faqs: updated });
                       }}
-                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0B192C]"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-[#0F2D52]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#0B192C] mb-1">
+                    <label className="block text-xs font-semibold text-[#0F2D52] mb-1">
                       {lang === 'vi' ? 'Nội dung giải đáp' : 'Answer (VI)'}
                     </label>
                     <textarea
@@ -817,7 +817,7 @@ export function CmsDrawer({
                         updated[idx] = { ...faq, answerVi: e.target.value };
                         setDraft({ ...draft, faqs: updated });
                       }}
-                      className="w-full p-2.5 rounded-lg border border-slate-300 bg-white text-xs text-[#0B192C] resize-none"
+                      className="w-full p-2.5 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52] resize-none"
                     />
                   </div>
                 </div>
@@ -832,12 +832,12 @@ export function CmsDrawer({
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-2.5">
                     <FileSpreadsheet
-                      className="w-5 h-5 text-[#0B192C] shrink-0 mt-0.5"
+                      className="w-5 h-5 text-[#0F2D52] shrink-0 mt-0.5"
                       strokeWidth={1.75}
                       aria-hidden="true"
                     />
                     <div>
-                      <h3 className="text-sm font-bold text-[#0B192C]">
+                      <h3 className="text-sm font-bold text-[#0F2D52]">
                         {lang === 'vi'
                           ? 'Đồng bộ Đặt lịch → Google Form / Sheets'
                           : 'Booking → Google Form / Sheets Sync'}
@@ -856,7 +856,7 @@ export function CmsDrawer({
                     <dt className="text-slate-500">
                       {lang === 'vi' ? 'Trạng thái' : 'Status'}
                     </dt>
-                    <dd className="font-semibold text-[#0B192C] mt-0.5">
+                    <dd className="font-semibold text-[#0F2D52] mt-0.5">
                       {sheetsStatus?.configured
                         ? sheetsStatus.source === 'env'
                           ? lang === 'vi'
@@ -874,7 +874,7 @@ export function CmsDrawer({
                     <dt className="text-slate-500">
                       {lang === 'vi' ? 'Trường đã ghép' : 'Mapped Fields'}
                     </dt>
-                    <dd className="font-mono font-semibold text-[#0B192C] tabular-nums mt-0.5">
+                    <dd className="font-mono font-semibold text-[#0F2D52] tabular-nums mt-0.5">
                       {sheetsStatus?.mappedFieldsCount ?? 0}/7
                     </dd>
                   </div>
@@ -902,7 +902,7 @@ export function CmsDrawer({
 
               {/* 3-Step Quick Guide */}
               <div className="p-4 border border-slate-200 rounded-lg bg-white space-y-2">
-                <p className="text-xs font-bold text-[#0B192C]">
+                <p className="text-xs font-bold text-[#0F2D52]">
                   {lang === 'vi'
                     ? 'Cách lấy link cấu hình trong 60 giây'
                     : '60-second setup guide'}
@@ -930,7 +930,7 @@ export function CmsDrawer({
               <div className="space-y-2">
                 <label
                   htmlFor="gf-prefilled-url"
-                  className="block text-xs font-semibold text-[#0B192C]"
+                  className="block text-xs font-semibold text-[#0F2D52]"
                 >
                   {lang === 'vi'
                     ? '1. Dán đường liên kết điền sẵn (Pre-filled link) của Google Form'
@@ -942,12 +942,12 @@ export function CmsDrawer({
                   value={prefilledUrlInput}
                   onChange={(e) => setPrefilledUrlInput(e.target.value)}
                   placeholder="https://docs.google.com/forms/d/e/1FAIpQL.../viewform?usp=pp_url&entry.111=TICKET&entry.222=NAME..."
-                  className="w-full p-2.5 rounded-lg border border-slate-300 bg-white font-mono text-[11px] text-[#0B192C] placeholder:text-slate-400 resize-none focus:border-[#0B192C] focus:outline-none"
+                  className="w-full p-2.5 rounded-lg border border-slate-300 bg-white font-mono text-[11px] text-[#0F2D52] placeholder:text-slate-400 resize-none focus:border-[#0F2D52] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleParsePrefilledUrl}
-                  className="h-9 px-3.5 rounded-lg border border-[#0B192C] bg-white hover:bg-slate-50 text-xs font-semibold text-[#0B192C] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-9 px-3.5 rounded-lg border border-[#0F2D52] bg-white hover:bg-slate-50 text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>
@@ -963,7 +963,7 @@ export function CmsDrawer({
                 <div>
                   <label
                     htmlFor="gf-action-url"
-                    className="block text-xs font-semibold text-[#0B192C] mb-1"
+                    className="block text-xs font-semibold text-[#0F2D52] mb-1"
                   >
                     {lang === 'vi'
                       ? '2. Đường dẫn gửi dữ liệu (GOOGLE_FORM_ACTION_URL)'
@@ -975,12 +975,12 @@ export function CmsDrawer({
                     value={formActionUrl}
                     onChange={(e) => setFormActionUrl(e.target.value)}
                     placeholder="https://docs.google.com/forms/d/e/.../formResponse"
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-xs text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-xs text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
                   />
                 </div>
 
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#0B192C]">
+                  <p className="text-xs font-semibold text-[#0F2D52]">
                     {lang === 'vi'
                       ? '3. Bảng ánh xạ 7 cột Google Sheets'
                       : '3. 7-Column Google Sheets Field Mapping'}
@@ -992,7 +992,7 @@ export function CmsDrawer({
                         className="grid grid-cols-12 items-center gap-2 p-2 rounded-lg border border-slate-200 bg-[#F8FAFC]"
                       >
                         <div className="col-span-7">
-                          <p className="text-xs font-medium text-[#0B192C]">
+                          <p className="text-xs font-medium text-[#0F2D52]">
                             {lang === 'vi' ? item.labelVi : item.labelEn}
                           </p>
                           <p className="text-[10px] font-mono text-slate-500">{item.envName}</p>
@@ -1006,7 +1006,7 @@ export function CmsDrawer({
                             }
                             placeholder="entry.123456789"
                             aria-label={item.envName}
-                            className="w-full h-8 px-2.5 rounded border border-slate-300 bg-white font-mono text-xs text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
+                            className="w-full h-8 px-2.5 rounded border border-slate-300 bg-white font-mono text-xs text-[#0F2D52] focus:border-[#0F2D52] focus:outline-none"
                           />
                         </div>
                       </div>
@@ -1022,7 +1022,7 @@ export function CmsDrawer({
                     type="button"
                     disabled={sheetsBusy}
                     onClick={handleActivateSheetsSync}
-                    className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                    className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
                   >
                     {sheetsBusy ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -1053,11 +1053,11 @@ export function CmsDrawer({
                   <button
                     type="button"
                     onClick={handleCopyEnvSnippet}
-                    className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-[#0B192C] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {copiedEnv ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-[#0B192C]" aria-hidden="true" />
+                        <Check className="w-3.5 h-3.5 text-[#0F2D52]" aria-hidden="true" />
                         <span>{lang === 'vi' ? 'Đã sao chép .env' : 'Copied .env'}</span>
                       </>
                     ) : (
@@ -1109,7 +1109,7 @@ export function CmsDrawer({
               type="button"
               disabled={saving}
               onClick={handleSave}
-              className="min-h-[42px] px-5 rounded-lg bg-[#0B192C] hover:bg-[#132844] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[42px] px-5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               {saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

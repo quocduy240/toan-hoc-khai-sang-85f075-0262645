@@ -1,14 +1,16 @@
 @import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@import "mafs/core.css";
 
 @theme {
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-navy-950: #060F1B;
-  --color-navy-900: #0B192C;
-  --color-navy-800: #132844;
-  --color-navy-700: #1E3A5F;
+  --color-navy-950: #0A203B;
+  --color-navy-900: #0F2D52;
+  --color-navy-800: #163B6B;
+  --color-navy-700: #1E4B85;
   --color-crimson-600: #C8102E;
   --color-crimson-700: #A30D25;
   --color-surface: #F8FAFC;
@@ -20,19 +22,33 @@
     scroll-behavior: smooth;
     font-family: var(--font-sans);
     font-size: 16px;
-    color: #0B192C;
+    color: #0F2D52;
     background-color: #F8FAFC;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
     text-wrap: balance;
+    color: #0F2D52;
   }
 
   :focus-visible {
     outline: 2px solid #C8102E;
     outline-offset: 2px;
   }
+}
+
+/* Harmonize Mafs 2D Interactive Canvas with TKS Deep Blue & Light Canvas */
+.MafsView {
+  --mafs-bg: #ffffff;
+  --mafs-fg: #0F2D52;
+  --mafs-origin-color: #163B6B;
+  --mafs-line-color: #CBD5E1;
+  --mafs-blue: #0F2D52;
+  --mafs-red: #C8102E;
+  --mafs-green: #059669;
+  --mafs-orange: #D97706;
+  border-radius: 0.5rem;
 }
 
 .tabular-nums {

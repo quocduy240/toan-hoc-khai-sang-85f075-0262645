@@ -98,19 +98,19 @@ export function CertificateVerificationModal({
     const svgMarkup = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
   <rect width="1200" height="800" fill="#F8FAFC"/>
-  <rect x="44" y="44" width="1112" height="712" rx="16" fill="#FFFFFF" stroke="#0B192C" stroke-width="2"/>
+  <rect x="44" y="44" width="1112" height="712" rx="16" fill="#FFFFFF" stroke="#0F2D52" stroke-width="2"/>
   <rect x="64" y="64" width="1072" height="672" rx="10" fill="none" stroke="#CBD5E1" stroke-width="1"/>
-  <rect x="64" y="64" width="1072" height="10" fill="#0B192C"/>
-  <text x="110" y="148" font-family="sans-serif" font-size="28" font-weight="700" fill="#0B192C">Toán Học Khai Sáng</text>
+  <rect x="64" y="64" width="1072" height="10" fill="#0F2D52"/>
+  <text x="110" y="148" font-family="sans-serif" font-size="28" font-weight="700" fill="#0F2D52">Toán Học Khai Sáng</text>
   <text x="110" y="180" font-family="sans-serif" font-size="16" fill="#64748B">${escapeXml(council)} · Trao Trí Thức - Gửi Yêu Thương</text>
   <text x="1090" y="148" text-anchor="end" font-family="monospace" font-size="18" font-weight="700" fill="#C8102E">${escapeXml(fullCredentialId)}</text>
   <line x1="110" y1="215" x2="1090" y2="215" stroke="#E2E8F0" stroke-width="1"/>
   <text x="110" y="275" font-family="monospace" font-size="15" font-weight="600" fill="#C8102E">${escapeXml(awardedLabel)}</text>
-  <text x="110" y="340" font-family="sans-serif" font-size="44" font-weight="700" fill="#0B192C">${escapeXml(displayRecipient)}</text>
-  <text x="110" y="410" font-family="sans-serif" font-size="30" font-weight="700" fill="#0B192C">${escapeXml(title)}</text>
+  <text x="110" y="340" font-family="sans-serif" font-size="44" font-weight="700" fill="#0F2D52">${escapeXml(displayRecipient)}</text>
+  <text x="110" y="410" font-family="sans-serif" font-size="30" font-weight="700" fill="#0F2D52">${escapeXml(title)}</text>
   <text x="110" y="454" font-family="sans-serif" font-size="18" fill="#475569">${escapeXml(courseName)}</text>
   <rect x="110" y="505" width="980" height="105" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
-  <text x="136" y="542" font-family="sans-serif" font-size="15" font-weight="700" fill="#0B192C">${escapeXml(lang === 'vi' ? 'Tiêu chuẩn cấp chứng chỉ:' : 'Issuance Criteria:')}</text>
+  <text x="136" y="542" font-family="sans-serif" font-size="15" font-weight="700" fill="#0F2D52">${escapeXml(lang === 'vi' ? 'Tiêu chuẩn cấp chứng chỉ:' : 'Issuance Criteria:')}</text>
   <text x="136" y="576" font-family="sans-serif" font-size="16" fill="#334155">${escapeXml(criteria)}</text>
   <line x1="110" y1="658" x2="1090" y2="658" stroke="#E2E8F0" stroke-width="1"/>
   <text x="110" y="698" font-family="monospace" font-size="15" fill="#475569">Credential ID: ${escapeXml(fullCredentialId)}</text>
@@ -144,7 +144,7 @@ export function CertificateVerificationModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0B192C]/65 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#0F2D52]/65 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="cert-modal-title"
@@ -159,7 +159,7 @@ export function CertificateVerificationModal({
                 : 'Digital Credential System'}{' '}
               · {cert.code}
             </p>
-            <h2 id="cert-modal-title" className="text-base sm:text-lg font-bold text-[#0B192C] mt-0.5">
+            <h2 id="cert-modal-title" className="text-base sm:text-lg font-bold text-[#0F2D52] mt-0.5">
               {activeTab === 'preview'
                 ? lang === 'vi'
                   ? cert.titleVi
@@ -174,7 +174,7 @@ export function CertificateVerificationModal({
             type="button"
             onClick={onClose}
             aria-label={lang === 'vi' ? 'Đóng cửa sổ chứng chỉ' : 'Close certificate modal'}
-            className="w-9 h-9 rounded-lg border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-[#0B192C] shrink-0 cursor-pointer"
+            className="w-9 h-9 rounded-lg border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-[#0F2D52] shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -187,8 +187,8 @@ export function CertificateVerificationModal({
             onClick={() => setActiveTab('preview')}
             className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'preview'
-                ? 'bg-[#0B192C] text-white'
-                : 'text-slate-600 hover:text-[#0B192C] hover:bg-white'
+                ? 'bg-[#0F2D52] text-white'
+                : 'text-slate-600 hover:text-[#0F2D52] hover:bg-white'
             }`}
           >
             {lang === 'vi' ? 'Xem mẫu & Tải về' : 'Preview & Download'}
@@ -198,8 +198,8 @@ export function CertificateVerificationModal({
             onClick={() => setActiveTab('verify')}
             className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'verify'
-                ? 'bg-[#0B192C] text-white'
-                : 'text-slate-600 hover:text-[#0B192C] hover:bg-white'
+                ? 'bg-[#0F2D52] text-white'
+                : 'text-slate-600 hover:text-[#0F2D52] hover:bg-white'
             }`}
           >
             {lang === 'vi' ? 'Tra cứu mã xác thực' : 'Verify Credential ID'}
@@ -214,7 +214,7 @@ export function CertificateVerificationModal({
               <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                 <label
                   htmlFor="sample-recipient-input"
-                  className="text-xs font-semibold text-[#0B192C] whitespace-nowrap shrink-0"
+                  className="text-xs font-semibold text-[#0F2D52] whitespace-nowrap shrink-0"
                 >
                   {lang === 'vi' ? 'Tên hiển thị mẫu:' : 'Sample student name:'}
                 </label>
@@ -225,7 +225,7 @@ export function CertificateVerificationModal({
                   onChange={(e) => setSampleRecipient(e.target.value)}
                   maxLength={60}
                   placeholder={lang === 'vi' ? 'Nhập tên học sinh...' : 'Enter student name...'}
-                  className="flex-1 min-h-[40px] px-3.5 rounded-lg bg-white border border-slate-300 text-sm text-[#0B192C] focus:outline-none focus:border-[#0B192C]"
+                  className="flex-1 min-h-[40px] px-3.5 rounded-lg bg-white border border-slate-300 text-sm text-[#0F2D52] focus:outline-none focus:border-[#0F2D52]"
                 />
               </div>
 
@@ -233,7 +233,7 @@ export function CertificateVerificationModal({
               <div className="bg-white border border-slate-300 rounded-lg p-6 sm:p-8 space-y-5">
                 <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
                   <div>
-                    <p className="font-display text-sm font-bold tracking-tight text-[#0B192C]">
+                    <p className="font-display text-sm font-bold tracking-tight text-[#0F2D52]">
                       Toán Học Khai Sáng
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">
@@ -242,7 +242,7 @@ export function CertificateVerificationModal({
                         : 'Academic Council of Mathematical Thinking'}
                     </p>
                   </div>
-                  <div className="w-11 h-11 rounded-lg bg-[#0B192C] text-white flex items-center justify-center shrink-0">
+                  <div className="w-11 h-11 rounded-lg bg-[#0F2D52] text-white flex items-center justify-center shrink-0">
                     <Award className="w-5 h-5 text-[#FF6B81]" strokeWidth={1.75} aria-hidden="true" />
                   </div>
                 </div>
@@ -256,7 +256,7 @@ export function CertificateVerificationModal({
                   <p className="font-display text-2xl font-bold text-[#C8102E] leading-tight">
                     {displayRecipient}
                   </p>
-                  <p className="font-display text-lg font-bold text-[#0B192C] leading-snug pt-1">
+                  <p className="font-display text-lg font-bold text-[#0F2D52] leading-snug pt-1">
                     {lang === 'vi' ? cert.titleVi : cert.titleEn}
                   </p>
                   <p className="text-xs text-slate-600">
@@ -267,7 +267,7 @@ export function CertificateVerificationModal({
                 </div>
 
                 <div className="pt-4 border-t border-slate-200 space-y-1.5 text-xs">
-                  <p className="font-semibold text-[#0B192C]">
+                  <p className="font-semibold text-[#0F2D52]">
                     {lang === 'vi' ? 'Tiêu chuẩn cấp chứng chỉ:' : 'Issuance Criteria:'}
                   </p>
                   <p className="text-slate-600 leading-relaxed">
@@ -290,7 +290,7 @@ export function CertificateVerificationModal({
                 <button
                   type="button"
                   onClick={handleDownloadSvg}
-                  className="min-h-[40px] px-4 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
                   {downloaded ? (
                     <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -311,7 +311,7 @@ export function CertificateVerificationModal({
                 <button
                   type="button"
                   onClick={() => handleCopyId(fullCredentialId)}
-                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] text-[#0B192C] text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  className="min-h-[40px] px-4 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
                   {copiedId ? (
                     <Check className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
@@ -348,11 +348,11 @@ export function CertificateVerificationModal({
                   value={lookupInput}
                   onChange={(e) => setLookupInput(e.target.value)}
                   placeholder="THKS-C02-2026"
-                  className="flex-1 min-h-[44px] px-4 rounded-lg bg-white border border-slate-300 font-mono text-sm text-[#0B192C] focus:outline-none focus:border-[#0B192C]"
+                  className="flex-1 min-h-[44px] px-4 rounded-lg bg-white border border-slate-300 font-mono text-sm text-[#0F2D52] focus:outline-none focus:border-[#0F2D52]"
                 />
                 <button
                   type="submit"
-                  className="min-h-[44px] px-5 rounded-lg bg-[#0B192C] hover:bg-[#132844] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[44px] px-5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Search className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{lang === 'vi' ? 'Kiểm tra mã' : 'Verify ID'}</span>
@@ -373,7 +373,7 @@ export function CertificateVerificationModal({
                         key={c.id}
                         type="button"
                         onClick={() => handleVerifyCode(code)}
-                        className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:border-[#0B192C] font-mono text-[11px] text-[#0B192C] cursor-pointer transition-colors"
+                        className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:border-[#0F2D52] font-mono text-[11px] text-[#0F2D52] cursor-pointer transition-colors"
                       >
                         {code}
                       </button>
@@ -392,7 +392,7 @@ export function CertificateVerificationModal({
                           ? 'Hợp lệ · Chứng chỉ được xác thực trong hệ thống'
                           : 'Valid · Verified Official Credential'}
                       </p>
-                      <h3 className="text-base font-bold text-[#0B192C] mt-1">
+                      <h3 className="text-base font-bold text-[#0F2D52] mt-1">
                         {lang === 'vi'
                           ? verifiedCourse.certificate.titleVi
                           : verifiedCourse.certificate.titleEn}
@@ -405,7 +405,7 @@ export function CertificateVerificationModal({
                       <p className="text-slate-500">
                         {lang === 'vi' ? 'Mã định danh' : 'Credential ID'}
                       </p>
-                      <p className="font-mono font-semibold text-[#0B192C] mt-0.5 tabular-nums">
+                      <p className="font-mono font-semibold text-[#0F2D52] mt-0.5 tabular-nums">
                         {verifiedCourse.certificate.code}-2026
                       </p>
                     </div>
@@ -413,7 +413,7 @@ export function CertificateVerificationModal({
                       <p className="text-slate-500">
                         {lang === 'vi' ? 'Chương trình đào tạo' : 'Associated Program'}
                       </p>
-                      <p className="font-semibold text-[#0B192C] mt-0.5">
+                      <p className="font-semibold text-[#0F2D52] mt-0.5">
                         {lang === 'vi' ? verifiedCourse.titleVi : verifiedCourse.titleEn} (
                         {verifiedCourse.gradeRange})
                       </p>
@@ -421,7 +421,7 @@ export function CertificateVerificationModal({
                   </div>
 
                   <div className="pt-3 border-t border-slate-200 text-xs">
-                    <p className="font-semibold text-[#0B192C]">
+                    <p className="font-semibold text-[#0F2D52]">
                       {lang === 'vi' ? 'Chuẩn năng lực đầu ra:' : 'Verified Competency Criteria:'}
                     </p>
                     <p className="text-slate-600 mt-1 leading-relaxed">
@@ -460,7 +460,7 @@ export function CertificateVerificationModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-4 rounded-lg border border-slate-300 text-xs font-semibold text-[#0B192C] hover:bg-slate-50 cursor-pointer"
+            className="min-h-[40px] px-4 rounded-lg border border-slate-300 text-xs font-semibold text-[#0F2D52] hover:bg-slate-50 cursor-pointer"
           >
             {lang === 'vi' ? 'Đóng' : 'Close'}
           </button>

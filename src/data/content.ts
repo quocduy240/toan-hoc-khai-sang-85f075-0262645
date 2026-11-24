@@ -2,10 +2,13 @@ import type { CmsData, Lang } from '../types/app';
 
 export const BRAND_CONFIG = {
   name: 'Toán Học Khai Sáng',
+  shortName: 'TKS',
   domain: 'toankhaisang.app',
   origin: 'https://toankhaisang.app',
   sloganVi: 'Trao Trí Thức - Gửi Yêu Thương',
   sloganEn: 'Trao Trí Thức - Gửi Yêu Thương · Sharing Knowledge, Sending Love',
+  philosophyVi: 'Khai sáng cho trẻ - Hạnh phúc của thầy.',
+  philosophyEn: 'Enlightening the child — The joy of the teacher.',
 } as const;
 
 export const ASSET_IMAGES = {
@@ -16,14 +19,21 @@ export const ASSET_IMAGES = {
 } as const;
 
 export const FALLBACK_CMS: CmsData = {
-  announcementVi: 'toankhaisang.app · Trao Trí Thức - Gửi Yêu Thương · Đánh giá năng lực đầu vào miễn phí 1-1',
-  announcementEn: 'toankhaisang.app · Sharing Knowledge, Sending Love · Complimentary 1-on-1 Diagnostic Assessment',
+  brandName: BRAND_CONFIG.name,
+  brandShortName: BRAND_CONFIG.shortName,
+  domain: BRAND_CONFIG.domain,
+  sloganVi: BRAND_CONFIG.sloganVi,
+  sloganEn: BRAND_CONFIG.sloganEn,
+  philosophyVi: BRAND_CONFIG.philosophyVi,
+  philosophyEn: BRAND_CONFIG.philosophyEn,
+  announcementVi: 'TKS · toankhaisang.app · Trao Trí Thức - Gửi Yêu Thương · Khai sáng cho trẻ - Hạnh phúc của thầy',
+  announcementEn: 'TKS · toankhaisang.app · Sharing Knowledge, Sending Love · Enlightening the child — The joy of the teacher',
   heroHeadlineVi: 'Khai sáng trí tuệ qua từng bước giải Toán',
   heroHeadlineEn: 'Awaken clear thinking through every mathematical proof',
   heroSubheadVi:
-    'Không học vẹt công thức hay chép bài mẫu. Chúng tôi rèn phương pháp phân tích đề, tư duy phản biện và kỹ năng tự giải quyết vấn đề cho học sinh lớp 4–12, đồng hành cùng Gia sư AI Socratic 24/7.',
+    'Triết lý TKS: "Khai sáng cho trẻ - Hạnh phúc của thầy." Chúng tôi ứng dụng lý thuyết Vùng phát triển gần (ZPD) của Vygotsky cùng lớp học đa bảng tương tác và Gia sư AI Socratic 24/7 cho học sinh lớp 4–12.',
   heroSubheadEn:
-    'No rote memorization or template copying. We train structured problem analysis, logical reasoning, and independent proof-building for grades 4–12, backed by a 24/7 Socratic AI Math Tutor.',
+    'TKS Philosophy: "Enlightening the child — The joy of the teacher." We apply Vygotsky’s Zone of Proximal Development (ZPD) with interactive multi-board classrooms and a 24/7 Socratic AI Math Tutor for grades 4–12.',
   courses: [
     {
       id: 'foundation-number',
@@ -271,6 +281,50 @@ export const FALLBACK_CMS: CmsData = {
       readMinutes: 4,
       publishedDate: '2026-11-12',
       source: 'editorial',
+    },
+  ],
+  faculty: [
+    {
+      id: 'mentor-1',
+      name: 'ThS. Trần Minh Quân',
+      roleVi: 'Giám đốc Học thuật · Chuyên gia Hình học & Sư phạm ZPD',
+      roleEn: 'Academic Director · Geometry & ZPD Pedagogy Lead',
+      credentialsVi: '12 năm bồi dưỡng HSG & luyện thi Chuyên Toán · Cựu giảng viên Toán ứng dụng',
+      credentialsEn: '12 years Olympiad & specialized Math mentoring · Applied Math Lecturer',
+      focusVi: 'Hình học phẳng THCS, Tư duy chứng minh phân tích ngược, Điều phối đa bảng ZPD',
+      focusEn: 'Secondary Geometry, Backward-Chaining Proofs, Multi-Board ZPD Facilitation',
+      philosophyVi:
+        '“Khai sáng cho trẻ - Hạnh phúc của thầy. Một câu hỏi đặt đúng trong Vùng phát triển gần có giá trị gấp mười lần một trang lời giải chép sẵn.”',
+      philosophyEn:
+        '“Enlightening the child — The joy of the teacher. One well-timed ZPD question is worth ten pages of copied solutions.”',
+    },
+    {
+      id: 'mentor-2',
+      name: 'Cô Nguyễn Lan Hương',
+      roleVi: 'Trưởng nhóm Nền tảng Tiểu học & Chuyển cấp (Lớp 4–7)',
+      roleEn: 'Head of Primary & Transition Foundations (Grades 4–7)',
+      credentialsVi: '9 năm đào tạo Toán tư duy Singapore & phương pháp Sơ đồ đoạn thẳng',
+      credentialsEn: '9 years specializing in Visual Bar Modeling & Number Sense',
+      focusVi: 'Số học tư duy, Sơ đồ đoạn thẳng, Cầu nối Số học – Đại số lớp 5–7',
+      focusEn: 'Number Sense, Bar Modeling, Arithmetic-to-Algebra Bridge (Grades 5–7)',
+      philosophyVi:
+        '“Không có học sinh nào dốt Toán bẩm sinh; các con chỉ cần một chiếc cầu giàn giáo trực quan trước khi bước vào ký hiệu trừu tượng.”',
+      philosophyEn:
+        '“No child is born bad at math—they simply need a visual scaffold before stepping into abstract symbols.”',
+    },
+    {
+      id: 'mentor-3',
+      name: 'Thầy Phạm Đức Nghĩa',
+      roleVi: 'Chuyên gia Giải tích & Luyện thi THPT Quốc gia (Lớp 10–12)',
+      roleEn: 'Senior Calculus & National Exam Coach (Grades 10–12)',
+      credentialsVi: '10 năm huấn luyện Khối A00/A01 · Tác giả bản đồ tư duy Hàm số & Oxyz',
+      credentialsEn: '10 years STEM exam coaching · Author of Visual Calculus & 3D Geometry maps',
+      focusVi: 'Hàm số – Đạo hàm, Hình học Oxyz, Liên thông kiến thức Đại số 9–12',
+      focusEn: 'Functions & Derivatives, 3D Geometry, Cross-Grade Algebra Mastery',
+      philosophyVi:
+        '“Bấm máy tính giúp nhanh ở câu dễ, nhưng chỉ tư duy bản chất đồ thị và lập luận ZPD mới giúp học sinh chinh phục chắc chắn ngưỡng 9+.”',
+      philosophyEn:
+        '“Calculator shortcuts solve routine items, but structural graph intuition wins top-tier 9+ problems.”',
     },
   ],
   seo: {
@@ -638,9 +692,9 @@ export const STUDIO_COMPANION_DATA = {
       titleVi: 'Thẩm mỹ Tối giản Chuẩn Học thuật',
       titleEn: 'Academic Minimalist Authority',
       bodyVi:
-        'Bảng màu Xanh Navy (#0B192C) kết hợp điểm nhấn Đỏ Thẫm (#C8102E) và nền sáng sạch tạo cảm giác tin cậy ngay trong 3 giây đầu cho phụ huynh, loại bỏ hoàn toàn yếu tố gây nhiễu.',
+        'Bảng màu Xanh Navy (#0F2D52) kết hợp điểm nhấn Đỏ Thẫm (#C8102E) và nền sáng sạch tạo cảm giác tin cậy ngay trong 3 giây đầu cho phụ huynh, loại bỏ hoàn toàn yếu tố gây nhiễu.',
       bodyEn:
-        'Deep Navy (#0B192C) anchored on crisp alabaster with disciplined Crimson (#C8102E) CTAs builds immediate parental trust with zero visual clutter.',
+        'Deep Navy (#0F2D52) anchored on crisp alabaster with disciplined Crimson (#C8102E) CTAs builds immediate parental trust with zero visual clutter.',
     },
     {
       index: '02',
@@ -837,8 +891,8 @@ export function getUiText(lang: Lang) {
           : 'Trao Trí Thức - Gửi Yêu Thương · Sharing Knowledge, Sending Love',
       mission:
         lang === 'vi'
-          ? 'Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán.'
-          : 'Teaching concepts, building skills, and illuminating intellect through mathematics.',
+          ? 'Triết lý TKS: Khai sáng cho trẻ - Hạnh phúc của thầy. Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán.'
+          : 'TKS Philosophy: Enlightening the child — The joy of the teacher. Teaching concepts, skills, and clarity through mathematics.',
       privacy:
         lang === 'vi'
           ? 'Cam kết bảo mật thông tin phụ huynh & học sinh · Không hiển thị dữ liệu cá nhân công khai.'
