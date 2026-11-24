@@ -17,6 +17,8 @@ import {
   ChevronDown,
   ListFilter,
   Plus,
+  Flag,
+  FileJson,
 } from 'lucide-react';
 import type { Lang } from '../types/app';
 import type {
@@ -31,9 +33,11 @@ import type {
 import { evaluateSla } from '../services/operationsService';
 import {
   downloadSlaReportCsv,
+  downloadSlaReportJson,
   downloadSlaReportPdf,
   type SlaExportPayload,
 } from '../utils/slaReportExport';
+import { SlaWeeklyTrendChart } from './SlaWeeklyTrendChart';
 
 type SlaFilterBucket = 'all' | 'overdue' | 'approaching' | 'on_track' | 'closed';
 type SlaSearchScope = 'all' | 'ticket' | 'student';
@@ -72,6 +76,7 @@ interface ProposalSlaDashboardProps {
   isAdmin: boolean;
   busyAction: string | null;
   missingSampleCount?: number;
+  focusTicketRequest?: { code: string; nonce: number } | null;
   onQuickAction: (
     proposal: KnowledgeProposalRecord,
     mode: 'progress' | 'resolve',
@@ -88,6 +93,15 @@ const PRIORITY_SLA_HOURS: Record<ProposalPriority, number> = {
   P1: 4,
   P2: 24,
   P3: 72,
+};
+
+const PRIORITY_LABEL_TEXT: Record<
+  ProposalPriority,
+  { vi: string; en: string; descVi: string; descEn: string }
+> = {
+  P1: { vi: 'Cao', en: 'High', descVi: 'Khẩn cấp', descEn: 'Critical' },
+  P2: { vi: 'Trung bình', en: 'Medium', descVi: 'Quan trọng', descEn: 'Standard' },
+  P3: { vi: 'Thấp', en: 'Low', descVi: 'Cải tiến', descEn: 'Improvement' },
 };
 
 const CATEGORY_TEXT: Record<ProposalCategory, { vi: string; en: string }> = {
@@ -173,6 +187,7 @@ export function ProposalSlaDashboard({
   isAdmin,
   busyAction,
   missingSampleCount = 0,
+  focusTicketRequest,
   onQuickAction,
   onQuickCreateProposal,
   onSupplementSampleProposals,
@@ -196,7 +211,7 @@ export function ProposalSlaDashboard({
   const [quickOwnerRole, setQuickOwnerRole] = useState<ProposalOwnerRole>('admin');
   const [quickError, setQuickError] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<
-    'idle' | 'csv' | 'pdf' | 'done-csv' | 'done-pdf' | 'error'
+    'idle' | 'csv' | 'pdf' | 'json' | 'done-csv' | 'done-pdf' | 'done-json' | 'error'
   >('idle');
 
   // Refresh live SLA countdown every 30 seconds
@@ -204,6 +219,16 @@ export function ProposalSlaDashboard({
     const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // Deep-link focus when clicking an SLA toast notification
+  useEffect(() => {
+    if (!focusTicketRequest?.code) return;
+    setBucketFilter('all');
+    setStatusFilter('all');
+    setPriorityFilter('all');
+    setSearchScope('ticket');
+    setSearchQuery(focusTicketRequest.code);
+  }, [focusTicketRequest]);
 
   const enriched = useMemo<EnrichedProposalSla[]>(() => {
     return proposals
@@ -541,7 +566,11 @@ export function ProposalSlaDashboard({
       parts.push(statusNames[statusFilter][lang]);
     }
     if (priorityFilter !== 'all') {
-      parts.push(priorityFilter);
+      parts.push(
+        lang === 'vi'
+          ? `Ưu tiên ${PRIORITY_LABEL_TEXT[priorityFilter].vi} (${priorityFilter})`
+          : `${PRIORITY_LABEL_TEXT[priorityFilter].en} Priority (${priorityFilter})`
+      );
     }
     if (searchQuery.trim()) {
       parts.push(`"${searchQuery.trim()}"`);
@@ -581,6 +610,39 @@ export function ProposalSlaDashboard({
     try {
       await downloadSlaReportPdf(buildExportPayload());
       setExportStatus('done-pdf');
+      window.setTimeout(() => setExportStatus('idle'), 3500);
+    } catch {
+      setExportStatus('error');
+      window.setTimeout(() => setExportStatus('idle'), 4000);
+    }
+  }
+
+  function handleExportJson() {
+    if (enriched.length === 0) return;
+    setExportStatus('json');
+    try {
+      const payload = buildExportPayload();
+      downloadSlaReportJson({
+        lang,
+        exportedBy: payload.exportedBy,
+        activeFilterSummary: payload.filterSummary,
+        matchedProposalCodes: filtered.map((item) => item.proposal.proposalCode),
+        summary: counts,
+        tierStats,
+        allRows: enriched.map((item) => ({
+          proposal: item.proposal,
+          bucket: item.bucket,
+          hoursDelta: item.hoursDelta,
+          elapsedPercent: item.elapsedPercent,
+          slaTargetHours: item.slaTargetHours,
+          elapsedHours: item.elapsedHours,
+          totalWindowHours: item.totalWindowHours,
+          isClosed: item.isClosed,
+          closedOnTime: item.closedOnTime,
+          turnaroundPercent: item.turnaroundPercent,
+        })),
+      });
+      setExportStatus('done-json');
       window.setTimeout(() => setExportStatus('idle'), 3500);
     } catch {
       setExportStatus('error');
@@ -669,6 +731,29 @@ export function ProposalSlaDashboard({
                       : lang === 'vi'
                         ? 'Xuất PDF'
                         : 'Export PDF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={enriched.length === 0 || exportStatus === 'json'}
+                onClick={handleExportJson}
+                title={
+                  lang === 'vi'
+                    ? `Xuất toàn bộ ${enriched.length} ticket SLA sang tệp JSON lưu trữ & phân tích`
+                    : `Export all ${enriched.length} SLA tickets as structured JSON archive`
+                }
+                className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0B192C] disabled:opacity-50 text-[#0B192C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileJson className="w-3.5 h-3.5 text-[#0B192C]" aria-hidden="true" />
+                <span>
+                  {exportStatus === 'done-json'
+                    ? lang === 'vi'
+                      ? 'Đã tải JSON'
+                      : 'JSON Downloaded'
+                    : lang === 'vi'
+                      ? 'Xuất JSON'
+                      : 'Export JSON'}
                 </span>
               </button>
             </>
@@ -798,13 +883,19 @@ export function ProposalSlaDashboard({
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-[#0B192C] focus:border-[#0B192C] focus:outline-none"
               >
                 <option value="P1">
-                  {lang === 'vi' ? 'P1 · Khẩn cấp (SLA 4 giờ)' : 'P1 · Critical (4h SLA)'}
+                  {lang === 'vi'
+                    ? 'Cao · P1 — Khẩn cấp (SLA 4 giờ)'
+                    : 'High · P1 — Critical (4h SLA)'}
                 </option>
                 <option value="P2">
-                  {lang === 'vi' ? 'P2 · Quan trọng (SLA 24 giờ)' : 'P2 · Standard (24h SLA)'}
+                  {lang === 'vi'
+                    ? 'Trung bình · P2 — Quan trọng (SLA 24 giờ)'
+                    : 'Medium · P2 — Standard (24h SLA)'}
                 </option>
                 <option value="P3">
-                  {lang === 'vi' ? 'P3 · Cải tiến (SLA 72 giờ)' : 'P3 · Improvement (72h SLA)'}
+                  {lang === 'vi'
+                    ? 'Thấp · P3 — Cải tiến (SLA 72 giờ)'
+                    : 'Low · P3 — Improvement (72h SLA)'}
                 </option>
               </select>
             </div>
@@ -882,7 +973,10 @@ export function ProposalSlaDashboard({
         </form>
       )}
 
-      {(exportStatus === 'done-csv' || exportStatus === 'done-pdf' || exportStatus === 'error') && (
+      {(exportStatus === 'done-csv' ||
+        exportStatus === 'done-pdf' ||
+        exportStatus === 'done-json' ||
+        exportStatus === 'error') && (
         <div
           role="status"
           className={`rounded-lg border px-4 py-2.5 text-xs flex items-center gap-2 ${
@@ -905,9 +999,13 @@ export function ProposalSlaDashboard({
                 ? lang === 'vi'
                   ? `Đã xuất báo cáo SLA định dạng CSV gồm ${filtered.length} đề xuất (chuẩn UTF-8 cho Excel & Google Sheets).`
                   : `Exported SLA CSV report covering ${filtered.length} proposal(s).`
-                : lang === 'vi'
-                  ? `Đã xuất báo cáo SLA định dạng PDF khổ A4 gồm ${filtered.length} đề xuất để lưu trữ và báo cáo định kỳ.`
-                  : `Exported A4 PDF SLA report covering ${filtered.length} proposal(s).`}
+                : exportStatus === 'done-json'
+                  ? lang === 'vi'
+                    ? `Đã xuất toàn bộ ${enriched.length} ticket trong bảng điều khiển SLA sang định dạng JSON chuẩn hóa để lưu trữ hệ thống và phân tích nâng cao.`
+                    : `Exported all ${enriched.length} SLA dashboard tickets as a structured JSON archive for system archival and analytics.`
+                  : lang === 'vi'
+                    ? `Đã xuất báo cáo SLA định dạng PDF khổ A4 gồm ${filtered.length} đề xuất để lưu trữ và báo cáo định kỳ.`
+                    : `Exported A4 PDF SLA report covering ${filtered.length} proposal(s).`}
           </span>
         </div>
       )}
@@ -1223,25 +1321,29 @@ export function ProposalSlaDashboard({
               >
                 <div className="flex items-baseline justify-between gap-2">
                   <div className="flex items-baseline gap-2">
-                    <span className="font-mono text-sm font-bold text-[#0B192C]">
-                      {tier.tier}
+                    <span
+                      className={`font-mono text-sm font-bold ${
+                        tier.tier === 'P1'
+                          ? 'text-[#C8102E]'
+                          : tier.tier === 'P2'
+                            ? 'text-amber-800'
+                            : 'text-[#0B192C]'
+                      }`}
+                    >
+                      {PRIORITY_LABEL_TEXT[tier.tier][lang]} ({tier.tier})
                     </span>
                     <span className="text-xs text-slate-500">
-                      {tier.tier === 'P1'
-                        ? lang === 'vi'
-                          ? 'Khẩn cấp'
-                          : 'Critical'
-                        : tier.tier === 'P2'
-                          ? lang === 'vi'
-                            ? 'Quan trọng'
-                            : 'Standard'
-                          : lang === 'vi'
-                            ? 'Cải tiến'
-                            : 'Improvement'}
+                      {lang === 'vi'
+                        ? PRIORITY_LABEL_TEXT[tier.tier].descVi
+                        : PRIORITY_LABEL_TEXT[tier.tier].descEn}
                     </span>
                   </div>
                   <span className="font-mono text-xs text-slate-500 tabular-nums">
-                    SLA {tier.slaHours}h
+                    {priorityFilter === tier.tier
+                      ? lang === 'vi'
+                        ? `Đang lọc · ${tier.slaHours}h`
+                        : `Active · ${tier.slaHours}h`
+                      : `SLA ${tier.slaHours}h`}
                   </span>
                 </div>
 
@@ -1286,6 +1388,20 @@ export function ProposalSlaDashboard({
               </button>
             ))}
           </div>
+
+          {/* 7-DAY SLA STATUS TREND CHART (RECHARTS) */}
+          <SlaWeeklyTrendChart
+            lang={lang}
+            items={enriched.map((item) => ({
+              id: item.proposal.id,
+              bucket: item.bucket,
+              status: item.proposal.status,
+              createdAtIso: item.proposal.createdAtIso,
+              updatedAtIso: item.proposal.updatedAtIso,
+            }))}
+            activeBucket={bucketFilter}
+            onSelectBucket={handleBucketChange}
+          />
 
           {/* INTERACTIVE SEARCH & FILTER BAR */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1334,9 +1450,9 @@ export function ProposalSlaDashboard({
                   )}
                 </div>
 
-                {/* Status Filter Dropdown + Search Scope */}
+                {/* Status & Priority Filter Dropdowns */}
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
-                  <div className="relative w-full sm:w-56 shrink-0">
+                  <div className="relative w-full sm:w-52 shrink-0">
                     <label htmlFor="sla-ticket-status-dropdown" className="sr-only">
                       {lang === 'vi'
                         ? 'Lọc danh sách ticket theo trạng thái'
@@ -1414,38 +1530,69 @@ export function ProposalSlaDashboard({
                     />
                   </div>
 
-                  {/* Search Scope Selector */}
-                  <div
-                    className="inline-flex items-center gap-1 h-11 p-1 bg-white border border-slate-200 rounded-lg shrink-0 self-start sm:self-auto"
-                    role="group"
-                    aria-label={lang === 'vi' ? 'Phạm vi tìm kiếm' : 'Search scope'}
-                  >
-                    {(
-                      [
-                        { id: 'all', vi: 'Tất cả', en: 'All' },
-                        { id: 'ticket', vi: 'Mã ticket', en: 'Ticket Code' },
-                        { id: 'student', vi: 'Tên học sinh', en: 'Student Name' },
-                      ] as Array<{ id: SlaSearchScope; vi: string; en: string }>
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setSearchScope(opt.id)}
-                        className={`h-full px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          searchScope === opt.id
-                            ? 'bg-[#0B192C] text-white'
-                            : 'text-slate-600 hover:text-[#0B192C]'
-                        }`}
-                      >
-                        {lang === 'vi' ? opt.vi : opt.en}
-                      </button>
-                    ))}
+                  {/* Priority Filter Dropdown (Cao / Trung bình / Thấp) */}
+                  <div className="relative w-full sm:w-52 shrink-0">
+                    <label htmlFor="sla-ticket-priority-dropdown" className="sr-only">
+                      {lang === 'vi'
+                        ? 'Lọc danh sách ticket theo mức độ ưu tiên'
+                        : 'Filter tickets by priority level'}
+                    </label>
+                    <Flag
+                      className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
+                        priorityFilter === 'P1'
+                          ? 'text-[#C8102E]'
+                          : priorityFilter === 'P2'
+                            ? 'text-amber-700'
+                            : priorityFilter === 'P3'
+                              ? 'text-[#0B192C]'
+                              : 'text-slate-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <select
+                      id="sla-ticket-priority-dropdown"
+                      value={priorityFilter}
+                      onChange={(e) =>
+                        setPriorityFilter(e.target.value as 'all' | ProposalPriority)
+                      }
+                      aria-label={
+                        lang === 'vi'
+                          ? 'Lọc ticket theo mức độ ưu tiên'
+                          : 'Filter tickets by priority'
+                      }
+                      className={`w-full h-11 pl-9 pr-9 rounded-lg border bg-white text-xs sm:text-sm font-semibold appearance-none cursor-pointer focus:border-[#0B192C] focus:outline-none ${
+                        priorityFilter === 'P1'
+                          ? 'border-red-300 text-[#991B1B]'
+                          : priorityFilter === 'P2'
+                            ? 'border-amber-300 text-amber-900'
+                            : priorityFilter === 'P3'
+                              ? 'border-[#0B192C] text-[#0B192C]'
+                              : 'border-slate-300 text-[#0B192C]'
+                      }`}
+                    >
+                      <option value="all">
+                        {lang === 'vi'
+                          ? `Ưu tiên: Tất cả (${counts.total})`
+                          : `Priority: All (${counts.total})`}
+                      </option>
+                      {tierStats.map((tier) => (
+                        <option key={tier.tier} value={tier.tier}>
+                          {lang === 'vi'
+                            ? `${PRIORITY_LABEL_TEXT[tier.tier].vi} · ${tier.tier} (${tier.total})`
+                            : `${PRIORITY_LABEL_TEXT[tier.tier].en} · ${tier.tier} (${tier.total})`}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
                   </div>
                 </div>
               </div>
 
-              {/* Status Segmented Tabs + Result Count */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              {/* Status Segmented Tabs + Search Scope + Result Count */}
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
                 <div
                   className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg"
                   role="tablist"
@@ -1493,8 +1640,36 @@ export function ProposalSlaDashboard({
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2.5 text-xs shrink-0">
-                  <span className="font-mono text-slate-600 tabular-nums">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs shrink-0">
+                  {/* Search Scope Selector */}
+                  <div
+                    className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg shrink-0"
+                    role="group"
+                    aria-label={lang === 'vi' ? 'Phạm vi tìm kiếm' : 'Search scope'}
+                  >
+                    {(
+                      [
+                        { id: 'all', vi: 'Tất cả', en: 'All' },
+                        { id: 'ticket', vi: 'Mã ticket', en: 'Ticket Code' },
+                        { id: 'student', vi: 'Tên học sinh', en: 'Student Name' },
+                      ] as Array<{ id: SlaSearchScope; vi: string; en: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSearchScope(opt.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          searchScope === opt.id
+                            ? 'bg-[#0B192C] text-white'
+                            : 'text-slate-600 hover:text-[#0B192C]'
+                        }`}
+                      >
+                        {lang === 'vi' ? opt.vi : opt.en}
+                      </button>
+                    ))}
+                  </div>
+
+                  <span className="font-mono text-slate-600 tabular-nums whitespace-nowrap">
                     {lang === 'vi'
                       ? `Hiển thị ${filtered.length}/${counts.total} đề xuất`
                       : `Showing ${filtered.length}/${counts.total} proposals`}
@@ -1583,8 +1758,17 @@ export function ProposalSlaDashboard({
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500">
                               <span className="font-bold text-[#C8102E]">{p.proposalCode}</span>
                               <span aria-hidden="true">·</span>
-                              <span className="font-semibold text-[#0B192C]">
-                                {p.priority} ({item.slaTargetHours}h)
+                              <span
+                                className={`font-semibold ${
+                                  p.priority === 'P1'
+                                    ? 'text-[#C8102E]'
+                                    : p.priority === 'P2'
+                                      ? 'text-amber-800'
+                                      : 'text-slate-700'
+                                }`}
+                              >
+                                {PRIORITY_LABEL_TEXT[p.priority][lang]} · {p.priority} (
+                                {item.slaTargetHours}h)
                               </span>
                               <span aria-hidden="true">·</span>
                               <span className="font-sans">

@@ -44,6 +44,30 @@ export interface SlaExportPayload {
   rows: SlaExportRow[];
 }
 
+export interface SlaJsonExportRow extends SlaExportRow {
+  elapsedHours: number;
+  totalWindowHours: number;
+  isClosed: boolean;
+  closedOnTime: boolean;
+  turnaroundPercent: number | null;
+}
+
+export interface SlaJsonExportPayload {
+  lang: Lang;
+  exportedBy: string;
+  activeFilterSummary: string;
+  matchedProposalCodes: string[];
+  summary: SlaExportPayload['summary'];
+  tierStats: SlaExportTierStat[];
+  allRows: SlaJsonExportRow[];
+}
+
+const PRIORITY_LEVEL_TEXT: Record<ProposalPriority, { vi: string; en: string }> = {
+  P1: { vi: 'Cao', en: 'High' },
+  P2: { vi: 'Trung bình', en: 'Medium' },
+  P3: { vi: 'Thấp', en: 'Low' },
+};
+
 const ROLE_TEXT: Record<OpsRole, { vi: string; en: string }> = {
   admin: { vi: 'Quản trị Web', en: 'Web Admin' },
   teacher: { vi: 'Giáo viên', en: 'Teacher' },
@@ -274,6 +298,102 @@ export function downloadSlaReportCsv(payload: SlaExportPayload): void {
     lang === 'vi'
       ? `toan-hoc-khai-sang-bao-cao-sla-${dateStamp}.csv`
       : `toan-hoc-khai-sang-sla-report-${dateStamp}.csv`;
+
+  triggerFileDownload(blob, filename);
+}
+
+// ============================================================================
+// 1B. FULL SYSTEM ARCHIVE & ANALYTICS JSON EXPORT
+// ============================================================================
+
+export function downloadSlaReportJson(payload: SlaJsonExportPayload): void {
+  if (typeof document === 'undefined') return;
+  const { lang, exportedBy, activeFilterSummary, matchedProposalCodes, summary, tierStats, allRows } =
+    payload;
+
+  const exportedAtIso = new Date().toISOString();
+  const archiveDocument = {
+    schemaVersion: '1.0.0',
+    system: 'Toán Học Khai Sáng — Operations & SLA Control Portal',
+    exportedAtIso,
+    exportedBy,
+    scope: 'all_sla_tickets',
+    activeViewFilter: {
+      summary: activeFilterSummary,
+      matchedCount: matchedProposalCodes.length,
+      totalCount: allRows.length,
+      matchedProposalCodes,
+    },
+    summary: {
+      total: summary.total,
+      overdue: summary.overdue,
+      approaching: summary.approaching,
+      onTrack: summary.onTrack,
+      closed: summary.closed,
+      complianceRatePercent: summary.complianceRate,
+    },
+    tierStats: tierStats.map((t) => ({
+      tier: t.tier,
+      priorityLevel: PRIORITY_LEVEL_TEXT[t.tier][lang],
+      slaTargetHours: t.slaHours,
+      total: t.total,
+      overdue: t.overdue,
+      approaching: t.approaching,
+      closed: t.closed,
+      complianceRatePercent: t.compliance,
+    })),
+    tickets: allRows.map((item) => {
+      const p = item.proposal;
+      return {
+        id: p.id,
+        proposalCode: p.proposalCode,
+        title: p.title,
+        description: p.description,
+        category: p.category,
+        categoryLabel: CATEGORY_TEXT[p.category][lang],
+        priority: p.priority,
+        priorityLevel: PRIORITY_LEVEL_TEXT[p.priority][lang],
+        ownerRole: p.ownerRole,
+        ownerRoleLabel: OWNER_TEXT[p.ownerRole][lang],
+        assigneeUid: p.assigneeUid,
+        assigneeName: p.assigneeName,
+        submitterUid: p.submitterUid,
+        submitterName: p.submitterName,
+        submitterRole: p.submitterRole,
+        submitterRoleLabel: ROLE_TEXT[p.submitterRole][lang],
+        workflowStatus: p.status,
+        workflowStatusLabel: STATUS_TEXT[p.status][lang],
+        sla: {
+          bucket: item.bucket,
+          bucketLabel: BUCKET_TEXT[item.bucket][lang],
+          targetHours: item.slaTargetHours,
+          totalWindowHours: Number(item.totalWindowHours.toFixed(2)),
+          elapsedHours: Number(item.elapsedHours.toFixed(2)),
+          hoursDelta: item.isClosed ? 0 : Number(item.hoursDelta.toFixed(2)),
+          elapsedPercent: item.elapsedPercent,
+          isClosed: item.isClosed,
+          closedOnTime: item.isClosed ? item.closedOnTime : null,
+          turnaroundPercent: item.turnaroundPercent,
+          dueAtIso: p.slaDueAtIso,
+        },
+        aiRationale: p.aiRationale,
+        resolutionNote: p.resolutionNote,
+        satisfactionRating: p.satisfactionRating,
+        commentsCount: p.comments.length,
+        comments: p.comments,
+        createdAtIso: p.createdAtIso,
+        updatedAtIso: p.updatedAtIso,
+      };
+    }),
+  };
+
+  const jsonBody = JSON.stringify(archiveDocument, null, 2);
+  const blob = new Blob([jsonBody], { type: 'application/json;charset=utf-8;' });
+  const dateStamp = formatDateStamp();
+  const filename =
+    lang === 'vi'
+      ? `toan-hoc-khai-sang-du-lieu-sla-${dateStamp}.json`
+      : `toan-hoc-khai-sang-sla-archive-${dateStamp}.json`;
 
   triggerFileDownload(blob, filename);
 }

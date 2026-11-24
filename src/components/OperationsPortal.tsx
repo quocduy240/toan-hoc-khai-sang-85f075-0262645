@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -65,6 +65,12 @@ import {
   updateUserRoleAndAudit,
 } from '../services/operationsService';
 import { ProposalSlaDashboard, type QuickCreateProposalInput } from './ProposalSlaDashboard';
+import {
+  SlaAlertToaster,
+  SlaNotificationBell,
+  type SlaToastItem,
+  type SlaToastSeverity,
+} from './SlaAlertToaster';
 
 type PortalTab =
   | 'roadmaps'
@@ -258,6 +264,21 @@ export function OperationsPortal({
   // Action busy indicator
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
+  // Live SLA Toast Notifications & Bell Tray
+  const [slaClockMs, setSlaClockMs] = useState<number>(() => Date.now());
+  const [slaToasts, setSlaToasts] = useState<SlaToastItem[]>([]);
+  const [slaToastsEnabled, setSlaToastsEnabled] = useState<boolean>(true);
+  const [slaTrayOpen, setSlaTrayOpen] = useState<boolean>(false);
+  const [focusTicketRequest, setFocusTicketRequest] = useState<{
+    code: string;
+    nonce: number;
+  } | null>(null);
+  const prevSlaBucketsRef = useRef<Map<string, 'on_track' | 'approaching' | 'overdue' | 'closed'>>(
+    new Map()
+  );
+  const slaWatcherInitializedRef = useRef<boolean>(false);
+  const seenToastKeysRef = useRef<Set<string>>(new Set());
+
   // Auth Listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -388,17 +409,206 @@ export function OperationsPortal({
     [slaAlerts]
   );
 
+  // Live 15-second clock to detect SLA threshold crossings in real time
+  useEffect(() => {
+    const timer = window.setInterval(() => setSlaClockMs(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const liveProposalSlaAlerts = useMemo<SlaToastItem[]>(() => {
+    const priorityTargetHours: Record<ProposalPriority, number> = { P1: 4, P2: 24, P3: 72 };
+    const list: SlaToastItem[] = [];
+
+    for (const prop of proposals) {
+      const isClosed = prop.status === 'resolved' || prop.status === 'verified';
+      if (isClosed) continue;
+
+      const dueMs = Date.parse(prop.slaDueAtIso);
+      const createdMs = Date.parse(prop.createdAtIso);
+      const fallbackHours = priorityTargetHours[prop.priority] || 24;
+      const totalWindowHours =
+        !Number.isNaN(dueMs) && !Number.isNaN(createdMs) && dueMs > createdMs
+          ? Math.max(0.1, (dueMs - createdMs) / 3600000)
+          : fallbackHours;
+
+      const hoursDelta = Number.isNaN(dueMs)
+        ? evaluateSla(prop.slaDueAtIso, false).hoursDelta
+        : (dueMs - slaClockMs) / 3600000;
+
+      let severity: SlaToastSeverity | null = null;
+      if (hoursDelta < 0) severity = 'overdue';
+      else if (hoursDelta <= 6 || hoursDelta / totalWindowHours <= 0.25) severity = 'approaching';
+
+      if (severity) {
+        list.push({
+          id: `sla-${prop.id}-${severity}`,
+          proposalId: prop.id,
+          proposalCode: prop.proposalCode,
+          title: prop.title,
+          assigneeName: prop.assigneeName,
+          priority: prop.priority,
+          severity,
+          hoursDelta,
+          isTransition: false,
+          createdAtMs: slaClockMs,
+        });
+      }
+    }
+
+    return list.sort((a, b) => {
+      if (a.severity !== b.severity) return a.severity === 'overdue' ? -1 : 1;
+      return a.hoursDelta - b.hoursDelta;
+    });
+  }, [proposals, slaClockMs]);
+
   const proposalSlaCounts = useMemo(() => {
     let overdue = 0;
     let approaching = 0;
-    for (const prop of proposals) {
-      const isClosed = prop.status === 'resolved' || prop.status === 'verified';
-      const ev = evaluateSla(prop.slaDueAtIso, isClosed);
-      if (ev.status === 'overdue') overdue += 1;
-      else if (ev.status === 'approaching') approaching += 1;
+    for (const alert of liveProposalSlaAlerts) {
+      if (alert.severity === 'overdue') overdue += 1;
+      else approaching += 1;
     }
     return { overdue, approaching, urgentTotal: overdue + approaching };
-  }, [proposals]);
+  }, [liveProposalSlaAlerts]);
+
+  // Trigger real-time toasts on initial urgent load (up to 2) & every live SLA state transition
+  useEffect(() => {
+    if (!profile) {
+      prevSlaBucketsRef.current.clear();
+      slaWatcherInitializedRef.current = false;
+      seenToastKeysRef.current.clear();
+      setSlaToasts([]);
+      return;
+    }
+
+    const priorityTargetHours: Record<ProposalPriority, number> = { P1: 4, P2: 24, P3: 72 };
+    const nextBuckets = new Map<string, 'on_track' | 'approaching' | 'overdue' | 'closed'>();
+    const closedOrHealthyIds = new Set<string>();
+    const newlyTriggered: SlaToastItem[] = [];
+
+    for (const prop of proposals) {
+      const isClosed = prop.status === 'resolved' || prop.status === 'verified';
+      const dueMs = Date.parse(prop.slaDueAtIso);
+      const createdMs = Date.parse(prop.createdAtIso);
+      const fallbackHours = priorityTargetHours[prop.priority] || 24;
+      const totalWindowHours =
+        !Number.isNaN(dueMs) && !Number.isNaN(createdMs) && dueMs > createdMs
+          ? Math.max(0.1, (dueMs - createdMs) / 3600000)
+          : fallbackHours;
+      const hoursDelta = Number.isNaN(dueMs)
+        ? evaluateSla(prop.slaDueAtIso, isClosed).hoursDelta
+        : (dueMs - slaClockMs) / 3600000;
+
+      let bucket: 'on_track' | 'approaching' | 'overdue' | 'closed';
+      if (isClosed) bucket = 'closed';
+      else if (hoursDelta < 0) bucket = 'overdue';
+      else if (hoursDelta <= 6 || hoursDelta / totalWindowHours <= 0.25) bucket = 'approaching';
+      else bucket = 'on_track';
+
+      nextBuckets.set(prop.id, bucket);
+
+      if (bucket === 'closed' || bucket === 'on_track') {
+        closedOrHealthyIds.add(prop.id);
+        continue;
+      }
+
+      const prevBucket = prevSlaBucketsRef.current.get(prop.id);
+      const toastKey = `${prop.id}:${bucket}`;
+
+      if (slaWatcherInitializedRef.current) {
+        const escalatedToOverdue = bucket === 'overdue' && prevBucket !== 'overdue';
+        const enteredApproaching =
+          bucket === 'approaching' && prevBucket !== 'approaching' && prevBucket !== 'overdue';
+
+        if ((escalatedToOverdue || enteredApproaching) && !seenToastKeysRef.current.has(toastKey)) {
+          seenToastKeysRef.current.add(toastKey);
+          newlyTriggered.push({
+            id: `${toastKey}-${Date.now()}`,
+            proposalId: prop.id,
+            proposalCode: prop.proposalCode,
+            title: prop.title,
+            assigneeName: prop.assigneeName,
+            priority: prop.priority,
+            severity: bucket,
+            hoursDelta,
+            isTransition: prevBucket !== undefined,
+            createdAtMs: Date.now(),
+          });
+        }
+      }
+    }
+
+    // First populated snapshot: surface up to 2 most urgent existing SLA alerts once
+    if (!slaWatcherInitializedRef.current && proposals.length > 0) {
+      slaWatcherInitializedRef.current = true;
+      const initialUrgent = liveProposalSlaAlerts.slice(0, 2);
+      for (const item of initialUrgent) {
+        const toastKey = `${item.proposalId}:${item.severity}`;
+        if (!seenToastKeysRef.current.has(toastKey)) {
+          seenToastKeysRef.current.add(toastKey);
+          newlyTriggered.push({
+            ...item,
+            id: `${toastKey}-init`,
+            isTransition: false,
+          });
+        }
+      }
+    }
+
+    prevSlaBucketsRef.current = nextBuckets;
+
+    setSlaToasts((prev) => {
+      // Remove toasts for tickets that have since been closed or recovered
+      const activePrev = prev
+        .filter((t) => !closedOrHealthyIds.has(t.proposalId))
+        .map((t) => {
+          const live = liveProposalSlaAlerts.find((a) => a.proposalId === t.proposalId);
+          return live ? { ...t, hoursDelta: live.hoursDelta, severity: live.severity } : t;
+        });
+
+      if (!slaToastsEnabled || newlyTriggered.length === 0) {
+        return activePrev;
+      }
+
+      const existingIds = new Set(activePrev.map((t) => `${t.proposalId}:${t.severity}`));
+      const uniqueNew = newlyTriggered.filter(
+        (t) => !existingIds.has(`${t.proposalId}:${t.severity}`)
+      );
+      if (uniqueNew.length === 0) return activePrev;
+
+      return [...uniqueNew, ...activePrev].slice(0, 6);
+    });
+  }, [proposals, slaClockMs, profile, slaToastsEnabled, liveProposalSlaAlerts]);
+
+  const handleDismissSlaToast = useCallback((toastId: string) => {
+    setSlaToasts((prev) => prev.filter((t) => t.id !== toastId));
+  }, []);
+
+  const handleDismissAllSlaToasts = useCallback(() => {
+    setSlaToasts([]);
+  }, []);
+
+  const handleInspectTicketFromToast = useCallback((proposalCode: string, toastId?: string) => {
+    if (toastId) {
+      setSlaToasts((prev) => prev.filter((t) => t.id !== toastId));
+    }
+    setSlaTrayOpen(false);
+    setActiveTab('sla');
+    setFocusTicketRequest({ code: proposalCode, nonce: Date.now() });
+  }, []);
+
+  const handleResurfaceSlaToasts = useCallback(() => {
+    setSlaToastsEnabled(true);
+    setSlaTrayOpen(false);
+    setSlaToasts(
+      liveProposalSlaAlerts.slice(0, 3).map((item) => ({
+        ...item,
+        id: `${item.proposalId}:${item.severity}-${Date.now()}`,
+        isTransition: false,
+        createdAtMs: Date.now(),
+      }))
+    );
+  }, [liveProposalSlaAlerts]);
 
   const scorecards = useMemo(
     () => computeAccountabilityScorecards(enrollments, roadmaps, proposals),
@@ -1204,6 +1414,23 @@ export function OperationsPortal({
                 </select>
               </div>
             )}
+
+            <SlaNotificationBell
+              lang={lang}
+              alerts={liveProposalSlaAlerts}
+              toastsEnabled={slaToastsEnabled}
+              open={slaTrayOpen}
+              onToggleOpen={() => setSlaTrayOpen((prev) => !prev)}
+              onToggleToastsEnabled={() => {
+                setSlaToastsEnabled((prev) => {
+                  const next = !prev;
+                  if (!next) setSlaToasts([]);
+                  return next;
+                });
+              }}
+              onResurfaceToasts={handleResurfaceSlaToasts}
+              onSelectTicket={(code) => handleInspectTicketFromToast(code)}
+            />
 
             <div className="hidden sm:flex items-center gap-1.5 border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white">
               <UserCheck className="w-3.5 h-3.5 text-[#C8102E] shrink-0" aria-hidden="true" />
@@ -2550,6 +2777,7 @@ export function OperationsPortal({
               isAdmin={isRealAdmin}
               busyAction={busyAction}
               missingSampleCount={missingSampleProposalCount}
+              focusTicketRequest={focusTicketRequest}
               onQuickAction={(prop, mode, resolutionNote) =>
                 handleProposalAction(prop, mode, resolutionNote)
               }
@@ -2937,6 +3165,15 @@ export function OperationsPortal({
           )}
         </main>
       </div>
+
+      {/* REAL-TIME SLA OVERDUE / APPROACHING TOAST NOTIFICATIONS */}
+      <SlaAlertToaster
+        lang={lang}
+        toasts={slaToasts}
+        onDismiss={handleDismissSlaToast}
+        onDismissAll={handleDismissAllSlaToasts}
+        onInspectTicket={(code, toastId) => handleInspectTicketFromToast(code, toastId)}
+      />
     </div>
   );
 }
