@@ -21,7 +21,10 @@ import {
   FileSpreadsheet,
   X,
   Save,
+  Gift,
 } from 'lucide-react';
+import type { ReferralAttributionRecord } from '../types/handbookAndUpgrades';
+import { fetchReferralStats } from '../services/handbookAndUpgradesService';
 import type { StudentZpdState } from '../data/zpdClassroomData';
 import type {
   AcademySnapshot,
@@ -114,6 +117,11 @@ export function AdminAcademyManager({
   const [gradeFilter, setGradeFilter] = useState<string>('all');
   const [tuitionFilter, setTuitionFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [referralStats, setReferralStats] = useState<{
+    totalVisits: number;
+    byCode: Record<string, { count: number; referrerName: string; lastSeen: string }>;
+    recent: ReferralAttributionRecord[];
+  }>({ totalVisits: 0, byCode: {}, recent: [] });
 
   // Teacher add form
   const [tName, setTName] = useState('');
@@ -179,6 +187,11 @@ export function AdminAcademyManager({
       if (data.groups[0]) setSchGroupId(data.groups[0].id);
       setLoading(false);
     });
+    void fetchReferralStats()
+      .then((res) => {
+        if (active && res) setReferralStats(res);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -965,6 +978,43 @@ export function AdminAcademyManager({
       {/* ================================================================= */}
       {subTab === 'parents' && (
         <div className="space-y-4">
+          {/* Parent Referral Attribution Summary Strip */}
+          <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
+                <Gift className="w-4 h-4 text-[#C8102E]" />
+                <span>Thống kê Lan tỏa Phụ huynh (Mã giới thiệu ?ref=tks-...)</span>
+              </p>
+              <p className="text-[11px] text-slate-600">
+                Theo dõi tự động lượt phụ huynh & học sinh lan tỏa Thẻ Vinh Danh Cuối Tuần và Tài liệu TKS trên Facebook/Zalo.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="px-3 py-1.5 rounded-lg bg-white border border-amber-200 text-xs">
+                <span className="text-slate-500">Mã đang hoạt động: </span>
+                <strong className="font-mono text-[#0F2D52] tabular-nums">
+                  {Object.keys(referralStats.byCode).length}
+                </strong>
+              </div>
+              <div className="px-3 py-1.5 rounded-lg bg-white border border-amber-200 text-xs">
+                <span className="text-slate-500">Tổng lượt truy cập mời: </span>
+                <strong className="font-mono text-[#C8102E] tabular-nums">
+                  {referralStats.totalVisits}
+                </strong>
+              </div>
+              {Object.entries(referralStats.byCode)
+                .slice(0, 2)
+                .map(([code, info]) => (
+                  <span
+                    key={code}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#0F2D52] text-white text-[11px] font-mono"
+                  >
+                    {code}: {info.count} lượt
+                  </span>
+                ))}
+            </div>
+          </div>
+
           <form
             onSubmit={(e) => void handleAddParent(e)}
             className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs"

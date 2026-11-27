@@ -1,6 +1,21 @@
 import { useState } from 'react';
-import { ArrowRight, Calculator, CheckCircle2, RotateCcw, Share2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Award,
+  Calculator,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+  Share2,
+  Sparkles,
+} from 'lucide-react';
 import type { Lang } from '../types/app';
+import type {
+  ExamCalcDiagnosticResult,
+  ExamCalcKeyLogEntry,
+} from '../types/handbookAndUpgrades';
+import { diagnoseExamCalculatorKeyLog } from '../services/handbookAndUpgradesService';
 import { MoetCalculatorWidget } from './MoetCalculatorWidget';
 import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
 
@@ -319,6 +334,10 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [showCalc, setShowCalc] = useState(false);
   const [sharePayload, setSharePayload] = useState<SocialSharePayload | null>(null);
+  const [examCalcLog, setExamCalcLog] = useState<ExamCalcKeyLogEntry[]>([]);
+  const [calcDiagLoading, setCalcDiagLoading] = useState(false);
+  const [calcDiagError, setCalcDiagError] = useState('');
+  const [calcDiagResult, setCalcDiagResult] = useState<ExamCalcDiagnosticResult | null>(null);
 
   const config = QUIZ_BY_LEVEL[level];
   const answeredCount = config.questions.filter((q) => Boolean(answers[q.id])).length;
@@ -339,6 +358,28 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
   function handleSwitchLevel(nextLevel: TrackLevel) {
     setLevel(nextLevel);
     setAnswers({});
+    setExamCalcLog([]);
+    setCalcDiagResult(null);
+    setCalcDiagError('');
+  }
+
+  async function handleRunCalcDiagnostic() {
+    setCalcDiagLoading(true);
+    setCalcDiagError('');
+    try {
+      const diag = await diagnoseExamCalculatorKeyLog({
+        trackLabel: config.labelVi,
+        scoreSummary: `${optimalCount}/3 câu chuẩn bản chất`,
+        entries: examCalcLog,
+      });
+      setCalcDiagResult(diag);
+    } catch (err) {
+      setCalcDiagError(
+        err instanceof Error ? err.message : 'Không thể phân tích nhật ký bấm máy lúc này.'
+      );
+    } finally {
+      setCalcDiagLoading(false);
+    }
   }
 
   return (
@@ -452,7 +493,7 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
                 : `Recommended focus skills: ${weakestSkills.join(', ')}. A 1-on-1 diagnostic will map a tailored recovery plan.`}
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() =>
@@ -464,14 +505,12 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
                       : `Quick Diagnostic (${config.labelEn}): ${optimalCount}/3 optimal.${weakestSkills.length ? ` Focus: ${weakestSkills.join(', ')}.` : ''}`
                   )
                 }
-                className="min-h-[42px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[42px] px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <span>
-                  {lang === 'vi'
-                    ? 'Đặt lịch đánh giá 1-1 miễn phí'
-                    : 'Free 1-on-1 Diagnostic'}
+                  {lang === 'vi' ? 'Đặt lịch 1-1 miễn phí' : 'Free 1-on-1 Diagnostic'}
                 </span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
 
               <button
@@ -486,13 +525,113 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
                         : `Đạt ${optimalCount}/3 câu tư duy bản chất và nhận lộ trình tối ưu ZPD tại Toán Học Khai Sáng.`,
                     highlightStat: `Điểm tư duy bản chất: ${optimalCount}/3 · ${config.labelVi}`,
                     gradeLabel: `${config.labelVi} · Chẩn đoán Tư duy TKS`,
+                    refCode: `tks-${level}-2026`,
                   })
                 }
-                className="min-h-[42px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#173d6b] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[42px] px-3 rounded-lg bg-[#0F2D52] hover:bg-[#173d6b] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Share2 className="w-4 h-4" aria-hidden="true" />
-                <span>{lang === 'vi' ? 'Chia sẻ Thành tích (MXH)' : 'Share Result Card'}</span>
+                <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'vi' ? 'Chia sẻ Thành tích' : 'Share Result'}</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setSharePayload({
+                    kind: 'weekend_honor',
+                    title: `Vinh Danh Cuối Tuần · Tư duy Bản chất (${config.labelVi})`,
+                    subtitle: `Hoàn thành xuất sắc bài chẩn đoán ZPD (${optimalCount}/3 chuẩn bản chất) — tinh thần chủ động khai sáng tri thức!`,
+                    highlightStat: `Điểm ZPD: ${optimalCount}/3 · Đủ điều kiện nhận lộ trình 1-1 chuyên sâu`,
+                    gradeLabel: `THẺ VINH DANH CUỐI TUẦN · ${config.labelVi}`,
+                    praiseBadges:
+                      optimalCount === 3
+                        ? ['Tư duy Độc lập 3/3', 'Không học vẹt', 'Khóa chắc điều kiện']
+                        : ['Nỗ lực bền bỉ', 'Sẵn sàng bứt phá ZPD'],
+                    refCode: `tks-ph-${level}`,
+                  })
+                }
+                className="min-h-[42px] px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'vi' ? 'Thẻ Vinh Danh Cuối Tuần' : 'Weekend Honor Card'}</span>
+              </button>
+            </div>
+
+            {/* Exam Calculator Key Log & AI Mistake Diagnostic */}
+            <div className="pt-3 border-t border-slate-200 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
+                  <Calculator className="w-4 h-4 text-blue-700" />
+                  <span>
+                    Nhật ký Bấm máy trong bài thi ({examCalcLog.length} phép tính)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={examCalcLog.length === 0 || calcDiagLoading}
+                  onClick={() => void handleRunCalcDiagnostic()}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  {calcDiagLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>AI Soi lỗi bấm máy (DEG/RAD · Dấu ngoặc)</span>
+                </button>
+              </div>
+              {examCalcLog.length === 0 ? (
+                <p className="text-[11px] text-slate-500">
+                  Mở nút <strong>Máy tính GD&ĐT</strong> ở góc trên và thử bấm vài phép tính (như sin(30), sqrt(...)) để hệ thống lưu nhật ký bấm máy và nhờ AI soi lỗi DEG/RAD hoặc thiếu dấu ngoặc.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {examCalcLog.slice(-6).map((item) => (
+                    <span
+                      key={item.id}
+                      className={`px-2 py-0.5 rounded border text-[11px] font-mono ${
+                        !item.ok
+                          ? 'bg-red-50 border-red-300 text-[#C8102E]'
+                          : 'bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      [{item.angleMode}] {item.expression} = {item.resultText}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {calcDiagError && (
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-[#C8102E] flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{calcDiagError}</span>
+                </div>
+              )}
+
+              {calcDiagResult && (
+                <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 space-y-2 text-xs">
+                  <p className="font-bold text-[#0F2D52]">{calcDiagResult.summary}</p>
+                  {calcDiagResult.detectedIssues.length > 0 && (
+                    <div className="space-y-1.5">
+                      {calcDiagResult.detectedIssues.map((iss, idx) => (
+                        <div
+                          key={`${iss.expression}-${idx}`}
+                          className="p-2 rounded bg-white border border-indigo-200 space-y-0.5"
+                        >
+                          <p className="font-mono font-bold text-[#C8102E]">
+                            {iss.issueType}: {iss.expression}
+                          </p>
+                          <p className="text-slate-700">{iss.explanation}</p>
+                          <p className="text-emerald-800 font-semibold">
+                            Cách bấm đúng: {iss.fixSuggestion}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-indigo-900 italic">{calcDiagResult.encouragement}</p>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -503,6 +642,9 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
         onClose={() => setShowCalc(false)}
         examMode={true}
         contextLabel={`Môi trường làm bài kiểm tra (${config.labelVi})`}
+        onLogExamEntry={(entry) =>
+          setExamCalcLog((prev) => [...prev.slice(-19), entry])
+        }
       />
 
       <SocialShareKitModal

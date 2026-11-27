@@ -38,9 +38,13 @@ import {
   Eye,
   Tag,
   Calculator,
+  BookMarked,
 } from 'lucide-react';
 import { MoetCalculatorWidget } from './MoetCalculatorWidget';
 import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
+import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
+import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
+import { buildQrSvgDataUrl } from '../utils/qrSvgGenerator';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import type { Lang } from '../types/app';
@@ -193,6 +197,8 @@ export function ResourceLibraryHub({
   const [shareCopied, setShareCopied] = useState<'link' | 'zalo' | null>(null);
   const [showReaderCalculator, setShowReaderCalculator] = useState(false);
   const [socialSharePayload, setSocialSharePayload] = useState<SocialSharePayload | null>(null);
+  const [showLibraryHandbook, setShowLibraryHandbook] = useState(false);
+  const [upgradeProposalCtx, setUpgradeProposalCtx] = useState<string | null>(null);
 
   // New Folder inline modal state
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -1119,6 +1125,14 @@ export function ResourceLibraryHub({
                   <span>Kho Video Buổi Học</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setShowLibraryHandbook(true)}
+                className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-sky-300/40 bg-sky-400/15 hover:bg-sky-400/25 text-sky-100 text-xs font-semibold items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <BookMarked className="w-3.5 h-3.5" />
+                <span>Cẩm nang Thư viện</span>
+              </button>
               <button
                 type="button"
                 onClick={onOpenZpdClassroom}
@@ -2781,9 +2795,28 @@ export function ResourceLibraryHub({
             </div>
           )}
 
-          <div className="mt-8 pt-2 border-t border-slate-300 flex justify-between text-[11px] text-slate-500">
-            <span>Triết lý TKS: “Khai sáng cho trẻ - Hạnh phúc của thầy.”</span>
-            <span>Mã học liệu: {readingItem.id}</span>
+          <div className="mt-8 pt-3 border-t border-slate-300 flex items-center justify-between gap-4 text-[11px] text-slate-600">
+            <div>
+              <p className="font-bold text-[#0F2D52]">
+                Triết lý TKS: “Khai sáng cho trẻ - Hạnh phúc của thầy.”
+              </p>
+              <p className="mt-0.5 text-slate-500">
+                Mã học liệu: {readingItem.id} · {buildLibraryShareLink(readingItem)}
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 border border-slate-300 rounded p-2 bg-slate-50 shrink-0">
+              <img
+                src={buildQrSvgDataUrl(buildLibraryShareLink(readingItem))}
+                alt="QR ôn tập & Giải thích 3 tầng TKS"
+                className="w-16 h-16"
+              />
+              <div className="max-w-[150px] leading-snug">
+                <p className="font-bold text-[#0F2D52]">Quét QR ôn tập</p>
+                <p className="text-[10px] text-slate-600">
+                  Mở Video bài giảng & Giải thích 3 tầng ZPD
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -2805,6 +2838,30 @@ export function ResourceLibraryHub({
         isOpen={Boolean(socialSharePayload)}
         onClose={() => setSocialSharePayload(null)}
         payload={socialSharePayload}
+      />
+
+      {/* CONTEXTUAL 3-LEVEL ZPD HANDBOOK DRAWER */}
+      <InteractiveZpdHandbook
+        surface="frontend"
+        mode="drawer"
+        isOpen={showLibraryHandbook}
+        onClose={() => setShowLibraryHandbook(false)}
+        initialContextKey="library"
+        userUid={activeProfile.uid}
+        userRoleLabel={activeProfile.role}
+        onOpenUpgradeProposal={(contextModule) => setUpgradeProposalCtx(contextModule)}
+      />
+
+      {/* CONTEXTUAL UPGRADE PROPOSAL MODAL */}
+      <ContextualUpgradeProposalModal
+        isOpen={Boolean(upgradeProposalCtx)}
+        onClose={() => setUpgradeProposalCtx(null)}
+        contextSurface="frontend"
+        contextModule={upgradeProposalCtx || 'Thư viện Số TKS'}
+        submitterName={activeProfile.name}
+        submitterEmail={activeProfile.email}
+        submitterUid={activeProfile.uid}
+        submitterRole={activeProfile.role}
       />
     </div>
   );

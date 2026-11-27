@@ -27,9 +27,15 @@ import {
   Youtube,
   Bot,
   Calculator,
+  BookMarked,
+  Inbox,
+  Lightbulb,
 } from 'lucide-react';
 import { AdminAcademyManager } from './AdminAcademyManager';
 import { AdminPlatformGovernancePanel } from './AdminPlatformGovernancePanel';
+import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
+import { SuperAdminUpgradeInbox } from './SuperAdminUpgradeInbox';
+import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import type { CmsArticle, CmsCourse, CmsData, CmsFaculty, CmsFaq, Lang } from '../types/app';
@@ -77,7 +83,9 @@ export type BackendTab =
   | 'academy_schedule'
   | 'platform_controls'
   | 'youtube_archive'
-  | 'governance';
+  | 'governance'
+  | 'backend_handbook'
+  | 'upgrade_inbox';
 
 export function BackendCmsPortal({
   lang,
@@ -115,6 +123,7 @@ export function BackendCmsPortal({
   const [usersList, setUsersList] = useState<UserProfileRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [busyRoleUid, setBusyRoleUid] = useState<string | null>(null);
+  const [upgradeProposalCtx, setUpgradeProposalCtx] = useState<string | null>(null);
 
   const isSuperAdmin = isSuperAdminUser(authUser);
   const isOfficialAdmin = isBootstrappedAdminUser(authUser) || profile?.role === 'admin';
@@ -612,7 +621,12 @@ export function BackendCmsPortal({
     { id: 'faqs', label: `FAQ (${draft.faqs.length})`, icon: HelpCircle },
     { id: 'promo_seo', label: 'Ưu đãi & SEO', icon: Megaphone },
     { id: 'governance', label: 'Phân quyền & Mockdata', icon: UserCog },
+    { id: 'backend_handbook', label: 'Cẩm nang Quản trị 4 Cấp', icon: BookMarked },
+    { id: 'upgrade_inbox', label: 'Hộp thư Đề xuất (.md AI)', icon: Inbox },
   ];
+
+  const activeTabLabel =
+    navItems.find((item) => item.id === activeTab)?.label || 'Cổng Quản trị Backend';
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
@@ -661,6 +675,15 @@ export function BackendCmsPortal({
             >
               <Layers className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Lớp học Đa bảng ZPD</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setUpgradeProposalCtx(`Backend CMS → ${activeTabLabel}`)}
+              className="h-9 px-3 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Góp ý cải tiến hoặc nâng cấp ngay tại mục đang xem — AI tự chuyển sang file .md cho AI Studio"
+            >
+              <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Đề xuất nâng cấp</span>
             </button>
             <button
               type="button"
@@ -1678,8 +1701,62 @@ export function BackendCmsPortal({
           )}
 
           {activeTab === 'platform_controls' && <AdminPlatformGovernancePanel />}
+
+          {activeTab === 'backend_handbook' && (
+            <InteractiveZpdHandbook
+              surface="backend"
+              mode="page"
+              initialContextKey={isSuperAdmin ? 'superadmin' : 'admin'}
+              userUid={authUser?.uid || 'backend-preview'}
+              userRoleLabel={isSuperAdmin ? 'SuperAdmin' : 'Admin / Giáo vụ'}
+              onQuickAction={(actionId) => {
+                if (actionId === 'open_backend_platform') setActiveTab('platform_controls');
+                else if (actionId === 'open_backend_roster') setActiveTab('academy_roster');
+                else if (actionId === 'open_backend_youtube') setActiveTab('youtube_archive');
+                else if (actionId === 'open_backend_inbox') setActiveTab('upgrade_inbox');
+                else if (actionId === 'open_zpd') onOpenZpdClassroom();
+                else if (actionId === 'open_library') onOpenLibrary?.();
+                else if (actionId === 'open_recordings') onOpenRecordingsArchive?.();
+              }}
+              onOpenUpgradeProposal={(contextModule) => setUpgradeProposalCtx(contextModule)}
+            />
+          )}
+
+          {activeTab === 'upgrade_inbox' && (
+            <SuperAdminUpgradeInbox
+              isSuperAdmin={isSuperAdmin || previewMode}
+              actorName={authUser?.displayName || profile?.displayName || 'SuperAdmin TKS'}
+              actorEmail={authUser?.email || SUPER_ADMIN_EMAIL}
+              actorRole={isSuperAdmin ? 'superadmin' : 'admin'}
+              onOpenNewProposal={() =>
+                setUpgradeProposalCtx('Hộp thư Đề xuất Nâng cấp (.md AI Studio)')
+              }
+            />
+          )}
         </main>
       </div>
+
+      {/* CONTEXTUAL UPGRADE PROPOSAL MODAL (AI TRANSLATES TO .MD FOR AI STUDIO) */}
+      <ContextualUpgradeProposalModal
+        isOpen={Boolean(upgradeProposalCtx)}
+        onClose={() => setUpgradeProposalCtx(null)}
+        contextSurface="backend"
+        contextModule={upgradeProposalCtx || `Backend CMS → ${activeTabLabel}`}
+        submitterName={authUser?.displayName || profile?.displayName || 'Quản trị viên TKS'}
+        submitterEmail={authUser?.email || OFFICIAL_ADMIN_EMAIL}
+        submitterUid={authUser?.uid || 'backend-preview'}
+        submitterRole={isSuperAdmin ? 'superadmin' : 'admin'}
+        onProposalCreated={() => {
+          setSaveBanner({
+            type: 'ok',
+            text: 'Đã gửi Đề xuất nâng cấp & tạo đặc tả .md cho AI Studio. Xem ngay tại mục Hộp thư Đề xuất (.md AI)!',
+          });
+        }}
+        onOpenInbox={() => {
+          setUpgradeProposalCtx(null);
+          setActiveTab('upgrade_inbox');
+        }}
+      />
     </div>
   );
 }

@@ -159,6 +159,19 @@ export interface ClassroomPeer {
   joinedAt: string;
 }
 
+export interface CalcMirrorKeystroke {
+  mirrorActive: boolean;
+  teacherName: string;
+  modelId: string;
+  modelName: string;
+  keyLabel: string;
+  expression: string;
+  resultText: string;
+  angleMode: 'DEG' | 'RAD';
+  sequence: string[];
+  timestampMs: number;
+}
+
 export interface SharedClassroomState {
   roomId: string;
   version: number;
@@ -477,6 +490,10 @@ export type ClientWsEvent =
       payload: {
         state: SharedClassroomState;
       };
+    }
+  | {
+      type: 'calc:keystroke';
+      payload: Omit<CalcMirrorKeystroke, 'teacherName' | 'timestampMs'>;
     };
 
 export type ServerWsEvent =
@@ -604,6 +621,10 @@ export type ServerWsEvent =
       payload: {
         state: SharedClassroomState;
       };
+    }
+  | {
+      type: 'calc:keystroke';
+      payload: CalcMirrorKeystroke;
     }
   | {
       type: 'error';

@@ -595,6 +595,74 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidHandbookAnnotation(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'surface', 'chapterId', 'kind', 'quotedText',
+          'note', 'aiAnswerSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'surface', 'chapterId', 'kind', 'quotedText',
+          'note', 'aiAnswerSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.surface in ['frontend', 'backend'] &&
+        isValidString(data.chapterId, 1, 80) &&
+        data.kind in ['highlight_yellow', 'highlight_green', 'highlight_pink', 'highlight_blue', 'circle', 'qa_zpd'] &&
+        isValidString(data.quotedText, 1, 400) &&
+        isValidString(data.note, 0, 1200) &&
+        isValidString(data.aiAnswerSummary, 0, 2400) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUpgradeProposal(data) {
+      return data.keys().hasAll([
+          'proposalCode', 'submitterUid', 'submitterName', 'submitterEmail', 'submitterRole',
+          'contextSurface', 'contextModule', 'title', 'originalIdea', 'aiMarkdownSpec',
+          'conflictRisk', 'affectedModules', 'status', 'declineReason', 'superAdminSummary',
+          'replies', 'reactions', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'proposalCode', 'submitterUid', 'submitterName', 'submitterEmail', 'submitterRole',
+          'contextSurface', 'contextModule', 'title', 'originalIdea', 'aiMarkdownSpec',
+          'conflictRisk', 'affectedModules', 'status', 'declineReason', 'superAdminSummary',
+          'replies', 'reactions', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.proposalCode, 4, 32) &&
+        isValidId(data.submitterUid) &&
+        isValidString(data.submitterName, 1, 80) &&
+        isValidString(data.submitterEmail, 5, 160) &&
+        data.submitterRole in ['superadmin', 'admin', 'teacher', 'parent', 'student'] &&
+        data.contextSurface in ['frontend', 'backend'] &&
+        isValidString(data.contextModule, 1, 120) &&
+        isValidString(data.title, 4, 160) &&
+        isValidString(data.originalIdea, 8, 2500) &&
+        isValidString(data.aiMarkdownSpec, 0, 14000) &&
+        data.conflictRisk in ['low', 'medium', 'high'] &&
+        isBoundedStringList(data.affectedModules, 12) &&
+        data.status in ['submitted', 'accepted', 'in_progress', 'upgraded', 'declined'] &&
+        isValidString(data.declineReason, 0, 1200) &&
+        isValidString(data.superAdminSummary, 0, 1200) &&
+        isBoundedMapList(data.replies, 30) &&
+        data.reactions is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReferralAttribution(data) {
+      return data.keys().hasAll([
+          'refCode', 'referrerName', 'sourceChannel', 'landingPath', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'refCode', 'referrerName', 'sourceChannel', 'landingPath', 'createdAt'
+        ]) &&
+        isValidString(data.refCode, 2, 64) &&
+        isValidString(data.referrerName, 0, 80) &&
+        data.sourceChannel in ['social_card', 'resource_link', 'a4_qr_code', 'weekend_honor'] &&
+        isValidString(data.landingPath, 0, 200) &&
+        data.createdAt is timestamp;
+    }
+
     // 4. Startup Connection Check Document (Non-sensitive probe)
     match /test/{docId} {
       allow get: if isValidId(docId) && docId == 'connection';
@@ -1184,6 +1252,81 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
       allow delete: if isValidId(parentId) && isAdmin();
+    }
+
+    // 24. Personal Interactive Handbook Annotations (Strict owner-only read/write)
+    match /handbook_annotations/{annotationId} {
+      allow get: if isVerifiedUser() && isValidId(annotationId) && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(annotationId) &&
+        isValidHandbookAnnotation(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(annotationId) &&
+        isValidHandbookAnnotation(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'note', 'aiAnswerSummary', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(annotationId) && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 25. Contextual Upgrade Proposals & AI Studio .md Review Inbox
+    match /upgrade_proposals/{proposalId} {
+      allow get: if isVerifiedUser() && isValidId(proposalId) && (
+        existing().submitterUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.submitterUid == request.auth.uid || isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(proposalId) &&
+        isValidUpgradeProposal(incoming()) &&
+        incoming().submitterUid == request.auth.uid &&
+        incoming().submitterEmail == request.auth.token.email &&
+        incoming().status == 'submitted' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(proposalId) &&
+        isValidUpgradeProposal(incoming()) &&
+        incoming().proposalCode == existing().proposalCode &&
+        incoming().submitterUid == existing().submitterUid &&
+        incoming().submitterEmail == existing().submitterEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().submitterUid == request.auth.uid &&
+            incoming().status == existing().status &&
+            incoming().declineReason == existing().declineReason &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['replies', 'reactions', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(proposalId) && isSuperAdmin();
+    }
+
+    // 26. Viral Referral Attributions (Admin-read, authenticated create)
+    match /referral_attributions/{referralId} {
+      allow get: if isValidId(referralId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(referralId) &&
+        isValidReferralAttribution(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(referralId) && isSuperAdmin();
     }
   }
 }

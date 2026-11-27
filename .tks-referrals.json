@@ -1,0 +1,26 @@
+[
+  {
+    "id": "ref-1795757172146-a82b",
+    "refCode": "tks-ph-smoke",
+    "referrerName": "Phụ huynh Minh Quân",
+    "sourceChannel": "weekend_honor",
+    "landingPath": "/#zpd",
+    "createdAt": "2026-11-27T05:26:12.146Z"
+  },
+  {
+    "id": "ref-seed-1",
+    "refCode": "tks-ph-hung",
+    "referrerName": "Anh Trần Quốc Hùng (Phụ huynh Minh Quân)",
+    "sourceChannel": "weekend_honor",
+    "landingPath": "/?ref=tks-ph-hung",
+    "createdAt": "2026-11-26T05:26:01.466Z"
+  },
+  {
+    "id": "ref-seed-2",
+    "refCode": "tks-ph-lan",
+    "referrerName": "Chị Lê Thị Lan (Phụ huynh Minh Quân)",
+    "sourceChannel": "a4_qr_code",
+    "landingPath": "/#library?ref=tks-ph-lan",
+    "createdAt": "2026-11-26T17:26:01.466Z"
+  }
+]

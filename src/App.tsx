@@ -19,6 +19,9 @@ import {
   BookOpen,
   Zap,
   Share2,
+  BookMarked,
+  Gift,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   ASSET_IMAGES,
@@ -50,6 +53,8 @@ import { ResourceLibraryHub } from './components/ResourceLibraryHub';
 import { ClassRecordingsArchive } from './components/ClassRecordingsArchive';
 import { QuickJoinModal } from './components/QuickJoinModal';
 import { SocialShareKitModal, type SocialSharePayload } from './components/SocialShareKitModal';
+import { InteractiveZpdHandbook } from './components/InteractiveZpdHandbook';
+import { ContextualUpgradeProposalModal } from './components/ContextualUpgradeProposalModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 import { auth } from './firebase';
@@ -59,6 +64,7 @@ import {
   ensureUserProfile,
   subscribeSiteCms,
 } from './services/operationsService';
+import { trackReferralVisit } from './services/handbookAndUpgradesService';
 
 type ActiveView =
   | 'public'
@@ -67,7 +73,8 @@ type ActiveView =
   | 'zpd'
   | 'schedule'
   | 'library'
-  | 'recordings';
+  | 'recordings'
+  | 'handbook';
 
 function getInitialViewFromHash(): ActiveView {
   if (typeof window === 'undefined') return 'public';
@@ -77,6 +84,7 @@ function getInitialViewFromHash(): ActiveView {
   if (hash.startsWith('#schedule') || hash.startsWith('#lich-hoc')) return 'schedule';
   if (hash.startsWith('#library') || hash.startsWith('#thu-vien')) return 'library';
   if (hash.startsWith('#recordings') || hash.startsWith('#kho-video')) return 'recordings';
+  if (hash.startsWith('#handbook') || hash.startsWith('#cam-nang')) return 'handbook';
   if (hash.startsWith('#operations') || hash.startsWith('#ops')) return 'operations';
   return 'public';
 }
@@ -122,6 +130,8 @@ export default function App() {
     getInitialLibraryItemIdFromHash
   );
   const [backendInitialTab, setBackendInitialTab] = useState<BackendTab | undefined>(undefined);
+  const [incomingRefCode, setIncomingRefCode] = useState<string | null>(null);
+  const [handbookUpgradeCtx, setHandbookUpgradeCtx] = useState<string | null>(null);
 
   function navigateView(nextView: ActiveView) {
     setActiveView(nextView);
@@ -137,6 +147,8 @@ export default function App() {
           ? '#library'
           : nextView === 'recordings'
           ? '#recordings'
+          : nextView === 'handbook'
+          ? '#handbook'
           : nextView === 'operations'
           ? '#operations'
           : '';
@@ -151,6 +163,8 @@ export default function App() {
         window.location.hash.startsWith('#thu-vien') ||
         window.location.hash.startsWith('#recordings') ||
         window.location.hash.startsWith('#kho-video') ||
+        window.location.hash.startsWith('#handbook') ||
+        window.location.hash.startsWith('#cam-nang') ||
         window.location.hash.startsWith('#operations')
       ) {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -177,6 +191,21 @@ export default function App() {
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Track Parent Referral Code (?ref=tks-...) on arrival
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const refRaw = (params.get('ref') || '').trim();
+    if (refRaw && /^[a-zA-Z0-9_-]{3,32}$/.test(refRaw)) {
+      setIncomingRefCode(refRaw);
+      void trackReferralVisit({
+        refCode: refRaw,
+        sourceChannel: 'social_card',
+        landingPath: window.location.pathname + (window.location.hash || ''),
+      }).catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
@@ -511,6 +540,83 @@ export default function App() {
     );
   }
 
+  if (activeView === 'handbook') {
+    return (
+      <ErrorBoundary>
+        <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
+          <header className="sticky top-0 z-30 bg-[#0F2D52] text-white border-b border-white/10">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => navigateView('public')}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Trang chủ TKS</span>
+                </button>
+                <span className="text-white/25">/</span>
+                <p className="font-display text-sm sm:text-base font-bold truncate">
+                  Cẩm nang Trực quan 3 Nấc ZPD · Toán Học Khai Sáng
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setQuickJoinOpen(true)}
+                  className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Vào lớp nhanh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
+                  className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-white text-xs font-semibold items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  <span>Phòng học #zpd</span>
+                </button>
+              </div>
+            </div>
+          </header>
+          <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1">
+            <InteractiveZpdHandbook
+              surface="frontend"
+              mode="page"
+              initialContextKey="zpd"
+              userUid={auth.currentUser?.uid || 'guest-handbook'}
+              userRoleLabel="Học sinh / Phụ huynh / Giáo viên"
+              onQuickAction={(actionId) => {
+                if (actionId === 'open_zpd') launchZpdClassroom('tks-zpd-room-1', 'teacher');
+                else if (actionId === 'open_library') navigateView('library');
+                else if (actionId === 'open_schedule') navigateView('schedule');
+                else if (actionId === 'open_recordings') navigateView('recordings');
+                else if (actionId === 'open_quick_join') setQuickJoinOpen(true);
+                else if (actionId === 'open_backend_platform') {
+                  setBackendInitialTab('platform_controls');
+                  navigateView('backend');
+                }
+              }}
+              onOpenUpgradeProposal={(contextModule) => setHandbookUpgradeCtx(contextModule)}
+            />
+          </main>
+        </div>
+        <ContextualUpgradeProposalModal
+          isOpen={Boolean(handbookUpgradeCtx)}
+          onClose={() => setHandbookUpgradeCtx(null)}
+          contextSurface="frontend"
+          contextModule={handbookUpgradeCtx || 'Cẩm nang Trực quan 3 Nấc ZPD'}
+          submitterName={auth.currentUser?.displayName || 'Thành viên TKS'}
+          submitterEmail={auth.currentUser?.email || ''}
+          submitterUid={auth.currentUser?.uid || 'guest-handbook'}
+          submitterRole="student"
+        />
+        {quickJoinModalEl}
+      </ErrorBoundary>
+    );
+  }
+
   if (activeView === 'zpd') {
     return (
       <ErrorBoundary>
@@ -686,6 +792,16 @@ export default function App() {
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
+                navigateView('handbook');
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Cẩm nang Trực quan 3 Nấc ZPD (#handbook)' : 'Interactive 3-Level ZPD Handbook'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
                 navigateView('operations');
               }}
               className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
@@ -714,6 +830,40 @@ export default function App() {
       </header>
 
       <main id="top" className="flex-1">
+        {/* PARENT REFERRAL WELCOME BANNER (?ref=tks-...) */}
+        {incomingRefCode && (
+          <div className="bg-amber-50 border-b border-amber-200">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-amber-950">
+                <Gift className="w-4 h-4 text-[#C8102E] shrink-0" />
+                <span>
+                  Chào mừng bạn qua lời mời từ gia đình TKS (mã <strong className="font-mono">{incomingRefCode}</strong>) — Bạn được tặng{' '}
+                  <strong>1 suất Đánh giá năng lực Tư duy ZPD 1-1 miễn phí</strong>!
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrefilledNote(`Đăng ký nhận suất Đánh giá ZPD miễn phí qua mã giới thiệu: ${incomingRefCode}`);
+                    scrollToSection('dang-ky');
+                  }}
+                  className="px-3 py-1 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white font-bold whitespace-nowrap cursor-pointer"
+                >
+                  Nhận suất miễn phí ngay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIncomingRefCode(null)}
+                  className="px-2 py-1 rounded bg-white border border-amber-300 text-amber-900 font-semibold cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* HERO SECTION — Asymmetric 2-Column Split (items-stretch) */}
         <section className="bg-white border-b border-slate-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-16 lg:pb-20">
@@ -723,7 +873,7 @@ export default function App() {
                 {lang === 'vi' ? cms.announcementVi : cms.announcementEn}
               </p>
 
-              {/* Workspace Utility Controls: Multilingual + Backend CMS + Quick CMS + AI Auto-Pilot */}
+              {/* Workspace Utility Controls: Multilingual + Handbook + Backend CMS + Quick CMS + AI Auto-Pilot */}
               <div className="flex flex-wrap items-center gap-3.5 shrink-0">
                 <div
                   className="inline-flex items-center gap-1.5"
@@ -754,6 +904,19 @@ export default function App() {
                     EN
                   </button>
                 </div>
+
+                <span aria-hidden="true" className="text-slate-300">
+                  /
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => navigateView('handbook')}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F2D52] hover:text-[#C8102E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <BookMarked className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Cẩm nang ZPD' : 'ZPD Handbook'}</span>
+                </button>
 
                 <span aria-hidden="true" className="text-slate-300">
                   /

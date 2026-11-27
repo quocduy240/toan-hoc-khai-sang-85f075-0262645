@@ -7,12 +7,14 @@ import {
   Delete,
   FunctionSquare,
   History,
+  Radio,
   Send,
   ShieldCheck,
   Sigma,
   Sparkles,
   Table2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   createInitialPlatformGovernanceConfig,
@@ -20,6 +22,8 @@ import {
   type PlatformGovernanceConfig,
 } from '../types/platformGovernance';
 import { fetchPlatformGovernanceConfig } from '../services/platformGovernanceService';
+import type { CalcMirrorKeystroke, ClassroomRole } from '../types/zpdWhiteboard';
+import type { ExamCalcKeyLogEntry } from '../types/handbookAndUpgrades';
 import {
   computeOxyzVectors,
   formatNumberDisplay,
@@ -42,9 +46,23 @@ export interface MoetCalculatorWidgetProps {
   examMode?: boolean;
   governanceConfig?: PlatformGovernanceConfig | null;
   onInsertResult?: (resultText: string) => void;
+  role?: ClassroomRole;
+  incomingMirror?: CalcMirrorKeystroke | null;
+  onBroadcastKeystroke?: (
+    payload: Omit<CalcMirrorKeystroke, 'teacherName' | 'timestampMs'>
+  ) => void;
+  onLogExamEntry?: (entry: ExamCalcKeyLogEntry) => void;
 }
 
 type CalcTabMode = 'calc' | 'eqn' | 'table' | 'calculus' | 'oxyz';
+
+interface TopicQuickPreset {
+  id: string;
+  grade: 'Lớp 9' | 'Lớp 12';
+  label: string;
+  targetMode: CalcTabMode;
+  apply: () => void;
+}
 
 interface CalcHistoryEntry {
   expr: string;
@@ -60,6 +78,10 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   examMode = false,
   governanceConfig,
   onInsertResult,
+  role = 'student',
+  incomingMirror = null,
+  onBroadcastKeystroke,
+  onLogExamEntry,
 }) => {
   const [config, setConfig] = useState<PlatformGovernanceConfig>(
     () => governanceConfig || createInitialPlatformGovernanceConfig()
@@ -79,6 +101,9 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   } | null>(null);
   const [history, setHistory] = useState<CalcHistoryEntry[]>([]);
   const [copiedNotice, setCopiedNotice] = useState<string>('');
+  const [mirrorBroadcastOn, setMirrorBroadcastOn] = useState<boolean>(false);
+  const [broadcastSeq, setBroadcastSeq] = useState<string[]>([]);
+  const [highlightedMirrorKey, setHighlightedMirrorKey] = useState<string>('');
 
   // Equation solver state
   const [eqnType, setEqnType] = useState<'quad' | 'cubic' | 'sys2'>('quad');
@@ -173,16 +198,83 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
     }
   }, [expr, lastResult]);
 
+  useEffect(() => {
+    if (!incomingMirror || !incomingMirror.mirrorActive || role === 'teacher') return;
+    setHighlightedMirrorKey(incomingMirror.keyLabel);
+    const timer = window.setTimeout(() => setHighlightedMirrorKey(''), 650);
+    return () => window.clearTimeout(timer);
+  }, [incomingMirror, role]);
+
+  const effectiveExamLock = examMode || config.examModeLockEnabled;
+  const canTeacherBroadcast = role === 'teacher' && Boolean(onBroadcastKeystroke);
+
+  const emitMirrorKey = (
+    keyLabel: string,
+    nextExpression: string,
+    resultText?: string,
+    activeOverride?: boolean
+  ) => {
+    if (!canTeacherBroadcast || !onBroadcastKeystroke) return;
+    const isActive = typeof activeOverride === 'boolean' ? activeOverride : mirrorBroadcastOn;
+    if (!isActive && activeOverride !== false) return;
+    const nextSeq = [...broadcastSeq.slice(-11), keyLabel];
+    setBroadcastSeq(nextSeq);
+    onBroadcastKeystroke({
+      modelId: activeModel.id,
+      modelName: activeModel.name,
+      angleMode,
+      keyLabel,
+      expression: nextExpression,
+      resultText: resultText || '',
+      sequence: nextSeq,
+      mirrorActive: isActive,
+    });
+  };
+
+  const toggleTeacherMirror = () => {
+    if (!canTeacherBroadcast || !onBroadcastKeystroke) return;
+    const next = !mirrorBroadcastOn;
+    setMirrorBroadcastOn(next);
+    if (!next) {
+      setBroadcastSeq([]);
+      onBroadcastKeystroke({
+        modelId: activeModel.id,
+        modelName: activeModel.name,
+        angleMode,
+        keyLabel: 'STOP',
+        expression: expr,
+        resultText: lastResult?.ok ? lastResult.fraction || lastResult.decimal : '',
+        sequence: [],
+        mirrorActive: false,
+      });
+    } else {
+      setBroadcastSeq(['BẮT ĐẦU THỊ PHẠM']);
+      onBroadcastKeystroke({
+        modelId: activeModel.id,
+        modelName: activeModel.name,
+        angleMode,
+        keyLabel: 'START',
+        expression: expr,
+        resultText: lastResult?.ok ? lastResult.fraction || lastResult.decimal : '',
+        sequence: ['BẮT ĐẦU THỊ PHẠM'],
+        mirrorActive: true,
+      });
+    }
+  };
+
   if (!isOpen) return null;
 
-  const appendToken = (tok: string) => {
-    setExpr((prev) => prev + tok);
+  const appendToken = (tok: string, displayLabel?: string) => {
+    const nextExpr = expr + tok;
+    setExpr(nextExpr);
+    emitMirrorKey(displayLabel || tok, nextExpr);
   };
 
   const handleEvaluate = () => {
     if (!expr.trim()) return;
     const res = runSafeCalculation(expr, angleMode, vars);
     if (res.ok && typeof res.value === 'number') {
+      const displayVal = showFraction && res.fractionText ? res.fractionText : res.decimalText;
       setVars((prev) => ({ ...prev, Ans: res.value! }));
       setLastResult({
         ok: true,
@@ -199,6 +291,16 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
         },
         ...prev.slice(0, 11),
       ]);
+      emitMirrorKey('=', expr, displayVal);
+      onLogExamEntry?.({
+        id: `klog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestampIso: new Date().toISOString(),
+        modelName: activeModel.name,
+        angleMode,
+        expression: expr,
+        resultText: displayVal,
+        ok: true,
+      });
     } else {
       setLastResult({
         ok: false,
@@ -206,14 +308,86 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
         error: res.error,
         latex: res.latexDisplay,
       });
+      emitMirrorKey('= (LỖI)', expr, res.error || 'Math / Syntax ERROR');
+      onLogExamEntry?.({
+        id: `klog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestampIso: new Date().toISOString(),
+        modelName: activeModel.name,
+        angleMode,
+        expression: expr,
+        resultText: res.error || 'Math / Syntax ERROR',
+        ok: false,
+        errorText: res.error || 'Math / Syntax ERROR',
+      });
     }
   };
 
   const handleStoreVar = (slot: 'A' | 'B' | 'C' | 'X') => {
     setVars((prev) => ({ ...prev, [slot]: prev.Ans }));
     setCopiedNotice(`Đã lưu Ans = ${formatNumberDisplay(vars.Ans)} vào biến ${slot}`);
+    emitMirrorKey(`STO→${slot}`, expr, `${slot}=${formatNumberDisplay(vars.Ans)}`);
     window.setTimeout(() => setCopiedNotice(''), 2200);
   };
+
+  const topicQuickPresets: TopicQuickPreset[] = [
+    {
+      id: 'preset-parabol-9',
+      grade: 'Lớp 9',
+      label: 'Đỉnh Parabol & PT bậc 2',
+      targetMode: 'eqn',
+      apply: () => {
+        setMode('eqn');
+        setEqnType('quad');
+        setQA('1');
+        setQB('-4');
+        setQC('3');
+        setEqnOutput(solveQuadratic(1, -4, 3));
+      },
+    },
+    {
+      id: 'preset-sys2-9',
+      grade: 'Lớp 9',
+      label: 'Hệ PT 2 ẩn tuyển sinh 10',
+      targetMode: 'eqn',
+      apply: () => {
+        setMode('eqn');
+        setEqnType('sys2');
+        setSA1('2');
+        setSB1('1');
+        setSC1('7');
+        setSA2('1');
+        setSB2('-1');
+        setSC2('2');
+        setEqnOutput(solveLinearSystem2x2(2, 1, 7, 1, -1, 2));
+      },
+    },
+    {
+      id: 'preset-integral-12',
+      grade: 'Lớp 12',
+      label: 'Tích phân ∫[0→2] (X³ - 3X) dx',
+      targetMode: 'calculus',
+      apply: () => {
+        setMode('calculus');
+        setCalcFx('X^3 - 3*X');
+        setIntA('0');
+        setIntB('2');
+        const val = simpsonIntegral('X^3 - 3*X', 0, 2, angleMode);
+        setCalculusResult(`∫[0 → 2] (X^3 - 3*X) dx  ≈  ${formatNumberDisplay(val)}`);
+      },
+    },
+    {
+      id: 'preset-oxyz-12',
+      grade: 'Lớp 12',
+      label: 'Vector pháp tuyến Oxyz [u, v]',
+      targetMode: 'oxyz',
+      apply: () => {
+        setMode('oxyz');
+        setVecU(['1', '2', '-1']);
+        setVecV(['2', '-1', '3']);
+        setOxyzOut(computeOxyzVectors([1, 2, -1], [2, -1, 3]));
+      },
+    },
+  ];
 
   const handleSolveEqn = () => {
     if (eqnType === 'quad') {
@@ -372,6 +546,21 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
             })}
           </div>
           <div className="flex items-center gap-1.5">
+            {canTeacherBroadcast && (
+              <button
+                type="button"
+                onClick={toggleTeacherMirror}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded border whitespace-nowrap shrink-0 cursor-pointer ${
+                  mirrorBroadcastOn
+                    ? 'bg-[#C8102E] text-white border-[#C8102E]'
+                    : 'bg-white text-[#0F2D52] border-[#0F2D52]/30 hover:bg-blue-50'
+                }`}
+                title="Phát trực tiếp từng phím Thầy bấm sang màn hình Học sinh theo thời gian thực"
+              >
+                <Radio className="w-3 h-3" />
+                <span>{mirrorBroadcastOn ? 'Đang thị phạm phím (LIVE)' : 'Thị phạm phím → Trò'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAngleMode((prev) => (prev === 'DEG' ? 'RAD' : 'DEG'))}
@@ -394,6 +583,57 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Live Teacher Keystroke Mirror Banner (Student / Parent Observer View) */}
+        {role !== 'teacher' && incomingMirror?.mirrorActive && (
+          <div className="px-4 py-2 bg-[#0F2D52] text-white border-b border-slate-700 space-y-1.5 shrink-0">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold text-amber-300 inline-flex items-center gap-1.5">
+                <Radio className="w-3.5 h-3.5 text-[#E8455E]" />
+                <span>Thầy {incomingMirror.teacherName} đang thị phạm trên {incomingMirror.modelName} ({incomingMirror.angleMode})</span>
+              </span>
+              <span className="font-mono text-emerald-300 font-bold">
+                Phím: {incomingMirror.keyLabel}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              {incomingMirror.sequence.slice(-10).map((k, idx) => (
+                <span
+                  key={`${k}-${idx}`}
+                  className="px-1.5 py-0.5 rounded bg-white/15 border border-white/20 font-mono text-[10px] font-bold whitespace-nowrap shrink-0"
+                >
+                  {k}
+                </span>
+              ))}
+            </div>
+            {(incomingMirror.expression || incomingMirror.resultText) && (
+              <p className="text-[11px] font-mono text-slate-200 truncate">
+                LCD Thầy: {incomingMirror.expression || '0'}
+                {incomingMirror.resultText ? `  =  ${incomingMirror.resultText}` : ''}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Topic Quick-Action Presets (Auto-Hidden in Exam Mode / Lock Mode) */}
+        {!effectiveExamLock && (
+          <div className="px-4 py-2 bg-amber-50/80 border-b border-amber-200 flex items-center gap-1.5 overflow-x-auto shrink-0">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-900 whitespace-nowrap shrink-0">
+              <Zap className="w-3.5 h-3.5 text-amber-700" />
+              <span>Mẫu nhanh:</span>
+            </span>
+            {topicQuickPresets.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={preset.apply}
+                className="px-2 py-1 rounded bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-[#0F2D52] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                [{preset.grade}] {preset.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Mode Tabs */}
         <div className="px-4 pt-2 bg-white border-b border-slate-200 flex items-center gap-1 overflow-x-auto shrink-0">
@@ -521,8 +761,12 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
                   <button
                     key={btn.label}
                     type="button"
-                    onClick={() => appendToken(btn.tok)}
-                    className="py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded border border-slate-900 cursor-pointer"
+                    onClick={() => appendToken(btn.tok, btn.label)}
+                    className={`py-2 text-xs font-semibold rounded border cursor-pointer transition-all ${
+                      highlightedMirrorKey === btn.label || highlightedMirrorKey === btn.tok
+                        ? 'bg-amber-400 text-slate-950 border-amber-500 ring-2 ring-amber-300'
+                        : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-900'
+                    }`}
                   >
                     {btn.label}
                   </button>
@@ -535,16 +779,28 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
                   <button
                     key={n}
                     type="button"
-                    onClick={() => appendToken(n)}
-                    className="py-2.5 text-sm font-bold bg-white hover:bg-slate-100 text-slate-900 rounded border border-slate-300 shadow-xs cursor-pointer"
+                    onClick={() => appendToken(n, n)}
+                    className={`py-2.5 text-sm font-bold rounded border shadow-xs cursor-pointer transition-all ${
+                      highlightedMirrorKey === n
+                        ? 'bg-amber-300 text-slate-950 border-amber-500 ring-2 ring-amber-400'
+                        : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300'
+                    }`}
                   >
                     {n}
                   </button>
                 ))}
                 <button
                   type="button"
-                  onClick={() => setExpr((prev) => prev.slice(0, -1))}
-                  className="py-2.5 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded border border-amber-700 inline-flex items-center justify-center gap-1 cursor-pointer"
+                  onClick={() => {
+                    const nextExpr = expr.slice(0, -1);
+                    setExpr(nextExpr);
+                    emitMirrorKey('DEL', nextExpr);
+                  }}
+                  className={`py-2.5 text-xs font-bold rounded border inline-flex items-center justify-center gap-1 cursor-pointer ${
+                    highlightedMirrorKey === 'DEL'
+                      ? 'bg-amber-300 text-slate-950 border-amber-500 ring-2 ring-amber-400'
+                      : 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700'
+                  }`}
                 >
                   <Delete className="w-3.5 h-3.5" />
                   DEL
@@ -554,34 +810,47 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
                   onClick={() => {
                     setExpr('');
                     setLastResult(null);
+                    emitMirrorKey('AC', '');
                   }}
-                  className="py-2.5 text-xs font-bold bg-[#C8102E] hover:bg-[#A30D25] text-white rounded border border-red-800 cursor-pointer"
+                  className={`py-2.5 text-xs font-bold rounded border cursor-pointer ${
+                    highlightedMirrorKey === 'AC'
+                      ? 'bg-amber-300 text-slate-950 border-amber-500 ring-2 ring-amber-400'
+                      : 'bg-[#C8102E] hover:bg-[#A30D25] text-white border-red-800'
+                  }`}
                 >
                   AC
                 </button>
 
-                {['4', '5', '6', '*', '/'].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => appendToken(n)}
-                    className={`py-2.5 text-sm font-bold rounded border cursor-pointer ${
-                      n === '*' || n === '/'
-                        ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'
-                        : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300'
-                    }`}
-                  >
-                    {n === '*' ? '×' : n === '/' ? '÷' : n}
-                  </button>
-                ))}
+                {['4', '5', '6', '*', '/'].map((n) => {
+                  const lbl = n === '*' ? '×' : n === '/' ? '÷' : n;
+                  const activeMirror = highlightedMirrorKey === lbl || highlightedMirrorKey === n;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => appendToken(n, lbl)}
+                      className={`py-2.5 text-sm font-bold rounded border cursor-pointer transition-all ${
+                        activeMirror
+                          ? 'bg-amber-300 text-slate-950 border-amber-500 ring-2 ring-amber-400'
+                          : n === '*' || n === '/'
+                          ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'
+                          : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
 
                 {['1', '2', '3', '+', '-'].map((n) => (
                   <button
                     key={n}
                     type="button"
-                    onClick={() => appendToken(n)}
-                    className={`py-2.5 text-sm font-bold rounded border cursor-pointer ${
-                      n === '+' || n === '-'
+                    onClick={() => appendToken(n, n)}
+                    className={`py-2.5 text-sm font-bold rounded border cursor-pointer transition-all ${
+                      highlightedMirrorKey === n
+                        ? 'bg-amber-300 text-slate-950 border-amber-500 ring-2 ring-amber-400'
+                        : n === '+' || n === '-'
                         ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'
                         : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300'
                     }`}
@@ -594,8 +863,12 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
                   <button
                     key={n}
                     type="button"
-                    onClick={() => appendToken(n)}
-                    className="py-2.5 text-sm font-bold bg-white hover:bg-slate-100 text-slate-900 rounded border border-slate-300 cursor-pointer"
+                    onClick={() => appendToken(n, n)}
+                    className={`py-2.5 text-sm font-bold rounded border cursor-pointer transition-all ${
+                      highlightedMirrorKey === n
+                        ? 'bg-amber-300 text-slate-950 border-amber-500 ring-2 ring-amber-400'
+                        : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300'
+                    }`}
                   >
                     {n}
                   </button>

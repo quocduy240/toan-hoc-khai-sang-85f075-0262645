@@ -34,6 +34,8 @@ import {
   ExternalLink,
   Heart,
   Monitor,
+  Award,
+  BookMarked,
 } from 'lucide-react';
 import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
@@ -48,6 +50,7 @@ import {
 } from '../data/zpdClassroomData';
 import type {
   BoardWhiteboardData,
+  CalcMirrorKeystroke,
   ClassEnrollmentRequest,
   ClassroomPeer,
   ClassroomRole,
@@ -83,6 +86,8 @@ import { ClassroomEngagementAndAnalyticsBar } from './ClassroomEngagementAndAnal
 import { ClassroomSecurityBar } from './ClassroomSecurityBar';
 import { MoetCalculatorWidget } from './MoetCalculatorWidget';
 import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
+import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
+import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
 import type { ClassroomActivityLogEntry } from '../types/recordings';
 
 interface ZpdMultiBoardClassroomProps {
@@ -414,6 +419,9 @@ export function ZpdMultiBoardClassroom({
   const [syncNotice, setSyncNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [cloudBusy, setCloudBusy] = useState<'idle' | 'saving' | 'loading'>('idle');
   const clientRef = useRef<ZpdRealtimeClient | null>(null);
+  const [calcMirrorState, setCalcMirrorState] = useState<CalcMirrorKeystroke | null>(null);
+  const [showZpdHandbook, setShowZpdHandbook] = useState<boolean>(false);
+  const [upgradeProposalCtx, setUpgradeProposalCtx] = useState<string | null>(null);
 
   // Teacher Incoming Student Notification + Board Popup Modal state
   const [popupQuestionId, setPopupQuestionId] = useState<string | null>(null);
@@ -609,6 +617,9 @@ export function ZpdMultiBoardClassroom({
         },
         onSignal: (sig) => {
           setIncomingSignal(sig);
+        },
+        onCalcMirror: (mirrorEvt) => {
+          setCalcMirrorState(mirrorEvt);
         },
         onError: (msg) => {
           setSyncNotice({ type: 'err', text: msg });
@@ -1418,6 +1429,37 @@ export function ZpdMultiBoardClassroom({
                 <span>Lịch học (10p)</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowZpdHandbook(true)}
+              className="h-9 px-3 rounded-lg border border-sky-300/40 bg-sky-400/15 hover:bg-sky-400/25 text-sky-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              title="Mở Cẩm nang Trực quan 3 nấc ZPD ngay trong lớp học"
+            >
+              <BookMarked className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cẩm nang #zpd</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setSocialSharePayload({
+                  kind: 'weekend_honor',
+                  title: `Vinh Danh Cuối Tuần · ${activeStudent.name} (${activeStudent.grade})`,
+                  subtitle: `Bứt phá tư duy bản chất trong Phòng học Đa bảng ZPD (${roomId}) cùng ${sharedState.teacherName}.`,
+                  highlightStat: `Tiến bộ ZPD: Hoàn thành chủ động bài tập & tương tác tích cực`,
+                  studentOrAuthorName: activeStudent.name,
+                  gradeLabel: `THẺ VINH DANH CUỐI TUẦN · ${activeStudent.grade}`,
+                  praiseBadges: ['Khai sáng Tư duy', 'Chủ động hỏi bản chất', 'Đồng hành cùng Thầy'],
+                  refCode: `tks-${activeStudent.id}`,
+                })
+              }
+              className="h-9 px-3 rounded-lg border border-amber-300/40 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              title="Tạo Thẻ Vinh Danh Cuối Tuần PNG kèm mã giới thiệu Phụ huynh"
+            >
+              <Award className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden xl:inline">Thẻ Vinh Danh</span>
+            </button>
 
             <button
               type="button"
@@ -3106,6 +3148,14 @@ export function ZpdMultiBoardClassroom({
       <MoetCalculatorWidget
         isOpen={showMoetCalculator}
         onClose={() => setShowMoetCalculator(false)}
+        role={roleView}
+        incomingMirror={calcMirrorState}
+        onBroadcastKeystroke={(payload) => {
+          clientRef.current?.send({
+            type: 'calc:keystroke',
+            payload,
+          });
+        }}
         contextLabel={
           roleView === 'student'
             ? `Nháp Toán của ${activeStudent.name} (${activeStudent.grade})`
@@ -3134,11 +3184,35 @@ export function ZpdMultiBoardClassroom({
         }}
       />
 
-      {/* VIRAL ACHIEVEMENT CARD & SOCIAL SHARING MODAL */}
+      {/* VIRAL ACHIEVEMENT & WEEKEND HONOR PNG SHARING MODAL */}
       <SocialShareKitModal
         isOpen={Boolean(socialSharePayload)}
         onClose={() => setSocialSharePayload(null)}
         payload={socialSharePayload}
+      />
+
+      {/* CONTEXTUAL 3-LEVEL ZPD HANDBOOK DRAWER */}
+      <InteractiveZpdHandbook
+        surface="frontend"
+        mode="drawer"
+        isOpen={showZpdHandbook}
+        onClose={() => setShowZpdHandbook(false)}
+        initialContextKey="zpd"
+        userUid={auth.currentUser?.uid || `zpd-${roleView}`}
+        userRoleLabel={roleView}
+        onOpenUpgradeProposal={(contextModule) => setUpgradeProposalCtx(contextModule)}
+      />
+
+      {/* CONTEXTUAL UPGRADE PROPOSAL MODAL */}
+      <ContextualUpgradeProposalModal
+        isOpen={Boolean(upgradeProposalCtx)}
+        onClose={() => setUpgradeProposalCtx(null)}
+        contextSurface="frontend"
+        contextModule={upgradeProposalCtx || 'Phòng học Đa bảng ZPD (#zpd)'}
+        submitterName={currentDisplayName}
+        submitterEmail={auth.currentUser?.email || ''}
+        submitterUid={auth.currentUser?.uid || `zpd-${roleView}`}
+        submitterRole={roleView === 'principal' ? 'admin' : roleView}
       />
     </div>
   );

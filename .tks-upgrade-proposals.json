@@ -1,0 +1,105 @@
+[
+  {
+    "id": "upg-seed-1",
+    "proposalCode": "UPG-2026-01",
+    "submitterUid": "demo-teacher-khoi",
+    "submitterName": "ThS. Nguyễn Minh Khôi",
+    "submitterEmail": "thaykhoi.tks@gmail.com",
+    "submitterRole": "teacher",
+    "contextSurface": "backend",
+    "contextModule": "Lớp học #zpd · Máy tính GD&ĐT",
+    "category": "pedagogy",
+    "urgency": "high",
+    "title": "Thêm nút lưu nhanh bộ công thức mẫu lớp 9 (Hệ phương trình & Parabol) cho Casio fx-880BTG",
+    "originalIdea": "Khi dạy nhóm học sinh lớp 9 ôn thi vào 10, các em hay quên thứ tự bấm kiểm tra đỉnh Parabol và giải hệ 2 ẩn trên Casio fx-880BTG. Đề xuất thêm bộ nút gợi ý bấm mẫu ngay trên máy tính, nhưng tự động ẩn hoàn toàn khi Admin bật Khóa phòng thi để đảm bảo công bằng.",
+    "aiSummaryVi": "Bổ sung bộ thẻ gợi ý thao tác nhanh cho học sinh lớp 9 trên Máy tính GD&ĐT, có cơ chế tự động ẩn khi bật Exam Mode.",
+    "aiMarkdownSpec": "# Đặc Tả Nâng Cấp AI Studio — UPG-2026-01\n\n## 1. Mục tiêu & Ngữ cảnh\n- **Người góp ý:** ThS. Nguyễn Minh Khôi (Giáo viên) tại phân hệ `Lớp học #zpd · Máy tính GD&ĐT`.\n- **Bài toán thực tế:** Học sinh lớp 9 cần bộ thao tác mẫu (Đỉnh Parabol, Giải hệ 2 ẩn) để rèn phản xạ trên Casio fx-880BTG trong lúc luyện tập.\n\n## 2. Phân tích Tác động & Chống Xung đột\n- **Mức độ rủi ro xung đột:** Thấp (`low`)\n- **Phân hệ liên quan:** `MoetCalculatorWidget`, `PlatformGovernanceConfig`\n- **Quy tắc bảo vệ bắt buộc:**\n  1. KHÔNG thay đổi bộ parser an toàn không dùng `eval()`.\n  2. BẮT BUỘC ẩn hoàn toàn thanh gợi ý khi `examMode === true` hoặc `config.examModeLockEnabled === true`.\n  3. Giữ nguyên nút Đóng màu đỏ và kênh đồng bộ phím WebSocket.\n\n## 3. Tiêu chí nghiệm thu\n- [ ] Hiển thị 4 mẫu bấm nhanh ở chế độ học thường.\n- [ ] Tự động ẩn khi mở máy tính từ bài kiểm tra nhanh hoặc khi Backend bật Khóa phòng thi.\n- [ ] Kiểm tra `tsc --noEmit` và `vite build` không lỗi.",
+    "conflictRisk": "low",
+    "conflictNotes": [
+      "Cần kiểm tra điều kiện ẩn tuyệt đối khi bật Khóa phòng thi (examModeLockEnabled)."
+    ],
+    "affectedModules": [
+      "Máy tính GD&ĐT",
+      "Phòng thi nhanh"
+    ],
+    "status": "upgraded",
+    "declineReason": "",
+    "alternativeGuidance": "",
+    "superAdminSummary": "Ý tưởng rất thực tế cho lớp 9 & 12 — đã duyệt và hoàn tất nâng cấp ngay trong đợt này!",
+    "releaseNote": "Đã triển khai thanh Gói mẫu chuyên đề Lớp 9 & 12 tự ẩn khi bật Khóa phòng thi.",
+    "replies": [
+      {
+        "id": "rep-seed-1",
+        "authorName": "SuperAdmin TKS",
+        "authorEmail": "duyvothucduong@gmail.com",
+        "authorRole": "superadmin",
+        "message": "Cảm ơn Thầy Khôi! Đề xuất quá sát thực tế lớp ôn thi vào 10, mình đã xuất .md và triển khai xong luôn rồi nhé!",
+        "createdAt": "2026-11-27T05:26:01.465Z"
+      },
+      {
+        "id": "rep-1795757172127-e6e4",
+        "authorName": "SuperAdmin TKS",
+        "authorEmail": "duyvothucduong@gmail.com",
+        "authorRole": "superadmin",
+        "message": "Đã ghi nhận góp ý rất hữu ích cho lớp học ZPD!",
+        "createdAt": "2026-11-27T05:26:12.127Z"
+      }
+    ],
+    "reactions": {
+      "❤️": [
+        "duyvothucduong@gmail.com",
+        "thaykhoi.tks@gmail.com"
+      ],
+      "🔥": [
+        "duyvothucduong@gmail.com",
+        "anonymous-member"
+      ],
+      "🎉": [
+        "thaykhoi.tks@gmail.com"
+      ]
+    },
+    "createdAt": "2026-11-27T05:26:01.465Z",
+    "updatedAt": "2026-11-27T05:26:12.127Z"
+  },
+  {
+    "id": "upg-seed-2",
+    "proposalCode": "UPG-2026-02",
+    "submitterUid": "demo-admin-ops",
+    "submitterName": "Cô Lan Anh (Giáo vụ)",
+    "submitterEmail": "toankhaisang@gmail.com",
+    "submitterRole": "admin",
+    "contextSurface": "backend",
+    "contextModule": "CRM Phụ huynh & Tuyển sinh",
+    "category": "viral_growth",
+    "urgency": "normal",
+    "title": "Tự động gửi báo cáo nhắc lịch học kèm ảnh Thẻ Vinh Danh cuối tuần qua Zalo OA",
+    "originalIdea": "Mong muốn sau mỗi tuần học có nút xuất nhanh danh sách học sinh đạt mốc ZPD nổi bật kèm ảnh Thẻ Vinh Danh để giáo vụ gửi vào nhóm Zalo phụ huynh và theo dõi xem phụ huynh nào giới thiệu bạn mới nhiều nhất.",
+    "aiSummaryVi": "Bổ sung tổng hợp vinh danh cuối tuần gắn CRM Phụ huynh và thống kê lượt giới thiệu từ mã ref.",
+    "aiMarkdownSpec": "# Đặc Tả Nâng Cấp AI Studio — UPG-2026-02\n\n## 1. Mục tiêu & Ngữ cảnh\n- **Người góp ý:** Cô Lan Anh (Admin/Giáo vụ) tại phân hệ `CRM Phụ huynh & Tuyển sinh`.\n- **Nhu cầu:** Tối ưu quy trình xuất Thẻ Vinh Danh cuối tuần và theo dõi phụ huynh giới thiệu.\n\n## 2. Phân tích Tác động & Chống Xung đột\n- **Mức độ rủi ro xung đột:** Trung bình (`medium`)\n- **Phân hệ liên quan:** `SocialShareKitModal`, `AdminAcademyManager`, `/api/referrals`\n- **Quy tắc bảo vệ bắt buộc:**\n  1. Không lưu số điện thoại hoặc email thô của phụ huynh vào URL chia sẻ công khai.\n  2. Chỉ hiển thị nút chia sẻ khi `socialSharePolicy.allowAchievementCards === true`.\n  3. Giữ nguyên quy tắc bảo mật PII trong `firestore.rules` cho `academy_parents`.\n\n## 3. Tiêu chí nghiệm thu\n- [ ] Cho phép tạo Thẻ Vinh Danh cuối tuần PNG 1080×640 có mã giới thiệu `ref`.\n- [ ] Hiển thị bảng thống kê lượt giới thiệu ngay trong CRM Phụ huynh.",
+    "conflictRisk": "medium",
+    "conflictNotes": [
+      "Cần bảo đảm mã giới thiệu không làm lộ email/SĐT phụ huynh trên URL chia sẻ công khai."
+    ],
+    "affectedModules": [
+      "Chia sẻ MXH",
+      "CRM Phụ huynh",
+      "Thống kê Referral"
+    ],
+    "status": "accepted",
+    "declineReason": "",
+    "alternativeGuidance": "",
+    "superAdminSummary": "Đã tiếp nhận vào danh sách đợt nâng cấp kế tiếp — ưu tiên tích hợp Zalo OA webhook sau khi hoàn thiện bảng đo lường Referral.",
+    "releaseNote": "",
+    "replies": [],
+    "reactions": {
+      "👍": [
+        "duyvothucduong@gmail.com"
+      ],
+      "💡": [
+        "duyvothucduong@gmail.com"
+      ]
+    },
+    "createdAt": "2026-11-27T05:26:01.465Z",
+    "updatedAt": "2026-11-27T05:26:01.465Z"
+  }
+]

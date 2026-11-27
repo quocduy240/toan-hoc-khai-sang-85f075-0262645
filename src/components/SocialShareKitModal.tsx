@@ -5,6 +5,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Gift,
+  QrCode,
   Share2,
   Sparkles,
   X,
@@ -14,8 +16,9 @@ import {
   type PlatformGovernanceConfig,
 } from '../types/platformGovernance';
 import { fetchPlatformGovernanceConfig } from '../services/platformGovernanceService';
+import { buildQrSvgDataUrl } from '../utils/qrSvgGenerator';
 
-export type SocialShareKind = 'resource' | 'achievement' | 'center_activity';
+export type SocialShareKind = 'resource' | 'achievement' | 'center_activity' | 'weekend_honor';
 
 export interface SocialSharePayload {
   kind: SocialShareKind;
@@ -25,6 +28,9 @@ export interface SocialSharePayload {
   studentOrAuthorName?: string;
   gradeLabel?: string;
   shareUrl?: string;
+  refCode?: string;
+  referrerName?: string;
+  praiseBadges?: string[];
 }
 
 export interface SocialShareKitModalProps {
@@ -71,14 +77,22 @@ export const SocialShareKitModal: React.FC<SocialShareKitModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
+  const effectiveRefCode = useMemo(() => {
+    if (payload?.refCode) return payload.refCode.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+    return 'tks-ph-2026';
+  }, [payload]);
+
   const shareUrlWithUtm = useMemo(() => {
     const base =
       payload?.shareUrl ||
       (typeof window !== 'undefined' ? window.location.origin : 'https://toankhaisang.app');
     const utm = encodeURIComponent(config.socialSharePolicy.referralUtmSource || 'tks_share');
+    const refPart = effectiveRefCode ? `&ref=${encodeURIComponent(effectiveRefCode)}` : '';
     const sep = base.includes('?') ? '&' : '?';
-    return `${base}${sep}utm_source=${utm}&utm_medium=social_card`;
-  }, [payload, config]);
+    return `${base}${sep}utm_source=${utm}&utm_medium=social_card${refPart}`;
+  }, [payload, config, effectiveRefCode]);
+
+  const qrCodeDataUrl = useMemo(() => buildQrSvgDataUrl(shareUrlWithUtm), [shareUrlWithUtm]);
 
   const hashtagsText = useMemo(
     () => config.socialSharePolicy.defaultHashtags.join(' '),
@@ -88,15 +102,21 @@ export const SocialShareKitModal: React.FC<SocialShareKitModalProps> = ({
   const captionText = useMemo(() => {
     if (!payload) return '';
     const prefix =
-      payload.kind === 'achievement'
+      payload.kind === 'weekend_honor'
+        ? `THẺ VINH DANH CUỐI TUẦN · Tự hào bước tiến Tư duy Toán bản chất tại Toán Học Khai Sáng!`
+        : payload.kind === 'achievement'
         ? `Chúc mừng cột mốc học tập mới tại Toán Học Khai Sáng!`
         : payload.kind === 'resource'
         ? `Chia sẻ tài liệu Toán bản chất rất hay từ Thư viện Toán Học Khai Sáng:`
         : `Hoạt động Khai sáng Tư duy Toán học tại Toán Học Khai Sáng:`;
+    const badgesLine =
+      payload.praiseBadges && payload.praiseBadges.length > 0
+        ? `\nHuy hiệu nổi bật: ${payload.praiseBadges.join(' · ')}`
+        : '';
     return `${prefix}\n\n${payload.title}\n${payload.subtitle}${
       payload.highlightStat ? `\nĐiểm nhấn: ${payload.highlightStat}` : ''
-    }\n\nKhám phá thêm tại: ${shareUrlWithUtm}\n${hashtagsText}`;
-  }, [payload, shareUrlWithUtm, hashtagsText]);
+    }${badgesLine}\n\nNhận 1 suất Đánh giá năng lực ZPD miễn phí qua mã giới thiệu (${effectiveRefCode}): ${shareUrlWithUtm}\n${hashtagsText}`;
+  }, [payload, shareUrlWithUtm, hashtagsText, effectiveRefCode]);
 
   // Generate crisp branded PNG Poster Card on HTML5 Canvas
   useEffect(() => {
@@ -111,15 +131,23 @@ export const SocialShareKitModal: React.FC<SocialShareKitModalProps> = ({
     canvas.width = W;
     canvas.height = H;
 
-    // Background Navy Academic Gradient
+    const isWeekendHonor = payload.kind === 'weekend_honor';
+
+    // Background Navy Academic Gradient (Warm Navy-Gold Accent for Weekend Honor)
     const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#0B213D');
-    grad.addColorStop(1, '#143866');
+    if (isWeekendHonor) {
+      grad.addColorStop(0, '#0A1E38');
+      grad.addColorStop(0.65, '#13345F');
+      grad.addColorStop(1, '#3D2A0D');
+    } else {
+      grad.addColorStop(0, '#0B213D');
+      grad.addColorStop(1, '#143866');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
     // Subtle geometric grid lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.strokeStyle = isWeekendHonor ? 'rgba(251,191,36,0.08)' : 'rgba(255,255,255,0.06)';
     ctx.lineWidth = 1;
     for (let x = 60; x < W; x += 60) {
       ctx.beginPath();
@@ -134,8 +162,8 @@ export const SocialShareKitModal: React.FC<SocialShareKitModalProps> = ({
       ctx.stroke();
     }
 
-    // Crimson top accent bar
-    ctx.fillStyle = '#C8102E';
+    // Top accent bar (Gold for Weekend Honor, Crimson for standard)
+    ctx.fillStyle = isWeekendHonor ? '#D97706' : '#C8102E';
     ctx.fillRect(0, 0, W, 14);
 
     // Brand Header
@@ -143,10 +171,12 @@ export const SocialShareKitModal: React.FC<SocialShareKitModalProps> = ({
     ctx.font = 'bold 28px Georgia, serif';
     ctx.fillText('TOÁN HỌC KHAI SÁNG · toankhaisang.app', 56, 78);
 
-    ctx.fillStyle = '#93C5FD';
+    ctx.fillStyle = isWeekendHonor ? '#FCD34D' : '#93C5FD';
     ctx.font = '600 18px sans-serif';
     ctx.fillText(
-      payload.kind === 'achievement'
+      isWeekendHonor
+        ? 'THẺ VINH DANH CUỐI TUẦN · BƯỚC TIẾN TƯ DUY ZPD'
+        : payload.kind === 'achievement'
         ? 'CHỨNG NHẬN CỘT MỐC TƯ DUY ZPD'
         : payload.kind === 'resource'
         ? 'TÀI LIỆU BẢN CHẤT TOÁN HỌC ĐƯỢC CHIA SẺ'
@@ -156,20 +186,25 @@ export const SocialShareKitModal: React.FC<SocialShareKitModalProps> = ({
     );
 
     // White Editorial Card Surface
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = isWeekendHonor ? '#FFFBEB' : '#FFFFFF';
     ctx.beginPath();
     ctx.roundRect(56, 146, W - 112, 360, 18);
     ctx.fill();
+    if (isWeekendHonor) {
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
 
     // Accent badge inside card
-    ctx.fillStyle = '#FEF2F2';
+    ctx.fillStyle = isWeekendHonor ? '#FEF3C7' : '#FEF2F2';
     ctx.beginPath();
-    ctx.roundRect(88, 178, 360, 42, 8);
+    ctx.roundRect(88, 178, 460, 42, 8);
     ctx.fill();
-    ctx.fillStyle = '#C8102E';
+    ctx.fillStyle = isWeekendHonor ? '#B45309' : '#C8102E';
     ctx.font = 'bold 18px sans-serif';
     ctx.fillText(
-      payload.gradeLabel || payload.studentOrAuthorName || 'Phương pháp Vygotsky ZPD',
+      (payload.gradeLabel || payload.studentOrAuthorName || 'Phương pháp Vygotsky ZPD').slice(0, 46),
       106,
       205
     );
@@ -195,49 +230,57 @@ export const SocialShareKitModal: React.FC<SocialShareKitModalProps> = ({
     ctx.font = '500 21px sans-serif';
     const subTrimmed =
       payload.subtitle.length > 96 ? `${payload.subtitle.slice(0, 93)}...` : payload.subtitle;
-    ctx.fillText(subTrimmed, 88, line2 ? 368 : 330);
+    ctx.fillText(subTrimmed, 88, line2 ? 366 : 330);
+
+    // Praise Badges Ribbon on Weekend Honor Card
+    if (isWeekendHonor && payload.praiseBadges && payload.praiseBadges.length > 0) {
+      ctx.fillStyle = '#92400E';
+      ctx.font = 'bold 17px sans-serif';
+      ctx.fillText(`★ ${payload.praiseBadges.slice(0, 3).join('   ★ ')}`, 88, 396);
+    }
 
     // Highlight Stat Box
     if (payload.highlightStat) {
-      ctx.fillStyle = '#F0FDF4';
+      ctx.fillStyle = isWeekendHonor ? '#FFFFFF' : '#F0FDF4';
       ctx.beginPath();
-      ctx.roundRect(88, 404, W - 176, 68, 10);
+      ctx.roundRect(88, 412, W - 176, 66, 10);
       ctx.fill();
-      ctx.strokeStyle = '#86EFAC';
+      ctx.strokeStyle = isWeekendHonor ? '#F59E0B' : '#86EFAC';
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.fillStyle = '#065F46';
-      ctx.font = 'bold 24px sans-serif';
-      ctx.fillText(payload.highlightStat.slice(0, 68), 112, 447);
+      ctx.fillStyle = isWeekendHonor ? '#0F2D52' : '#065F46';
+      ctx.font = 'bold 23px sans-serif';
+      ctx.fillText(payload.highlightStat.slice(0, 68), 112, 453);
     }
 
-    // Footer tagline & hashtags
+    // Footer tagline & hashtags + Referral Code
     ctx.fillStyle = '#E2E8F0';
     ctx.font = '600 18px sans-serif';
     ctx.fillText(
       config.socialSharePolicy.centerShareTagline ||
         'Chia sẻ tri thức, gửi gắm yêu thương · Khai sáng trẻ em, niềm vui người thầy',
       56,
-      560
+      558
     );
     ctx.fillStyle = '#FCD34D';
     ctx.font = 'bold 17px sans-serif';
-    ctx.fillText(hashtagsText, 56, 598);
+    ctx.fillText(`${hashtagsText}   ·   Mã mời ZPD: ${effectiveRefCode}`, 56, 598);
 
     try {
       setPosterDataUrl(canvas.toDataURL('image/png'));
     } catch {
       setPosterDataUrl('');
     }
-  }, [isOpen, payload, config, hashtagsText]);
+  }, [isOpen, payload, config, hashtagsText, effectiveRefCode]);
 
   if (!isOpen || !payload) return null;
 
   const isAllowedByPolicy =
     config.socialSharePolicy.enabled &&
     ((payload.kind === 'resource' && config.socialSharePolicy.allowResourceShare) ||
-      (payload.kind === 'achievement' && config.socialSharePolicy.allowAchievementCards) ||
+      ((payload.kind === 'achievement' || payload.kind === 'weekend_honor') &&
+        config.socialSharePolicy.allowAchievementCards) ||
       (payload.kind === 'center_activity' && config.socialSharePolicy.allowCenterActivitiesShare));
 
   const copyToClipboard = async (text: string, label: string) => {
@@ -344,12 +387,49 @@ export const SocialShareKitModal: React.FC<SocialShareKitModalProps> = ({
                 />
               </div>
 
+              {/* Parent Referral Code & Scannable QR Strip */}
+              <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div className="space-y-1 flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                    <Gift className="w-4 h-4 text-[#C8102E] shrink-0" />
+                    <span>Mã giới thiệu Phụ huynh · Tặng 1 suất Đánh giá ZPD miễn phí</span>
+                  </div>
+                  <p className="text-[11px] text-slate-700 leading-relaxed">
+                    Khi phụ huynh hoặc bạn bè truy cập qua mã <strong className="font-mono text-[#0F2D52]">{effectiveRefCode}</strong>, hệ thống tự động chào đón và ghi nhận lượt lan tỏa cho gia đình trong CRM Trung tâm.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyToClipboard(
+                        shareUrlWithUtm,
+                        `Đã chép link giới thiệu kèm mã ${effectiveRefCode}!`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-amber-300 text-[11px] font-bold text-[#0F2D52] hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>Chép Link mời ({effectiveRefCode})</span>
+                  </button>
+                </div>
+                <div className="flex flex-col items-center gap-1 shrink-0 bg-white p-2 rounded-lg border border-amber-200">
+                  <img
+                    src={qrCodeDataUrl}
+                    alt="Mã QR chia sẻ Toán Học Khai Sáng"
+                    className="w-20 h-20 object-contain"
+                  />
+                  <span className="text-[10px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                    <QrCode className="w-3 h-3" />
+                    <span>Quét mở ngay</span>
+                  </span>
+                </div>
+              </div>
+
               {/* Caption Box */}
               <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Bài viết kèm Hashtag & Link giới thiệu (UTM)</span>
+                    <span>Bài viết kèm Hashtag & Link giới thiệu (UTM + Ref)</span>
                   </span>
                   <button
                     type="button"

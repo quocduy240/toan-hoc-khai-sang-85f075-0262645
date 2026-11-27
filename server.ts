@@ -63,6 +63,14 @@ import {
   type RecordingsSnapshot,
   type YoutubePublishConfig,
 } from './src/types/recordings.ts';
+import type {
+  ConflictRiskLevel,
+  ExamCalcKeyLogEntry,
+  ProposalReactionEmoji,
+  ReferralAttributionRecord,
+  UpgradeProposalRecord,
+  UpgradeProposalStatus,
+} from './src/types/handbookAndUpgrades.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4519,6 +4527,841 @@ app.post('/api/classroom/security/resolve', (req: Request, res: Response) => {
   res.json({ ok: true, messageVi: 'Đã ghi nhận xử lý và giữ nguyên khóa bảo mật.' });
 });
 
+// =============================================================================
+// 19. Interactive ZPD Handbook 3-Level Term Explainer & Exam Calc KeyLog AI
+// =============================================================================
+
+const TKS_ARCHITECTURE_GUARDRAILS = `
+Kiến trúc hiện tại của Toán Học Khai Sáng (toankhaisang.app):
+- Frontend SPA: React 19 + TypeScript + Vite + Tailwind CSS v4 (không dùng inline CSS thừa, không dùng window.alert/window.open).
+- Routing qua URL hash: #zpd (Lớp học đa bảng ZPD), #library (Thư viện cá nhân & trung tâm + Giải thích 3 tầng), #schedule (Lịch học), #recordings (Kho video & YouTube AI), #handbook (Cẩm nang trực quan ZPD 3 nấc), #operations (Cổng điều hành SLA), #backend (Backend CMS & CRM 5 phân hệ & Hộp thư SuperAdmin).
+- Realtime: WebSocket /ws/zpd-whiteboard (đồng bộ bảng trắng, phân phối ZPD, điều khiển mic, giơ tay khẩn cấp, và đồng bộ phím bấm Máy tính GD&ĐT Thầy -> Trò).
+- Bảo mật lớp học lõi (BẤT KHẢ XÂM PHẠM): tối đa 1 phiên/tài khoản học sinh khác IP; tối đa 2 suất phụ huynh dự thính đồng thời (Cha & Mẹ khác IP); ẩn danh một phần IP trước khi lưu; bộ giải toán không dùng eval().
+- Lưu trữ & Phân quyền: Express REST API (/api/*) + Cloud Firestore với luật bảo mật chặt trong firestore.rules (tuyệt đối không dùng get() trong allow list; kiểm tra quyền rõ ràng ở mọi collection).
+- AI Server-side: dùng SDK @google/genai phía server với model gemini-4-hydrogen (không gọi từ browser, không tạo UI nhập API key).
+`.trim();
+
+app.post('/api/handbook/explain-term', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    phrase?: string;
+    chapterTitle?: string;
+    surface?: string;
+    userRole?: string;
+    extraQuestion?: string;
+  };
+  const phrase = cleanText(body.phrase, 240);
+  const chapterTitle = cleanText(body.chapterTitle, 180) || 'Cẩm nang Toán Học Khai Sáng';
+  const surface = body.surface === 'backend' ? 'backend' : 'frontend';
+  const userRole = cleanText(body.userRole, 40) || 'Người dùng';
+  const extraQuestion = cleanText(body.extraQuestion, 400);
+
+  if (phrase.length < 2) {
+    res.status(400).json({ error: 'Vui lòng chọn hoặc nhập cụm từ cần giải thích rõ hơn.' });
+    return;
+  }
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'Chưa cấu hình GEMINI_API_KEY trên máy chủ. Vui lòng kiểm tra khóa trong Settings > Secrets.',
+    });
+    return;
+  }
+
+  try {
+    const prompt = [
+      `Bạn là cố vấn sư phạm & chuyên gia vận hành hệ thống của Toán Học Khai Sáng (toankhaisang.app).`,
+      `Ngữ cảnh đang đọc: [${surface === 'backend' ? 'Cẩm nang Backend phân cấp' : 'Cẩm nang Frontend trực quan'}] — Chương: "${chapterTitle}".`,
+      `Vai trò người hỏi: ${userRole}.`,
+      `Cụm từ người dùng vừa tô chọn để hỏi rõ hơn: "${phrase}".`,
+      extraQuestion ? `Câu hỏi cụ thể kèm theo: "${extraQuestion}".` : '',
+      `Hãy giải thích cụm từ này theo tư duy Vùng Phát Triển Gần (ZPD) gồm đúng 3 nấc bằng tiếng Việt tự nhiên, ấm áp, trực quan và liên hệ đa chiều với các phân hệ thực tế của Toán Học Khai Sáng.`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        systemInstruction:
+          'Luôn trả lời bằng tiếng Việt trong sáng, chính xác sư phạm, ngắn gọn vừa đủ (mỗi nấc 2-4 câu sắc nét), gắn chặt ngữ cảnh nền tảng Toán Học Khai Sáng.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            level1Simple: {
+              type: Type.STRING,
+              description: 'Nấc 1 (Vùng Độc Lập): giải thích siêu dễ hiểu trong 15-30 giây.',
+            },
+            level2ZpdDeep: {
+              type: Type.STRING,
+              description: 'Nấc 2 (Vùng Phát Triển Gần ZPD): bản chất vì sao thiết kế như vậy và liên hệ đa chiều với các tính năng khác.',
+            },
+            level3MasteryTips: {
+              type: Type.STRING,
+              description: 'Nấc 3 (Vùng Làm Chủ): mẹo chuyên gia hoặc tình huống xử lý nâng cao.',
+            },
+            practicalExample: {
+              type: Type.STRING,
+              description: 'Một ví dụ tình huống thực tế cụ thể trong lớp học hoặc vận hành trung tâm.',
+            },
+            relatedConcepts: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '3 đến 4 khái niệm hoặc tính năng liên quan mật thiết.',
+            },
+          },
+          required: [
+            'level1Simple',
+            'level2ZpdDeep',
+            'level3MasteryTips',
+            'practicalExample',
+            'relatedConcepts',
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      level1Simple?: string;
+      level2ZpdDeep?: string;
+      level3MasteryTips?: string;
+      practicalExample?: string;
+      relatedConcepts?: string[];
+    };
+
+    res.json({
+      phrase,
+      chapterTitle,
+      level1Simple: parsed.level1Simple || '',
+      level2ZpdDeep: parsed.level2ZpdDeep || '',
+      level3MasteryTips: parsed.level3MasteryTips || '',
+      practicalExample: parsed.practicalExample || '',
+      relatedConcepts: Array.isArray(parsed.relatedConcepts)
+        ? parsed.relatedConcepts.slice(0, 5)
+        : [],
+      modelUsed: 'gemini-4-hydrogen',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Lỗi kết nối AI giải thích cụm từ.';
+    res.status(502).json({ error: `Không thể gọi Gemini giải thích lúc này: ${msg}` });
+  }
+});
+
+app.post('/api/calculator/diagnose-keylog', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    trackLabel?: string;
+    scoreSummary?: string;
+    entries?: ExamCalcKeyLogEntry[];
+  };
+  const entries = Array.isArray(body.entries) ? body.entries.slice(0, 30) : [];
+  if (entries.length === 0) {
+    res.status(400).json({ error: 'Chưa có lịch sử bấm máy tính trong bài kiểm tra để phân tích.' });
+    return;
+  }
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'Chưa cấu hình GEMINI_API_KEY trên máy chủ. Vui lòng kiểm tra khóa trong Settings > Secrets.',
+    });
+    return;
+  }
+
+  try {
+    const formattedLog = entries
+      .map(
+        (e, i) =>
+          `${i + 1}. [${e.modelName} | ${e.angleMode}] "${e.expression}" => ${e.ok ? e.resultText : `LỖI: ${e.errorText || 'Syntax/Math Error'}`}`
+      )
+      .join('\n');
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Phân tích nhật ký bấm máy tính cầm tay chuẩn Bộ GD&ĐT của học sinh sau bài kiểm tra.\nKhối lớp: ${cleanText(body.trackLabel, 80)}\nKết quả bài làm: ${cleanText(body.scoreSummary, 160)}\nNhật ký bấm máy:\n${formattedLog}`,
+      config: {
+        systemInstruction:
+          'Bạn là giáo viên Toán Khai Sáng. Hãy soi kỹ nhật ký bấm máy để phát hiện lỗi bấm nhầm chế độ DEG/RAD, thiếu ngoặc, thứ tự phép toán, làm tròn hay nhầm lẫn bản chất, đồng thời động viên học sinh.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            detectedIssues: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  expression: { type: Type.STRING },
+                  issueType: {
+                    type: Type.STRING,
+                    description: 'One of: angle_mode, syntax_parentheses, concept_trap, rounding',
+                  },
+                  explanation: { type: Type.STRING },
+                  fixSuggestion: { type: Type.STRING },
+                },
+                required: ['expression', 'issueType', 'explanation', 'fixSuggestion'],
+              },
+            },
+            encouragement: { type: Type.STRING },
+          },
+          required: ['summary', 'detectedIssues', 'encouragement'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      summary?: string;
+      detectedIssues?: Array<{
+        expression: string;
+        issueType: 'angle_mode' | 'syntax_parentheses' | 'concept_trap' | 'rounding';
+        explanation: string;
+        fixSuggestion: string;
+      }>;
+      encouragement?: string;
+    };
+
+    res.json({
+      summary: parsed.summary || 'Đã hoàn tất rà soát chuỗi phím bấm máy tính.',
+      detectedIssues: Array.isArray(parsed.detectedIssues) ? parsed.detectedIssues.slice(0, 6) : [],
+      encouragement:
+        parsed.encouragement || 'Rèn thói quen kiểm tra chế độ DEG/RAD và dấu ngoặc sẽ giúp em chắc điểm tối đa!',
+      modelUsed: 'gemini-4-hydrogen',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Lỗi phân tích nhật ký máy tính.';
+    res.status(502).json({ error: `Không thể gọi Gemini phân tích nhật ký máy tính: ${msg}` });
+  }
+});
+
+// =============================================================================
+// 20. Contextual Upgrade Proposals -> Free AI .md for AI Studio -> SuperAdmin Inbox
+// =============================================================================
+
+const UPGRADE_PROPOSALS_FILE = path.resolve(__dirname, '.tks-upgrade-proposals.json');
+const REFERRALS_FILE = path.resolve(__dirname, '.tks-referrals.json');
+
+function createSeedUpgradeProposals(): UpgradeProposalRecord[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'upg-seed-1',
+      proposalCode: 'UPG-2026-01',
+      submitterUid: 'demo-teacher-khoi',
+      submitterName: 'ThS. Nguyễn Minh Khôi',
+      submitterEmail: 'thaykhoi.tks@gmail.com',
+      submitterRole: 'teacher',
+      contextSurface: 'backend',
+      contextModule: 'Lớp học #zpd · Máy tính GD&ĐT',
+      category: 'pedagogy',
+      urgency: 'high',
+      title: 'Thêm nút lưu nhanh bộ công thức mẫu lớp 9 (Hệ phương trình & Parabol) cho Casio fx-880BTG',
+      originalIdea:
+        'Khi dạy nhóm học sinh lớp 9 ôn thi vào 10, các em hay quên thứ tự bấm kiểm tra đỉnh Parabol và giải hệ 2 ẩn trên Casio fx-880BTG. Đề xuất thêm bộ nút gợi ý bấm mẫu ngay trên máy tính, nhưng tự động ẩn hoàn toàn khi Admin bật Khóa phòng thi để đảm bảo công bằng.',
+      aiSummaryVi:
+        'Bổ sung bộ thẻ gợi ý thao tác nhanh cho học sinh lớp 9 trên Máy tính GD&ĐT, có cơ chế tự động ẩn khi bật Exam Mode.',
+      aiMarkdownSpec: `# Đặc Tả Nâng Cấp AI Studio — UPG-2026-01\n\n## 1. Mục tiêu & Ngữ cảnh\n- **Người góp ý:** ThS. Nguyễn Minh Khôi (Giáo viên) tại phân hệ \`Lớp học #zpd · Máy tính GD&ĐT\`.\n- **Bài toán thực tế:** Học sinh lớp 9 cần bộ thao tác mẫu (Đỉnh Parabol, Giải hệ 2 ẩn) để rèn phản xạ trên Casio fx-880BTG trong lúc luyện tập.\n\n## 2. Phân tích Tác động & Chống Xung đột\n- **Mức độ rủi ro xung đột:** Thấp (\`low\`)\n- **Phân hệ liên quan:** \`MoetCalculatorWidget\`, \`PlatformGovernanceConfig\`\n- **Quy tắc bảo vệ bắt buộc:**\n  1. KHÔNG thay đổi bộ parser an toàn không dùng \`eval()\`.\n  2. BẮT BUỘC ẩn hoàn toàn thanh gợi ý khi \`examMode === true\` hoặc \`config.examModeLockEnabled === true\`.\n  3. Giữ nguyên nút Đóng màu đỏ và kênh đồng bộ phím WebSocket.\n\n## 3. Tiêu chí nghiệm thu\n- [ ] Hiển thị 4 mẫu bấm nhanh ở chế độ học thường.\n- [ ] Tự động ẩn khi mở máy tính từ bài kiểm tra nhanh hoặc khi Backend bật Khóa phòng thi.\n- [ ] Kiểm tra \`tsc --noEmit\` và \`vite build\` không lỗi.`,
+      conflictRisk: 'low',
+      conflictNotes: [
+        'Cần kiểm tra điều kiện ẩn tuyệt đối khi bật Khóa phòng thi (examModeLockEnabled).',
+      ],
+      affectedModules: ['Máy tính GD&ĐT', 'Phòng thi nhanh'],
+      status: 'upgraded',
+      declineReason: '',
+      alternativeGuidance: '',
+      superAdminSummary: 'Ý tưởng rất thực tế cho lớp 9 & 12 — đã duyệt và hoàn tất nâng cấp ngay trong đợt này!',
+      releaseNote: 'Đã triển khai thanh Gói mẫu chuyên đề Lớp 9 & 12 tự ẩn khi bật Khóa phòng thi.',
+      replies: [
+        {
+          id: 'rep-seed-1',
+          authorName: 'SuperAdmin TKS',
+          authorEmail: 'duyvothucduong@gmail.com',
+          authorRole: 'superadmin',
+          message: 'Cảm ơn Thầy Khôi! Đề xuất quá sát thực tế lớp ôn thi vào 10, mình đã xuất .md và triển khai xong luôn rồi nhé!',
+          createdAt: now,
+        },
+      ],
+      reactions: {
+        '❤️': ['duyvothucduong@gmail.com', 'thaykhoi.tks@gmail.com'],
+        '🔥': ['duyvothucduong@gmail.com'],
+        '🎉': ['thaykhoi.tks@gmail.com'],
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'upg-seed-2',
+      proposalCode: 'UPG-2026-02',
+      submitterUid: 'demo-admin-ops',
+      submitterName: 'Cô Lan Anh (Giáo vụ)',
+      submitterEmail: 'toankhaisang@gmail.com',
+      submitterRole: 'admin',
+      contextSurface: 'backend',
+      contextModule: 'CRM Phụ huynh & Tuyển sinh',
+      category: 'viral_growth',
+      urgency: 'normal',
+      title: 'Tự động gửi báo cáo nhắc lịch học kèm ảnh Thẻ Vinh Danh cuối tuần qua Zalo OA',
+      originalIdea:
+        'Mong muốn sau mỗi tuần học có nút xuất nhanh danh sách học sinh đạt mốc ZPD nổi bật kèm ảnh Thẻ Vinh Danh để giáo vụ gửi vào nhóm Zalo phụ huynh và theo dõi xem phụ huynh nào giới thiệu bạn mới nhiều nhất.',
+      aiSummaryVi:
+        'Bổ sung tổng hợp vinh danh cuối tuần gắn CRM Phụ huynh và thống kê lượt giới thiệu từ mã ref.',
+      aiMarkdownSpec: `# Đặc Tả Nâng Cấp AI Studio — UPG-2026-02\n\n## 1. Mục tiêu & Ngữ cảnh\n- **Người góp ý:** Cô Lan Anh (Admin/Giáo vụ) tại phân hệ \`CRM Phụ huynh & Tuyển sinh\`.\n- **Nhu cầu:** Tối ưu quy trình xuất Thẻ Vinh Danh cuối tuần và theo dõi phụ huynh giới thiệu.\n\n## 2. Phân tích Tác động & Chống Xung đột\n- **Mức độ rủi ro xung đột:** Trung bình (\`medium\`)\n- **Phân hệ liên quan:** \`SocialShareKitModal\`, \`AdminAcademyManager\`, \`/api/referrals\`\n- **Quy tắc bảo vệ bắt buộc:**\n  1. Không lưu số điện thoại hoặc email thô của phụ huynh vào URL chia sẻ công khai.\n  2. Chỉ hiển thị nút chia sẻ khi \`socialSharePolicy.allowAchievementCards === true\`.\n  3. Giữ nguyên quy tắc bảo mật PII trong \`firestore.rules\` cho \`academy_parents\`.\n\n## 3. Tiêu chí nghiệm thu\n- [ ] Cho phép tạo Thẻ Vinh Danh cuối tuần PNG 1080×640 có mã giới thiệu \`ref\`.\n- [ ] Hiển thị bảng thống kê lượt giới thiệu ngay trong CRM Phụ huynh.`,
+      conflictRisk: 'medium',
+      conflictNotes: [
+        'Cần bảo đảm mã giới thiệu không làm lộ email/SĐT phụ huynh trên URL chia sẻ công khai.',
+      ],
+      affectedModules: ['Chia sẻ MXH', 'CRM Phụ huynh', 'Thống kê Referral'],
+      status: 'accepted',
+      declineReason: '',
+      alternativeGuidance: '',
+      superAdminSummary: 'Đã tiếp nhận vào danh sách đợt nâng cấp kế tiếp — ưu tiên tích hợp Zalo OA webhook sau khi hoàn thiện bảng đo lường Referral.',
+      releaseNote: '',
+      replies: [],
+      reactions: {
+        '👍': ['duyvothucduong@gmail.com'],
+        '💡': ['duyvothucduong@gmail.com'],
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+function loadUpgradeProposals(): UpgradeProposalRecord[] {
+  try {
+    if (fs.existsSync(UPGRADE_PROPOSALS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(UPGRADE_PROPOSALS_FILE, 'utf-8'));
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed as UpgradeProposalRecord[];
+    }
+  } catch {
+    // Fallback to seed
+  }
+  const seeded = createSeedUpgradeProposals();
+  saveUpgradeProposals(seeded);
+  return seeded;
+}
+
+function saveUpgradeProposals(list: UpgradeProposalRecord[]): void {
+  try {
+    fs.writeFileSync(UPGRADE_PROPOSALS_FILE, JSON.stringify(list.slice(0, 120), null, 2), 'utf-8');
+  } catch {
+    // Keep in-memory state if filesystem is read-only
+  }
+}
+
+let upgradeProposalsStore: UpgradeProposalRecord[] = loadUpgradeProposals();
+
+async function translateProposalToAiStudioMarkdown(input: {
+  proposalCode: string;
+  submitterName: string;
+  submitterRole: string;
+  contextSurface: string;
+  contextModule: string;
+  category: string;
+  urgency: string;
+  title: string;
+  originalIdea: string;
+}): Promise<{
+  aiMarkdownSpec: string;
+  aiSummaryVi: string;
+  conflictRisk: ConflictRiskLevel;
+  conflictNotes: string[];
+  affectedModules: string[];
+}> {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error(
+      'Chưa cấu hình GEMINI_API_KEY trên máy chủ nên chưa thể tự động dịch sang file .md bằng AI.'
+    );
+  }
+
+  const prompt = [
+    `Bạn là Kiến trúc sư Phần mềm trưởng phụ trách dự án Toán Học Khai Sáng (toankhaisang.app).`,
+    `Dưới đây là bản đồ kiến trúc và các quy tắc lõi cần bảo vệ để TRÁNH XUNG ĐỘT khi đưa đặc tả vào Google AI Studio:`,
+    TKS_ARCHITECTURE_GUARDRAILS,
+    ``,
+    `Hãy phiên dịch và diễn giải ý kiến góp ý sau thành một tài liệu đặc tả Markdown (.md) hoàn chỉnh, mạch lạc, sẵn sàng copy dán vào Google AI Studio để lập trình viên AI hiểu sâu và triển khai KHÔNG XUNG ĐỘT với các chức năng chung:`,
+    `- Mã đề xuất: ${input.proposalCode}`,
+    `- Người góp ý: ${input.submitterName} (Vai trò: ${input.submitterRole})`,
+    `- Ngữ cảnh phát sinh: ${input.contextSurface === 'backend' ? 'Backend CMS' : 'Frontend'} — Phân hệ: ${input.contextModule}`,
+    `- Nhóm mục tiêu: ${input.category} | Mức độ: ${input.urgency}`,
+    `- Tiêu đề gốc: ${input.title}`,
+    `- Nội dung ý kiến gốc:\n"""${input.originalIdea}"""`,
+  ].join('\n');
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: prompt,
+    config: {
+      systemInstruction:
+        'Tạo đặc tả Markdown (.md) cực kỳ sắc nét, thực chiến cho Google AI Studio: có Mục tiêu & Ngữ cảnh, Phân tích chống xung đột chi tiết theo kiến trúc hiện tại, Thiết kế UX/UI & API/Dữ liệu đề xuất, Tiêu chí nghiệm thu (Checklist), và đoạn Prompt ngắn gọn để dán thẳng vào AI Studio.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          aiSummaryVi: {
+            type: Type.STRING,
+            description: 'Tóm tắt ngắn gọn 1-2 câu bằng tiếng Việt cho SuperAdmin nắm nhanh.',
+          },
+          conflictRisk: {
+            type: Type.STRING,
+            description: 'Must be one of: low, medium, high',
+          },
+          conflictNotes: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: '2-4 lưu ý cụ thể để tránh xung đột với các chức năng chung đang chạy.',
+          },
+          affectedModules: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Danh sách 1-5 phân hệ bị tác động.',
+          },
+          aiMarkdownSpec: {
+            type: Type.STRING,
+            description: 'Nội dung đầy đủ file .md định dạng Markdown chuẩn cho AI Studio.',
+          },
+        },
+        required: [
+          'aiSummaryVi',
+          'conflictRisk',
+          'conflictNotes',
+          'affectedModules',
+          'aiMarkdownSpec',
+        ],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+    aiSummaryVi?: string;
+    conflictRisk?: string;
+    conflictNotes?: string[];
+    affectedModules?: string[];
+    aiMarkdownSpec?: string;
+  };
+
+  const risk: ConflictRiskLevel =
+    parsed.conflictRisk === 'high'
+      ? 'high'
+      : parsed.conflictRisk === 'medium'
+        ? 'medium'
+        : 'low';
+
+  return {
+    aiSummaryVi: cleanText(parsed.aiSummaryVi, 400) || input.title,
+    conflictRisk: risk,
+    conflictNotes: Array.isArray(parsed.conflictNotes)
+      ? parsed.conflictNotes.map((s) => cleanText(s, 220)).filter(Boolean).slice(0, 6)
+      : [],
+    affectedModules: Array.isArray(parsed.affectedModules)
+      ? parsed.affectedModules.map((s) => cleanText(s, 80)).filter(Boolean).slice(0, 8)
+      : [input.contextModule],
+    aiMarkdownSpec:
+      typeof parsed.aiMarkdownSpec === 'string' && parsed.aiMarkdownSpec.trim().length > 20
+        ? parsed.aiMarkdownSpec.trim().slice(0, 14000)
+        : `# Đặc Tả Nâng Cấp ${input.proposalCode}\n\n${input.originalIdea}`,
+  };
+}
+
+app.get('/api/upgrade-proposals', (_req: Request, res: Response) => {
+  res.json({ proposals: upgradeProposalsStore });
+});
+
+app.post('/api/upgrade-proposals', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    submitterUid?: string;
+    submitterName?: string;
+    submitterEmail?: string;
+    submitterRole?: 'superadmin' | 'admin' | 'teacher' | 'parent' | 'student';
+    contextSurface?: 'frontend' | 'backend';
+    contextModule?: string;
+    category?: 'ux_ui' | 'pedagogy' | 'operations_crm' | 'security_calc' | 'viral_growth';
+    urgency?: 'normal' | 'high';
+    title?: string;
+    originalIdea?: string;
+  };
+
+  const title = cleanText(body.title, 160);
+  const originalIdea = cleanText(body.originalIdea, 2500);
+  if (title.length < 4 || originalIdea.length < 8) {
+    res.status(400).json({ error: 'Vui lòng nhập tiêu đề (tối thiểu 4 ký tự) và nội dung đề xuất rõ ràng.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const seq = upgradeProposalsStore.length + 1;
+  const proposalCode = `UPG-${new Date().getFullYear()}-${String(seq).padStart(2, '0')}`;
+  const allowedRoles = new Set(['superadmin', 'admin', 'teacher', 'parent', 'student']);
+  const submitterRole = allowedRoles.has(String(body.submitterRole))
+    ? (body.submitterRole as UpgradeProposalRecord['submitterRole'])
+    : 'teacher';
+  const contextSurface = body.contextSurface === 'backend' ? 'backend' : 'frontend';
+  const contextModule = cleanText(body.contextModule, 120) || 'Tổng quan nền tảng';
+  const category = (
+    ['ux_ui', 'pedagogy', 'operations_crm', 'security_calc', 'viral_growth'].includes(
+      String(body.category)
+    )
+      ? body.category
+      : 'ux_ui'
+  ) as UpgradeProposalRecord['category'];
+  const urgency = body.urgency === 'high' ? 'high' : 'normal';
+  const submitterName = cleanText(body.submitterName, 80) || 'Thành viên TKS';
+  const submitterEmail = cleanText(body.submitterEmail, 160) || 'member@toankhaisang.app';
+  const submitterUid = cleanText(body.submitterUid, 128) || `uid-${crypto.randomBytes(4).toString('hex')}`;
+
+  let aiMarkdownSpec = '';
+  let aiSummaryVi = '';
+  let conflictRisk: ConflictRiskLevel = 'medium';
+  let conflictNotes: string[] = [];
+  let affectedModules: string[] = [contextModule];
+  let aiWarning = '';
+
+  try {
+    const translated = await translateProposalToAiStudioMarkdown({
+      proposalCode,
+      submitterName,
+      submitterRole,
+      contextSurface,
+      contextModule,
+      category,
+      urgency,
+      title,
+      originalIdea,
+    });
+    aiMarkdownSpec = translated.aiMarkdownSpec;
+    aiSummaryVi = translated.aiSummaryVi;
+    conflictRisk = translated.conflictRisk;
+    conflictNotes = translated.conflictNotes;
+    affectedModules = translated.affectedModules;
+  } catch (err) {
+    aiWarning = err instanceof Error ? err.message : 'Chưa thể gọi AI phiên dịch .md tự động.';
+    aiSummaryVi = `Đề xuất đã lưu an toàn — nhấn "Tạo lại .md bằng AI" khi GEMINI_API_KEY sẵn sàng.`;
+    aiMarkdownSpec = `> ⚠️ **Chưa thể tự động gọi Gemini AI lúc này:** ${aiWarning}\n\n# ${proposalCode} — ${title}\n\n- **Ngữ cảnh:** ${contextSurface} / ${contextModule}\n- **Người góp ý:** ${submitterName} (${submitterRole})\n\n## Ý kiến gốc\n${originalIdea}`;
+  }
+
+  const record: UpgradeProposalRecord = {
+    id: `upg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    proposalCode,
+    submitterUid,
+    submitterName,
+    submitterEmail,
+    submitterRole,
+    contextSurface,
+    contextModule,
+    category,
+    urgency,
+    title,
+    originalIdea,
+    aiMarkdownSpec,
+    aiSummaryVi,
+    conflictRisk,
+    conflictNotes,
+    affectedModules,
+    status: 'submitted',
+    declineReason: '',
+    alternativeGuidance: '',
+    superAdminSummary: '',
+    releaseNote: '',
+    replies: [],
+    reactions: {},
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  upgradeProposalsStore = [record, ...upgradeProposalsStore];
+  saveUpgradeProposals(upgradeProposalsStore);
+  res.status(201).json({ proposal: record, aiWarning: aiWarning || undefined });
+});
+
+app.post('/api/upgrade-proposals/:id/regenerate-md', async (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const target = upgradeProposalsStore.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Không tìm thấy đề xuất cần tạo lại đặc tả .md.' });
+    return;
+  }
+
+  try {
+    const translated = await translateProposalToAiStudioMarkdown({
+      proposalCode: target.proposalCode,
+      submitterName: target.submitterName,
+      submitterRole: target.submitterRole,
+      contextSurface: target.contextSurface,
+      contextModule: target.contextModule,
+      category: target.category,
+      urgency: target.urgency,
+      title: target.title,
+      originalIdea: target.originalIdea,
+    });
+    target.aiMarkdownSpec = translated.aiMarkdownSpec;
+    target.aiSummaryVi = translated.aiSummaryVi;
+    target.conflictRisk = translated.conflictRisk;
+    target.conflictNotes = translated.conflictNotes;
+    target.affectedModules = translated.affectedModules;
+    target.updatedAt = new Date().toISOString();
+    saveUpgradeProposals(upgradeProposalsStore);
+    res.json({ proposal: target });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Lỗi gọi AI tạo lại .md.';
+    res.status(502).json({ error: msg });
+  }
+});
+
+app.patch('/api/upgrade-proposals/:id/status', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const target = upgradeProposalsStore.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Không tìm thấy đề xuất cần cập nhật.' });
+    return;
+  }
+  const body = (req.body || {}) as {
+    status?: UpgradeProposalStatus;
+    declineReason?: string;
+    alternativeGuidance?: string;
+    superAdminSummary?: string;
+    releaseNote?: string;
+    actorName?: string;
+    actorEmail?: string;
+  };
+
+  const allowedStatuses = new Set<UpgradeProposalStatus>([
+    'submitted',
+    'accepted',
+    'in_progress',
+    'upgraded',
+    'declined',
+  ]);
+  if (!body.status || !allowedStatuses.has(body.status)) {
+    res.status(400).json({ error: 'Trạng thái cập nhật không hợp lệ.' });
+    return;
+  }
+
+  if (body.status === 'declined' && cleanText(body.declineReason, 1200).length < 6) {
+    res.status(400).json({
+      error: 'Khi chọn "Chưa thực hiện", vui lòng ghi rõ lý do minh bạch để người góp ý hiểu và đồng thuận.',
+    });
+    return;
+  }
+
+  target.status = body.status;
+  if (typeof body.declineReason === 'string') {
+    target.declineReason = cleanText(body.declineReason, 1200);
+  }
+  if (typeof body.alternativeGuidance === 'string') {
+    target.alternativeGuidance = cleanText(body.alternativeGuidance, 800);
+  }
+  if (typeof body.superAdminSummary === 'string') {
+    target.superAdminSummary = cleanText(body.superAdminSummary, 1200);
+  }
+  if (typeof body.releaseNote === 'string') {
+    target.releaseNote = cleanText(body.releaseNote, 800);
+  }
+  target.updatedAt = new Date().toISOString();
+  saveUpgradeProposals(upgradeProposalsStore);
+  res.json({ proposal: target });
+});
+
+app.post('/api/upgrade-proposals/:id/reply', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const target = upgradeProposalsStore.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Không tìm thấy đề xuất.' });
+    return;
+  }
+  const body = (req.body || {}) as {
+    authorName?: string;
+    authorEmail?: string;
+    authorRole?: 'superadmin' | 'admin' | 'teacher' | 'parent' | 'student';
+    message?: string;
+  };
+  const message = cleanText(body.message, 1200);
+  if (message.length < 2) {
+    res.status(400).json({ error: 'Nội dung phản hồi không được để trống.' });
+    return;
+  }
+  const allowedRoles = new Set(['superadmin', 'admin', 'teacher', 'parent', 'student']);
+  const authorRole = allowedRoles.has(String(body.authorRole))
+    ? (body.authorRole as UpgradeProposalRecord['submitterRole'])
+    : 'teacher';
+  target.replies = [
+    ...target.replies.slice(-29),
+    {
+      id: `rep-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      authorName: cleanText(body.authorName, 80) || 'Thành viên TKS',
+      authorEmail: cleanText(body.authorEmail, 160) || 'member@toankhaisang.app',
+      authorRole,
+      message,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  target.updatedAt = new Date().toISOString();
+  saveUpgradeProposals(upgradeProposalsStore);
+  res.json({ proposal: target });
+});
+
+app.post('/api/upgrade-proposals/:id/react', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const target = upgradeProposalsStore.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Không tìm thấy đề xuất.' });
+    return;
+  }
+  const body = (req.body || {}) as {
+    emoji?: ProposalReactionEmoji;
+    actorKey?: string;
+  };
+  const allowedEmojis = new Set(['👍', '❤️', '💡', '🔥', '🎉', '🙏']);
+  if (!body.emoji || !allowedEmojis.has(body.emoji)) {
+    res.status(400).json({ error: 'Biểu tượng cảm xúc không hợp lệ.' });
+    return;
+  }
+  const actorKey = cleanText(body.actorKey, 160) || 'anonymous-member';
+  const currentList = Array.isArray(target.reactions[body.emoji]) ? target.reactions[body.emoji] : [];
+  const exists = currentList.includes(actorKey);
+  target.reactions = {
+    ...target.reactions,
+    [body.emoji]: exists
+      ? currentList.filter((u) => u !== actorKey)
+      : [...currentList.slice(-49), actorKey],
+  };
+  target.updatedAt = new Date().toISOString();
+  saveUpgradeProposals(upgradeProposalsStore);
+  res.json({ proposal: target });
+});
+
+app.post('/api/upgrade-proposals/batch-md', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as { proposalIds?: string[] };
+  const ids = Array.isArray(body.proposalIds) ? body.proposalIds.slice(0, 12) : [];
+  const selected = upgradeProposalsStore.filter((p) => ids.includes(p.id));
+  if (selected.length === 0) {
+    res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 đề xuất để xuất file .md tổng hợp.' });
+    return;
+  }
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const header = [
+    `# Gói Nâng Cấp Tổng Hợp Cho AI Studio — Toán Học Khai Sáng (${dateTag})`,
+    ``,
+    `> **Tổng số đề xuất gộp:** ${selected.length} mục đã được SuperAdmin rà soát.`,
+    `> **Nguyên tắc chống xung đột:** Bảo toàn tuyệt đối bảo mật 1 học sinh/1 thiết bị, tối đa 2 suất phụ huynh Cha–Mẹ, luật Firestore không dùng \`get()\` trong \`allow list\`, bộ giải toán không dùng \`eval()\`, và kênh WebSocket \`/ws/zpd-whiteboard\`.`,
+    ``,
+    `## Danh Mục Đề Xuất Trong Đợt Nâng Cấp`,
+    ...selected.map(
+      (p, idx) =>
+        `${idx + 1}. **${p.proposalCode}** — ${p.title} _(Rủi ro xung đột: ${p.conflictRisk.toUpperCase()} · Phân hệ: ${p.affectedModules.join(', ')})_`
+    ),
+    ``,
+    `---`,
+    ``,
+  ].join('\n');
+
+  const bodyBlocks = selected
+    .map(
+      (p, idx) =>
+        `## Phần ${idx + 1}: ${p.proposalCode} — ${p.title}\n\n**Ý kiến gốc (${p.submitterName} · ${p.contextModule}):**\n> ${p.originalIdea.replace(/\n/g, '\n> ')}\n\n${p.aiMarkdownSpec}\n\n---`
+    )
+    .join('\n\n');
+
+  res.json({
+    filename: `tks-aistudio-release-${dateTag}.md`,
+    count: selected.length,
+    markdown: `${header}${bodyBlocks}\n`,
+  });
+});
+
+// =============================================================================
+// 21. Viral Referral Attribution API (Parent Cards, Share Links, A4 QR Codes)
+// =============================================================================
+
+function loadReferrals(): ReferralAttributionRecord[] {
+  try {
+    if (fs.existsSync(REFERRALS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(REFERRALS_FILE, 'utf-8'));
+      if (Array.isArray(parsed)) return parsed as ReferralAttributionRecord[];
+    }
+  } catch {
+    // Ignore
+  }
+  return [
+    {
+      id: 'ref-seed-1',
+      refCode: 'tks-ph-hung',
+      referrerName: 'Anh Trần Quốc Hùng (Phụ huynh Minh Quân)',
+      sourceChannel: 'weekend_honor',
+      landingPath: '/?ref=tks-ph-hung',
+      createdAt: new Date(Date.now() - 86400000).toISOString(),
+    },
+    {
+      id: 'ref-seed-2',
+      refCode: 'tks-ph-lan',
+      referrerName: 'Chị Lê Thị Lan (Phụ huynh Minh Quân)',
+      sourceChannel: 'a4_qr_code',
+      landingPath: '/#library?ref=tks-ph-lan',
+      createdAt: new Date(Date.now() - 43200000).toISOString(),
+    },
+  ];
+}
+
+function saveReferrals(list: ReferralAttributionRecord[]): void {
+  try {
+    fs.writeFileSync(REFERRALS_FILE, JSON.stringify(list.slice(0, 300), null, 2), 'utf-8');
+  } catch {
+    // Ignore
+  }
+}
+
+let referralStore: ReferralAttributionRecord[] = loadReferrals();
+
+app.get('/api/referrals', (_req: Request, res: Response) => {
+  const byCode: Record<string, { count: number; referrerName: string; lastSeen: string }> = {};
+  for (const r of referralStore) {
+    if (!byCode[r.refCode]) {
+      byCode[r.refCode] = { count: 0, referrerName: r.referrerName || r.refCode, lastSeen: r.createdAt };
+    }
+    byCode[r.refCode].count += 1;
+    if (r.createdAt > byCode[r.refCode].lastSeen) byCode[r.refCode].lastSeen = r.createdAt;
+  }
+  res.json({
+    totalVisits: referralStore.length,
+    byCode,
+    recent: referralStore.slice(0, 25),
+  });
+});
+
+app.post('/api/referrals/track', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    refCode?: string;
+    referrerName?: string;
+    sourceChannel?: 'social_card' | 'resource_link' | 'a4_qr_code' | 'weekend_honor';
+    landingPath?: string;
+  };
+  const refCode = cleanText(body.refCode, 64);
+  if (refCode.length < 2) {
+    res.status(400).json({ error: 'Mã giới thiệu không hợp lệ.' });
+    return;
+  }
+  const allowedChannels = new Set(['social_card', 'resource_link', 'a4_qr_code', 'weekend_honor']);
+  const sourceChannel = allowedChannels.has(String(body.sourceChannel))
+    ? (body.sourceChannel as ReferralAttributionRecord['sourceChannel'])
+    : 'social_card';
+
+  const record: ReferralAttributionRecord = {
+    id: `ref-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    refCode,
+    referrerName: cleanText(body.referrerName, 80) || refCode,
+    sourceChannel,
+    landingPath: cleanText(body.landingPath, 200) || '/',
+    createdAt: new Date().toISOString(),
+  };
+  referralStore = [record, ...referralStore.slice(0, 299)];
+  saveReferrals(referralStore);
+  res.status(201).json({ ok: true, record });
+});
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -5436,6 +6279,30 @@ async function startServer() {
           broadcastToRoom(room, {
             type: 'session:hydrated',
             payload: { state: room.state },
+          });
+          break;
+        }
+
+        case 'calc:keystroke': {
+          if (conn.peer.role !== 'teacher') return;
+          const p = msg.payload;
+          if (!p || typeof p !== 'object') return;
+          broadcastToRoom(room, {
+            type: 'calc:keystroke',
+            payload: {
+              mirrorActive: Boolean(p.mirrorActive),
+              teacherName: conn.peer.displayName,
+              modelId: cleanText(p.modelId, 48) || 'calc-casio-580vnx',
+              modelName: cleanText(p.modelName, 64) || 'Casio fx-580VN X',
+              keyLabel: cleanText(p.keyLabel, 32),
+              expression: cleanText(p.expression, 180),
+              resultText: cleanText(p.resultText, 120),
+              angleMode: p.angleMode === 'RAD' ? 'RAD' : 'DEG',
+              sequence: Array.isArray(p.sequence)
+                ? p.sequence.map((s) => cleanText(s, 20)).filter(Boolean).slice(-14)
+                : [],
+              timestampMs: Date.now(),
+            },
           });
           break;
         }

@@ -16,6 +16,7 @@ import type {
   LibrarySnapshot,
 } from '../types/library';
 import { LIBRARY_TYPE_META } from '../types/library';
+import { buildQrSvgDataUrl } from '../utils/qrSvgGenerator';
 
 function escapeHtml(text: string): string {
   return text
@@ -398,6 +399,9 @@ export function buildPrintableA4Html(item: LibraryResourceItem): string {
       </div>`
     : '';
 
+  const shareLink = buildLibraryShareLink(item);
+  const qrImgSrc = buildQrSvgDataUrl(shareLink);
+
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -413,7 +417,8 @@ export function buildPrintableA4Html(item: LibraryResourceItem): string {
   .meta { text-align: right; font-size: 11px; color: #475569; line-height: 1.5; }
   .title { font-size: 20px; font-weight: 800; color: #0F2D52; margin: 0 0 8px 0; line-height: 1.3; }
   .summary { font-size: 13px; color: #334155; background: #F8FAFC; border: 1px solid #E2E8F0; padding: 10px 12px; border-radius: 6px; margin-bottom: 16px; }
-  .footer { margin-top: 28px; padding-top: 10px; border-top: 1px solid #CBD5E1; font-size: 11px; color: #64748B; display: flex; justify-content: space-between; }
+  .footer { margin-top: 28px; padding-top: 12px; border-top: 1px solid #CBD5E1; font-size: 11px; color: #475569; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .qr-box { display: flex; align-items: center; gap: 10px; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 10px; }
   @media print { body { padding: 0; } }
 </style>
 </head>
@@ -438,8 +443,17 @@ export function buildPrintableA4Html(item: LibraryResourceItem): string {
     ${formulasHtml}
     ${noteHtml}
     <div class="footer">
-      <span>Triết lý TKS: “Khai sáng cho trẻ - Hạnh phúc của thầy.”</span>
-      <span>Mã tài liệu: ${escapeHtml(item.id)}</span>
+      <div>
+        <div style="font-weight:700;color:#0F2D52;">Triết lý TKS: “Khai sáng cho trẻ - Hạnh phúc của thầy.”</div>
+        <div style="margin-top:4px;color:#64748B;">Mã tài liệu: ${escapeHtml(item.id)} · ${escapeHtml(shareLink)}</div>
+      </div>
+      <div class="qr-box">
+        <img src="${qrImgSrc}" width="72" height="72" alt="QR Giải thích 3 tầng TKS" />
+        <div style="max-width:170px;line-height:1.4;">
+          <div style="font-weight:700;color:#0F2D52;">Quét mã QR ôn tập</div>
+          <div style="font-size:10px;color:#475569;">Mở Video lồng ghép & Giải thích 3 tầng ZPD</div>
+        </div>
+      </div>
     </div>
   </div>
 </body>

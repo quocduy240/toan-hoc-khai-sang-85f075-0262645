@@ -13,6 +13,7 @@ import {
   createEmptyWhiteboards,
   createInitialParentReports,
   type BoardWhiteboardData,
+  type CalcMirrorKeystroke,
   type ClassEnrollmentRequest,
   type ClassroomPeer,
   type ClassroomRole,
@@ -219,6 +220,7 @@ export interface ZpdRealtimeCallbacks {
   onEvent: (event: ServerWsEvent) => void;
   onPeers: (peers: ClassroomPeer[], selfPeerId: string | null) => void;
   onSignal?: (signal: IncomingWebRtcSignal) => void;
+  onCalcMirror?: (event: CalcMirrorKeystroke) => void;
   onError: (msg: string) => void;
 }
 
@@ -302,6 +304,8 @@ export class ZpdRealtimeClient {
             this.callbacks.onPeers(parsed.payload.peers, this.selfPeerId);
           } else if (parsed.type === 'webrtc:signal') {
             this.callbacks.onSignal?.(parsed.payload);
+          } else if (parsed.type === 'calc:keystroke') {
+            this.callbacks.onCalcMirror?.(parsed.payload);
           } else if (parsed.type === 'error') {
             this.callbacks.onError(parsed.payload.message);
           }
