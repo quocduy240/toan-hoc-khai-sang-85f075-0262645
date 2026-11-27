@@ -11,6 +11,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
+  DEFAULT_MIC_GOVERNANCE,
   DEFAULT_ZPD_DISTRIBUTION,
   INITIAL_CLASS_REQUESTS,
   INITIAL_MEDIA_QUESTIONS,
@@ -22,10 +23,12 @@ import {
   type ClassroomRole,
   type ClientWsEvent,
   type MediaQuestionItem,
+  type MicGovernanceState,
   type ServerWsEvent,
   type SharedClassroomState,
   type TeacherAudioTargetScope,
   type WhiteboardGridStyle,
+  type WhiteboardMindmapNode,
   type WhiteboardNote,
   type WhiteboardPage,
   type WhiteboardStroke,
@@ -2248,6 +2251,7 @@ interface ZpdPeerConnection {
 interface ZpdRoomRuntime {
   state: SharedClassroomState;
   connections: Map<string, ZpdPeerConnection>;
+  emergencyTimer?: ReturnType<typeof setTimeout>;
 }
 
 const zpdRooms = new Map<string, ZpdRoomRuntime>();
@@ -2313,6 +2317,19 @@ function createInitialZpdRoomState(roomId: string): SharedClassroomState {
     boardWhiteboards: createEmptyWhiteboards(),
     students: initialStudents,
     liveBroadcast: { ...DEFAULT_LIVE_BROADCAST },
+    micGovernance: {
+      ...DEFAULT_MIC_GOVERNANCE,
+      masterMuteStudents: platformGovernanceState.classroomControlPolicy.masterMuteStudentsByDefault,
+      emergencyEnabled: platformGovernanceState.classroomControlPolicy.emergencyMicEnabled,
+      emergencyCooldownMinutes:
+        platformGovernanceState.classroomControlPolicy.emergencyMicCooldownMinutes,
+      emergencyMaxDurationSec:
+        platformGovernanceState.classroomControlPolicy.emergencyMicMaxDurationSec,
+      allowedStudentIds: [],
+      handRaiseQueue: [],
+      emergencySpeaker: null,
+      emergencyCooldownUntilByStudent: {},
+    },
     mediaQuestions: INITIAL_MEDIA_QUESTIONS.map((q) => ({ ...q })),
     classRequests: INITIAL_CLASS_REQUESTS.map((r) => ({ ...r })),
     parentReports: createInitialParentReports(initialStudents),
@@ -2382,6 +2399,8 @@ const ALLOWED_WB_TOOLS = new Set<WhiteboardTool>([
   'circle',
   'triangle',
   'angle',
+  'smart_pen',
+  'mindmap',
   'eraser',
 ]);
 const ALLOWED_GRID_STYLES = new Set<WhiteboardGridStyle>(['dots', 'grid', 'axes', 'blank']);
@@ -2439,7 +2458,7 @@ function sanitizeNote(
 ): WhiteboardNote | null {
   if (!raw || typeof raw !== 'object') return null;
   const n = raw as Record<string, unknown>;
-  const text = cleanText(n.text, 180);
+  const text = cleanText(n.text, 320);
   if (!text) return null;
   const id = cleanText(n.id, 64) || `note-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const color = /^#[0-9A-Fa-f]{6}$/.test(String(n.color || '')) ? String(n.color) : '#0F2D52';
@@ -2452,12 +2471,63 @@ function sanitizeNote(
     x: Number.isFinite(x) ? Math.max(0.02, Math.min(0.94, Math.round(x * 10000) / 10000)) : 0.1,
     y: Number.isFinite(y) ? Math.max(0.05, Math.min(0.92, Math.round(y * 10000) / 10000)) : 0.15,
     text,
+    isFormula: Boolean(n.isFormula),
     color,
     fontSize,
     authorRole,
     authorName: cleanText(authorName, 60) || (authorRole === 'teacher' ? 'Giáo viên' : 'Học sinh'),
     createdAt: Number(n.createdAt) || Date.now(),
   };
+}
+
+function sanitizeMindmapNode(raw: unknown, authorName: string): WhiteboardMindmapNode | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  const id = cleanText(m.id, 64) || `mm-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const label = cleanText(m.label, 140);
+  if (!label) return null;
+  const x = Number(m.x);
+  const y = Number(m.y);
+  const color = /^#[0-9A-Fa-f]{6}$/.test(String(m.color || '')) ? String(m.color) : '#0F2D52';
+  return {
+    id,
+    parentId: typeof m.parentId === 'string' && m.parentId.trim() ? cleanText(m.parentId, 64) : null,
+    x: Number.isFinite(x) ? Math.max(0.05, Math.min(0.95, Math.round(x * 10000) / 10000)) : 0.5,
+    y: Number.isFinite(y) ? Math.max(0.08, Math.min(0.92, Math.round(y * 10000) / 10000)) : 0.5,
+    label,
+    color,
+    authorName: cleanText(m.authorName || authorName, 60) || 'TKS',
+    createdAt: Number(m.createdAt) || Date.now(),
+  };
+}
+
+function sanitizeBoardBgUrl(raw: unknown): string | undefined {
+  const dataUrl = sanitizeDataUrl(raw, 'data:image/', 950_000);
+  if (dataUrl) return dataUrl;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (
+      (trimmed.startsWith('https://drive.google.com/thumbnail?') ||
+        trimmed.startsWith('https://lh3.googleusercontent.com/')) &&
+      trimmed.length <= 400
+    ) {
+      return trimmed;
+    }
+  }
+  return undefined;
+}
+
+function sanitizeDriveSourceUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('https://drive.google.com/') ||
+      trimmed.startsWith('https://docs.google.com/')) &&
+    trimmed.length <= 400
+  ) {
+    return trimmed;
+  }
+  return undefined;
 }
 
 function sanitizeBoardData(
@@ -2478,9 +2548,15 @@ function sanitizeBoardData(
       : [];
     const pNotes = Array.isArray(p.notes)
       ? p.notes
-          .slice(-30)
+          .slice(-40)
           .map((n) => sanitizeNote(n, authorRole, authorName))
           .filter((x): x is WhiteboardNote => x !== null)
+      : [];
+    const pMindmap = Array.isArray(p.mindmapNodes)
+      ? p.mindmapNodes
+          .slice(-36)
+          .map((m) => sanitizeMindmapNode(m, authorName))
+          .filter((x): x is WhiteboardMindmapNode => x !== null)
       : [];
     const gridStyle: WhiteboardGridStyle =
       typeof p.gridStyle === 'string' && ALLOWED_GRID_STYLES.has(p.gridStyle as WhiteboardGridStyle)
@@ -2489,10 +2565,12 @@ function sanitizeBoardData(
     return {
       id: cleanText(p.id, 48) || `pg-${idx + 1}`,
       title: cleanText(p.title, 80) || `Trang ${idx + 1}`,
-      backgroundImageUrl: sanitizeDataUrl(p.backgroundImageUrl, 'data:image/', 950_000),
+      backgroundImageUrl: sanitizeBoardBgUrl(p.backgroundImageUrl),
+      driveSourceUrl: sanitizeDriveSourceUrl(p.driveSourceUrl),
       gridStyle,
       strokes: pStrokes,
       notes: pNotes,
+      mindmapNodes: pMindmap,
     };
   });
 
@@ -2507,6 +2585,7 @@ function sanitizeBoardData(
     return {
       strokes: active.strokes,
       notes: active.notes,
+      mindmapNodes: active.mindmapNodes || [],
       activePageIndex,
       gridStyle: active.gridStyle,
       backgroundImageUrl: active.backgroundImageUrl,
@@ -2522,22 +2601,39 @@ function sanitizeBoardData(
     : [];
   const notes = Array.isArray(b.notes)
     ? b.notes
-        .slice(-30)
+        .slice(-40)
         .map((n) => sanitizeNote(n, authorRole, authorName))
         .filter((x): x is WhiteboardNote => x !== null)
+    : [];
+  const mindmapNodes = Array.isArray(b.mindmapNodes)
+    ? b.mindmapNodes
+        .slice(-36)
+        .map((m) => sanitizeMindmapNode(m, authorName))
+        .filter((x): x is WhiteboardMindmapNode => x !== null)
     : [];
   const gridStyle: WhiteboardGridStyle =
     typeof b.gridStyle === 'string' && ALLOWED_GRID_STYLES.has(b.gridStyle as WhiteboardGridStyle)
       ? (b.gridStyle as WhiteboardGridStyle)
       : 'dots';
-  const backgroundImageUrl = sanitizeDataUrl(b.backgroundImageUrl, 'data:image/', 950_000);
+  const backgroundImageUrl = sanitizeBoardBgUrl(b.backgroundImageUrl);
   return {
     strokes,
     notes,
+    mindmapNodes,
     activePageIndex: 0,
     gridStyle,
     backgroundImageUrl,
-    pages: [{ id: 'pg-1', title: 'Trang 1 · Bảng chính', gridStyle, backgroundImageUrl, strokes, notes }],
+    pages: [
+      {
+        id: 'pg-1',
+        title: 'Trang 1 · Bảng chính',
+        gridStyle,
+        backgroundImageUrl,
+        strokes,
+        notes,
+        mindmapNodes,
+      },
+    ],
   };
 }
 
@@ -4187,10 +4283,183 @@ app.put('/api/platform/config', (req: Request, res: Response) => {
         cleanText(socialIn?.centerShareTagline, 200) ||
         platformGovernanceState.socialSharePolicy.centerShareTagline,
     },
+    classroomControlPolicy: {
+      defaultWhiteboardMode:
+        body.classroomControlPolicy?.defaultWhiteboardMode === 'advanced' ? 'advanced' : 'simple',
+      allowPersonalGoogleDrive:
+        typeof body.classroomControlPolicy?.allowPersonalGoogleDrive === 'boolean'
+          ? body.classroomControlPolicy.allowPersonalGoogleDrive
+          : platformGovernanceState.classroomControlPolicy.allowPersonalGoogleDrive,
+      allowAiHandwritingToLatex:
+        typeof body.classroomControlPolicy?.allowAiHandwritingToLatex === 'boolean'
+          ? body.classroomControlPolicy.allowAiHandwritingToLatex
+          : platformGovernanceState.classroomControlPolicy.allowAiHandwritingToLatex,
+      calculatorDefaultDockCorner:
+        body.classroomControlPolicy?.calculatorDefaultDockCorner === 'bottom-left'
+          ? 'bottom-left'
+          : 'bottom-right',
+      masterMuteStudentsByDefault:
+        typeof body.classroomControlPolicy?.masterMuteStudentsByDefault === 'boolean'
+          ? body.classroomControlPolicy.masterMuteStudentsByDefault
+          : platformGovernanceState.classroomControlPolicy.masterMuteStudentsByDefault,
+      emergencyMicEnabled:
+        typeof body.classroomControlPolicy?.emergencyMicEnabled === 'boolean'
+          ? body.classroomControlPolicy.emergencyMicEnabled
+          : platformGovernanceState.classroomControlPolicy.emergencyMicEnabled,
+      emergencyMicCooldownMinutes: Math.max(
+        0,
+        Math.min(
+          60,
+          Number(
+            body.classroomControlPolicy?.emergencyMicCooldownMinutes ??
+              platformGovernanceState.classroomControlPolicy.emergencyMicCooldownMinutes
+          )
+        )
+      ),
+      emergencyMicMaxDurationSec: Math.max(
+        10,
+        Math.min(
+          90,
+          Number(
+            body.classroomControlPolicy?.emergencyMicMaxDurationSec ??
+              platformGovernanceState.classroomControlPolicy.emergencyMicMaxDurationSec
+          ) || 20
+        )
+      ),
+      allowTeacherOverrideMicPolicy:
+        typeof body.classroomControlPolicy?.allowTeacherOverrideMicPolicy === 'boolean'
+          ? body.classroomControlPolicy.allowTeacherOverrideMicPolicy
+          : platformGovernanceState.classroomControlPolicy.allowTeacherOverrideMicPolicy,
+    },
     updatedAt: nowIso,
   };
 
+  // Live-sync updated mic policy defaults to active WebSocket rooms
+  for (const room of zpdRooms.values()) {
+    room.state.micGovernance = {
+      ...room.state.micGovernance,
+      emergencyEnabled: platformGovernanceState.classroomControlPolicy.emergencyMicEnabled,
+      emergencyCooldownMinutes:
+        platformGovernanceState.classroomControlPolicy.emergencyMicCooldownMinutes,
+      emergencyMaxDurationSec:
+        platformGovernanceState.classroomControlPolicy.emergencyMicMaxDurationSec,
+      lastEventNote: 'Chính sách Micro lớp học vừa được đồng bộ từ Cổng Quản trị Backend.',
+    };
+    room.state.version += 1;
+    room.state.updatedAt = nowIso;
+    broadcastToRoom(room, {
+      type: 'mic:governance_updated',
+      payload: {
+        version: room.state.version,
+        micGovernance: room.state.micGovernance,
+        updatedAt: nowIso,
+      },
+    });
+  }
+
   res.json(platformGovernanceState);
+});
+
+// ============================================================================
+// AI HANDWRITING-TO-TEXT / LATEX OCR FOR ZPD WHITEBOARD (Server-side Gemini Vision)
+// ============================================================================
+app.post('/api/zpd/handwriting-to-latex', async (req: Request, res: Response) => {
+  if (!platformGovernanceState.classroomControlPolicy.allowAiHandwritingToLatex) {
+    res.status(403).json({
+      error: 'Tính năng AI chuyển nét vẽ tay thành công thức đang tạm khóa bởi Quản trị viên.',
+    });
+    return;
+  }
+  const body = (req.body || {}) as { imageDataUrl?: unknown; hint?: unknown };
+  const imageDataUrl = sanitizeDataUrl(body.imageDataUrl, 'data:image/', 3_000_000);
+  if (!imageDataUrl) {
+    res.status(400).json({ error: 'Thiếu ảnh nét vẽ bảng trắng hợp lệ để nhận diện.' });
+    return;
+  }
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'Hệ thống AI chưa sẵn sàng GEMINI_API_KEY phía máy chủ để nhận diện nét vẽ tay.',
+    });
+    return;
+  }
+
+  try {
+    const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) {
+      res.status(400).json({ error: 'Định dạng ảnh base64 không hợp lệ.' });
+      return;
+    }
+    const mimeType = match[1];
+    const base64Data = match[2];
+    const hint = cleanText(body.hint, 160);
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType,
+              data: base64Data,
+            },
+          },
+          {
+            text:
+              'Bạn là chuyên gia nhận diện chữ viết tay và công thức Toán học Việt Nam (lớp 4–12) từ bảng trắng giáo viên/học sinh.\n' +
+              'Hãy đọc thật chính xác nội dung chữ viết tay và biểu thức toán học trong ảnh.\n' +
+              (hint ? `Ngữ cảnh bài học: ${hint}\n` : '') +
+              'Trả về JSON gồm:\n' +
+              '- recognizedText: bản văn tiếng Việt dễ đọc (không lặp lại watermark ở góc dưới).\n' +
+              '- latexFormula: công thức LaTeX chuẩn nhất (không bọc dấu $ ở ngoài) cho biểu thức chính.\n' +
+              '- mixedBoardNote: chuỗi sẵn sàng dán lên bảng trắng, kết hợp chữ tiếng Việt và công thức bọc trong $...$ (ví dụ: "Giải PT: $x^2 - 5x + 6 = 0 \\Leftrightarrow x = 2$").\n' +
+              '- confidenceNote: nhận xét ngắn gọn 1 câu về độ rõ nét hoặc gợi ý chỉnh nếu nét vẽ chưa rõ.',
+          },
+        ],
+      },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            recognizedText: { type: Type.STRING },
+            latexFormula: { type: Type.STRING },
+            mixedBoardNote: { type: Type.STRING },
+            confidenceNote: { type: Type.STRING },
+          },
+          required: ['recognizedText', 'latexFormula', 'mixedBoardNote', 'confidenceNote'],
+        },
+      },
+    });
+
+    const raw = (response.text || '{}').trim();
+    const parsed = JSON.parse(raw) as {
+      recognizedText?: string;
+      latexFormula?: string;
+      mixedBoardNote?: string;
+      confidenceNote?: string;
+    };
+
+    res.json({
+      recognizedText: cleanText(parsed.recognizedText, 300) || '',
+      latexFormula: cleanText(parsed.latexFormula, 300) || '',
+      mixedBoardNote:
+        cleanText(parsed.mixedBoardNote, 320) ||
+        (parsed.latexFormula ? `$${cleanText(parsed.latexFormula, 280)}$` : cleanText(parsed.recognizedText, 300)),
+      confidenceNote:
+        cleanText(parsed.confidenceNote, 200) ||
+        'Đã nhận diện xong — bạn có thể chỉnh nhanh trước khi dán lên bảng.',
+    });
+  } catch (err) {
+    console.error('Handwriting-to-LaTeX error:', err);
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? `Không thể nhận diện nét vẽ lúc này: ${err.message}`
+          : 'Lỗi kết nối dịch vụ AI nhận diện chữ viết tay.',
+    });
+  }
 });
 
 app.post('/api/classroom/session/checkin', (req: Request, res: Response) => {
@@ -6304,6 +6573,326 @@ async function startServer() {
               timestampMs: Date.now(),
             },
           });
+          break;
+        }
+
+        // =====================================================================
+        // ACTIVE MICROPHONE GOVERNANCE (TEACHER SUPREME CONTROL + 1-TIME EMERGENCY)
+        // =====================================================================
+        case 'mic:teacher_set_policy': {
+          if (conn.peer.role !== 'teacher') return;
+          const p = msg.payload || {};
+          const prevMic = room.state.micGovernance;
+          const canOverride =
+            platformGovernanceState.classroomControlPolicy.allowTeacherOverrideMicPolicy;
+          const nextMic: MicGovernanceState = {
+            ...prevMic,
+            masterMuteStudents:
+              typeof p.masterMuteStudents === 'boolean'
+                ? p.masterMuteStudents
+                : prevMic.masterMuteStudents,
+            emergencyEnabled:
+              canOverride && typeof p.emergencyEnabled === 'boolean'
+                ? p.emergencyEnabled
+                : prevMic.emergencyEnabled,
+            emergencyCooldownMinutes:
+              canOverride && typeof p.emergencyCooldownMinutes === 'number'
+                ? Math.max(0, Math.min(60, Math.round(p.emergencyCooldownMinutes)))
+                : prevMic.emergencyCooldownMinutes,
+            emergencyMaxDurationSec:
+              canOverride && typeof p.emergencyMaxDurationSec === 'number'
+                ? Math.max(10, Math.min(90, Math.round(p.emergencyMaxDurationSec)))
+                : prevMic.emergencyMaxDurationSec,
+            lastEventNote: `Thầy ${conn.peer.displayName} đã cập nhật chế độ điều phối Micro lớp học.`,
+          };
+          if (nextMic.masterMuteStudents && !prevMic.masterMuteStudents) {
+            nextMic.allowedStudentIds = [];
+          }
+          room.state.micGovernance = nextMic;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'mic:governance_updated',
+            payload: {
+              version: room.state.version,
+              micGovernance: room.state.micGovernance,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'mic:teacher_mute_all': {
+          if (conn.peer.role !== 'teacher') return;
+          if (room.emergencyTimer) {
+            clearTimeout(room.emergencyTimer);
+            room.emergencyTimer = undefined;
+          }
+          room.state.micGovernance = {
+            ...room.state.micGovernance,
+            masterMuteStudents: true,
+            allowedStudentIds: [],
+            emergencySpeaker: null,
+            lastEventNote: `Thầy ${conn.peer.displayName} đã tắt toàn bộ Micro học sinh để tập trung giảng bài.`,
+          };
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'mic:governance_updated',
+            payload: {
+              version: room.state.version,
+              micGovernance: room.state.micGovernance,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'mic:teacher_grant_student': {
+          if (conn.peer.role !== 'teacher') return;
+          const studentId = cleanText(msg.payload?.studentId, 48);
+          if (!studentId) return;
+          const sName = cleanText(msg.payload?.studentName, 80) || studentId;
+          const prevMic = room.state.micGovernance;
+          const allowed = prevMic.allowedStudentIds.includes(studentId)
+            ? prevMic.allowedStudentIds
+            : [...prevMic.allowedStudentIds, studentId];
+          room.state.micGovernance = {
+            ...prevMic,
+            allowedStudentIds: allowed,
+            handRaiseQueue: prevMic.handRaiseQueue.filter((h) => h.studentId !== studentId),
+            lastEventNote: `Thầy ${conn.peer.displayName} đã cấp quyền mở Micro cho ${sName}.`,
+          };
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'mic:governance_updated',
+            payload: {
+              version: room.state.version,
+              micGovernance: room.state.micGovernance,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'mic:teacher_revoke_student': {
+          if (conn.peer.role !== 'teacher') return;
+          const studentId = cleanText(msg.payload?.studentId, 48);
+          if (!studentId) return;
+          const prevMic = room.state.micGovernance;
+          const stoppingEmergency = prevMic.emergencySpeaker?.studentId === studentId;
+          if (stoppingEmergency && room.emergencyTimer) {
+            clearTimeout(room.emergencyTimer);
+            room.emergencyTimer = undefined;
+          }
+          room.state.micGovernance = {
+            ...prevMic,
+            allowedStudentIds: prevMic.allowedStudentIds.filter((id) => id !== studentId),
+            emergencySpeaker: stoppingEmergency ? null : prevMic.emergencySpeaker,
+            lastEventNote: `Thầy ${conn.peer.displayName} đã thu hồi Micro và tiếp tục bài giảng.`,
+          };
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'mic:governance_updated',
+            payload: {
+              version: room.state.version,
+              micGovernance: room.state.micGovernance,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'mic:teacher_reset_emergency': {
+          if (conn.peer.role !== 'teacher') return;
+          const studentId = cleanText(msg.payload?.studentId, 48);
+          if (!studentId) return;
+          const nextMap = { ...room.state.micGovernance.emergencyCooldownUntilByStudent };
+          delete nextMap[studentId];
+          room.state.micGovernance = {
+            ...room.state.micGovernance,
+            emergencyCooldownUntilByStudent: nextMap,
+            lastEventNote: `Thầy ${conn.peer.displayName} đã cấp lại quyền Mic ưu tiên khẩn cấp cho học sinh.`,
+          };
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'mic:governance_updated',
+            payload: {
+              version: room.state.version,
+              micGovernance: room.state.micGovernance,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'mic:student_raise_hand': {
+          if (conn.peer.role === 'parent') return;
+          const p = msg.payload;
+          const studentId = cleanText(p?.studentId, 48);
+          if (!studentId) return;
+          const prevMic = room.state.micGovernance;
+          if (prevMic.handRaiseQueue.some((h) => h.studentId === studentId)) return;
+          const entry = {
+            studentId,
+            studentName: cleanText(p.studentName, 80) || conn.peer.displayName,
+            grade: cleanText(p.grade, 24) || 'Học sinh',
+            boardId: cleanText(p.boardId, 24) || 'board-1',
+            raisedAtMs: Date.now(),
+            reason: cleanText(p.reason, 140) || undefined,
+          };
+          room.state.micGovernance = {
+            ...prevMic,
+            handRaiseQueue: [...prevMic.handRaiseQueue.slice(-19), entry],
+            lastEventNote: `${entry.studentName} vừa giơ tay xin phát biểu — chờ Thầy duyệt.`,
+          };
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'mic:governance_updated',
+            payload: {
+              version: room.state.version,
+              micGovernance: room.state.micGovernance,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'mic:student_lower_hand': {
+          if (conn.peer.role === 'parent') return;
+          const studentId = cleanText(msg.payload?.studentId, 48);
+          if (!studentId) return;
+          room.state.micGovernance = {
+            ...room.state.micGovernance,
+            handRaiseQueue: room.state.micGovernance.handRaiseQueue.filter(
+              (h) => h.studentId !== studentId
+            ),
+          };
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'mic:governance_updated',
+            payload: {
+              version: room.state.version,
+              micGovernance: room.state.micGovernance,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'mic:student_trigger_emergency': {
+          if (conn.peer.role === 'parent') return;
+          const p = msg.payload;
+          const studentId = cleanText(p?.studentId, 48);
+          if (!studentId) return;
+          const prevMic = room.state.micGovernance;
+          const nowMs = Date.now();
+
+          if (!prevMic.emergencyEnabled) {
+            ws.send(
+              JSON.stringify({
+                type: 'error',
+                payload: {
+                  message:
+                    'Chức năng Mic ưu tiên khẩn cấp đang tạm tắt theo cấu hình buổi học. Hãy bấm Giơ tay nhé!',
+                },
+              } satisfies ServerWsEvent)
+            );
+            return;
+          }
+
+          if (prevMic.emergencySpeaker && prevMic.emergencySpeaker.expiresAtMs > nowMs) {
+            ws.send(
+              JSON.stringify({
+                type: 'error',
+                payload: {
+                  message: `Bạn ${prevMic.emergencySpeaker.studentName} đang dùng Mic ưu tiên khẩn cấp. Vui lòng đợi vài giây!`,
+                },
+              } satisfies ServerWsEvent)
+            );
+            return;
+          }
+
+          const cooldownUntil = prevMic.emergencyCooldownUntilByStudent[studentId] || 0;
+          if (cooldownUntil > nowMs) {
+            const remainSec = Math.ceil((cooldownUntil - nowMs) / 1000);
+            const msgText =
+              cooldownUntil >= 8_000_000_000_000
+                ? 'Em đã dùng lượt Mic ưu tiên khẩn cấp. Vui lòng Giơ tay hoặc chờ Thầy mở khóa lượt 2.'
+                : `Quyền Mic khẩn cấp đang hồi lại (còn ${Math.floor(remainSec / 60)} phút ${remainSec % 60} giây) hoặc chờ Thầy cho phép lượt 2.`;
+            ws.send(
+              JSON.stringify({
+                type: 'error',
+                payload: { message: msgText },
+              } satisfies ServerWsEvent)
+            );
+            return;
+          }
+
+          const durationSec = Math.max(10, Math.min(90, prevMic.emergencyMaxDurationSec || 20));
+          const expiresAtMs = nowMs + durationSec * 1000;
+          const nextCooldownUntil =
+            prevMic.emergencyCooldownMinutes > 0
+              ? nowMs + prevMic.emergencyCooldownMinutes * 60_000
+              : 9_000_000_000_000; // Manual teacher reset only
+
+          const sName = cleanText(p.studentName, 80) || conn.peer.displayName;
+          const sGrade = cleanText(p.grade, 24) || 'Học sinh';
+          const reason = cleanText(p.reason, 120) || 'Cần hỏi gấp phần bài đang giảng';
+
+          room.state.micGovernance = {
+            ...prevMic,
+            emergencySpeaker: {
+              studentId,
+              studentName: sName,
+              grade: sGrade,
+              startedAtMs: nowMs,
+              expiresAtMs,
+              reason,
+            },
+            emergencyCooldownUntilByStudent: {
+              ...prevMic.emergencyCooldownUntilByStudent,
+              [studentId]: nextCooldownUntil,
+            },
+            lastEventNote: `KHẨN CẤP (${durationSec}s): ${sName} (${sGrade}) đang dùng lượt Mic ưu tiên — "${reason}".`,
+          };
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'mic:governance_updated',
+            payload: {
+              version: room.state.version,
+              micGovernance: room.state.micGovernance,
+              updatedAt: nowIso,
+            },
+          });
+
+          if (room.emergencyTimer) clearTimeout(room.emergencyTimer);
+          room.emergencyTimer = setTimeout(() => {
+            if (room.state.micGovernance.emergencySpeaker?.studentId === studentId) {
+              const endIso = new Date().toISOString();
+              room.state.micGovernance = {
+                ...room.state.micGovernance,
+                emergencySpeaker: null,
+                lastEventNote: `Hết ${durationSec}s Mic ưu tiên của ${sName} — Quyền điều phối đã tự động trả về Thầy.`,
+              };
+              room.state.version += 1;
+              room.state.updatedAt = endIso;
+              broadcastToRoom(room, {
+                type: 'mic:governance_updated',
+                payload: {
+                  version: room.state.version,
+                  micGovernance: room.state.micGovernance,
+                  updatedAt: endIso,
+                },
+              });
+            }
+          }, durationSec * 1000 + 250);
           break;
         }
       }

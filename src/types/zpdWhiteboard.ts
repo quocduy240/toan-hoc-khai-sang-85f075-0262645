@@ -4,6 +4,7 @@ export type ClassroomRole = 'teacher' | 'student' | 'parent' | 'principal';
 
 export type WhiteboardTool =
   | 'pen'
+  | 'smart_pen'
   | 'highlighter'
   | 'line'
   | 'arrow'
@@ -11,6 +12,7 @@ export type WhiteboardTool =
   | 'circle'
   | 'triangle'
   | 'angle'
+  | 'mindmap'
   | 'eraser';
 
 export type WhiteboardGridStyle = 'dots' | 'grid' | 'axes' | 'blank';
@@ -37,9 +39,21 @@ export interface WhiteboardNote {
   x: number; // Normalized 0..1
   y: number; // Normalized 0..1
   text: string;
+  isFormula?: boolean;
   color: string;
   fontSize?: number;
   authorRole: 'teacher' | 'student';
+  authorName: string;
+  createdAt: number;
+}
+
+export interface WhiteboardMindmapNode {
+  id: string;
+  parentId: string | null;
+  x: number; // Normalized 0..1
+  y: number; // Normalized 0..1
+  label: string;
+  color: string;
   authorName: string;
   createdAt: number;
 }
@@ -48,17 +62,21 @@ export interface WhiteboardPage {
   id: string;
   title: string;
   backgroundImageUrl?: string;
+  driveSourceUrl?: string;
   gridStyle: WhiteboardGridStyle;
   strokes: WhiteboardStroke[];
   notes: WhiteboardNote[];
+  mindmapNodes?: WhiteboardMindmapNode[];
 }
 
 export interface BoardWhiteboardData {
   strokes: WhiteboardStroke[];
   notes: WhiteboardNote[];
+  mindmapNodes?: WhiteboardMindmapNode[];
   activePageIndex?: number;
   gridStyle?: WhiteboardGridStyle;
   backgroundImageUrl?: string;
+  driveSourceUrl?: string;
   pages?: WhiteboardPage[];
 }
 
@@ -172,6 +190,48 @@ export interface CalcMirrorKeystroke {
   timestampMs: number;
 }
 
+export interface HandRaiseEntry {
+  studentId: string;
+  studentName: string;
+  grade: string;
+  boardId: string;
+  raisedAtMs: number;
+  reason?: string;
+}
+
+export interface ActiveEmergencySpeaker {
+  studentId: string;
+  studentName: string;
+  grade: string;
+  startedAtMs: number;
+  expiresAtMs: number;
+  reason?: string;
+}
+
+export interface MicGovernanceState {
+  masterMuteStudents: boolean;
+  allowedStudentIds: string[];
+  handRaiseQueue: HandRaiseEntry[];
+  emergencySpeaker: ActiveEmergencySpeaker | null;
+  emergencyCooldownUntilByStudent: Record<string, number>;
+  emergencyCooldownMinutes: number; // 0 = chỉ mở lại khi Giáo viên cấp phép
+  emergencyMaxDurationSec: number; // Mặc định 20s tự trả mic về Thầy
+  emergencyEnabled: boolean;
+  lastEventNote: string;
+}
+
+export const DEFAULT_MIC_GOVERNANCE: MicGovernanceState = {
+  masterMuteStudents: true,
+  allowedStudentIds: [],
+  handRaiseQueue: [],
+  emergencySpeaker: null,
+  emergencyCooldownUntilByStudent: {},
+  emergencyCooldownMinutes: 5,
+  emergencyMaxDurationSec: 20,
+  emergencyEnabled: true,
+  lastEventNote: 'Chế độ Trật tự: Học sinh giơ tay chờ Thầy cấp Mic (có 1 lượt Mic khẩn cấp).',
+};
+
 export interface SharedClassroomState {
   roomId: string;
   version: number;
@@ -187,6 +247,7 @@ export interface SharedClassroomState {
   boardWhiteboards: Record<string, BoardWhiteboardData>;
   students: ZpdClassroomStudent[];
   liveBroadcast: TeacherLiveBroadcastState;
+  micGovernance: MicGovernanceState;
   mediaQuestions: MediaQuestionItem[];
   classRequests: ClassEnrollmentRequest[];
   parentReports: Record<string, StudentSessionReport>;
@@ -494,6 +555,66 @@ export type ClientWsEvent =
   | {
       type: 'calc:keystroke';
       payload: Omit<CalcMirrorKeystroke, 'teacherName' | 'timestampMs'>;
+    }
+  | {
+      type: 'mic:teacher_set_policy';
+      payload: Partial<
+        Pick<
+          MicGovernanceState,
+          | 'masterMuteStudents'
+          | 'emergencyCooldownMinutes'
+          | 'emergencyMaxDurationSec'
+          | 'emergencyEnabled'
+        >
+      >;
+    }
+  | {
+      type: 'mic:teacher_mute_all';
+      payload?: Record<string, never>;
+    }
+  | {
+      type: 'mic:teacher_grant_student';
+      payload: {
+        studentId: string;
+        studentName?: string;
+      };
+    }
+  | {
+      type: 'mic:teacher_revoke_student';
+      payload: {
+        studentId: string;
+      };
+    }
+  | {
+      type: 'mic:teacher_reset_emergency';
+      payload: {
+        studentId: string;
+      };
+    }
+  | {
+      type: 'mic:student_raise_hand';
+      payload: {
+        studentId: string;
+        studentName: string;
+        grade: string;
+        boardId: string;
+        reason?: string;
+      };
+    }
+  | {
+      type: 'mic:student_lower_hand';
+      payload: {
+        studentId: string;
+      };
+    }
+  | {
+      type: 'mic:student_trigger_emergency';
+      payload: {
+        studentId: string;
+        studentName: string;
+        grade: string;
+        reason?: string;
+      };
     };
 
 export type ServerWsEvent =
@@ -625,6 +746,14 @@ export type ServerWsEvent =
   | {
       type: 'calc:keystroke';
       payload: CalcMirrorKeystroke;
+    }
+  | {
+      type: 'mic:governance_updated';
+      payload: {
+        version: number;
+        micGovernance: MicGovernanceState;
+        updatedAt: string;
+      };
     }
   | {
       type: 'error';

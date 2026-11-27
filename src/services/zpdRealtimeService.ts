@@ -7,6 +7,7 @@ import {
 } from '../data/zpdClassroomData';
 import {
   DEFAULT_LIVE_BROADCAST,
+  DEFAULT_MIC_GOVERNANCE,
   DEFAULT_ZPD_DISTRIBUTION,
   INITIAL_CLASS_REQUESTS,
   INITIAL_MEDIA_QUESTIONS,
@@ -51,6 +52,12 @@ export function createDefaultSharedClassroomState(roomId = 'tks-zpd-room-1'): Sh
     boardWhiteboards: createEmptyWhiteboards(),
     students: initialStudents,
     liveBroadcast: { ...DEFAULT_LIVE_BROADCAST },
+    micGovernance: {
+      ...DEFAULT_MIC_GOVERNANCE,
+      allowedStudentIds: [],
+      handRaiseQueue: [],
+      emergencyCooldownUntilByStudent: {},
+    },
     mediaQuestions: INITIAL_MEDIA_QUESTIONS.map((q) => ({ ...q })),
     classRequests: INITIAL_CLASS_REQUESTS.map((r) => ({ ...r })),
     parentReports: createInitialParentReports(initialStudents),
@@ -95,6 +102,14 @@ export function applyServerWsEvent(
         ...prev,
         version: event.payload.version,
         liveBroadcast: event.payload.liveBroadcast,
+        updatedAt: event.payload.updatedAt,
+      };
+
+    case 'mic:governance_updated':
+      return {
+        ...prev,
+        version: event.payload.version,
+        micGovernance: event.payload.micGovernance,
         updatedAt: event.payload.updatedAt,
       };
 

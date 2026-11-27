@@ -461,6 +461,87 @@ export const FRONTEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
     ],
     quickAction: { label: 'Mở Kho Video Buổi Học', actionId: 'open_recordings' },
   },
+  {
+    id: 'fe-smart-board-tools-drive-mic',
+    surface: 'frontend',
+    contextKey: 'zpd',
+    roleTier: 'all',
+    roleLabel: 'Giáo viên · Học sinh · Phụ huynh',
+    numberLabel: '07',
+    title: 'Bảng Toán Thông Minh (Đơn giản / Nâng cao), Máy Tính Kéo Thả, Google Drive & Quản Trị Micro',
+    subtitle:
+      'Gọi máy tính GD&ĐT ngay trên bảng và thu gọn góc không mất phép tính, gõ công thức LaTeX, nắn hình AI, Sơ đồ tư duy, chia sẻ Google Drive cá nhân và cơ chế Mic ưu tiên khẩn cấp.',
+    readTimeLabel: '5 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Thao tác nhanh ngay trên Bảng cá nhân trong 30 giây',
+        durationLabel: '30 giây',
+        steps: [
+          'Nhấn nút "Máy tính GD&ĐT" màu vàng ngay trên thanh đầu mỗi bảng (của Thầy hoặc của Trò). Cầm thanh tiêu đề để kéo máy tính tới vị trí thoáng, hoặc bấm "Thu gọn góc" để xem đề bài rồi mở lại bấm tiếp mà không mất biến nhớ Ans hay lịch sử.',
+          'Bấm "T Gõ chữ & Công thức", chọn nhanh các ký hiệu Toán học (phân số, căn bậc, tích phân, giới hạn, hệ phương trình, góc, vectơ...) và xem trước KaTeX sắc nét trước khi dán lên bảng.',
+          'Bấm nút "Google Drive" trên bảng để chọn trực tiếp ảnh chụp bài làm, PDF hoặc Google Docs/Slides từ Google Drive cá nhân của bạn lên bảng (hoặc dán link chia sẻ) để thầy trò trao đổi trực quan.',
+          'Khi muốn phát biểu, học sinh nhấn "Giơ tay xin Mic" để xếp hàng chờ Thầy cấp phép. Nếu gặp tình huống thật sự khẩn cấp, nhấn "Nói ưu tiên khẩn cấp (1 lần)" để mở mic tức thì trong 20 giây rồi tự trả mic về Thầy.',
+        ],
+        keyTerms: [
+          'Máy tính GD&ĐT kéo thả và thu gọn góc',
+          'Gõ chữ kèm công thức LaTeX trực quan',
+          'Chia sẻ Google Drive cá nhân lên bảng',
+          'Giơ tay xếp hàng và Nói ưu tiên khẩn cấp 1 lần',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Chế độ Đơn giản vs Nâng cao & Kỷ luật Micro',
+        whyItWorks:
+          'Giao diện bảng tách rõ 2 nấc "Đơn giản" (ít xao nhãng cho học sinh nhỏ tuổi hoặc lúc ghi nhanh) và "Nâng cao" (mở khóa trọn bộ công cụ hình học, sơ đồ tư duy và AI nhận dạng chữ viết tay) để phù hợp mọi vùng ZPD từ lớp 5 đến lớp 12.',
+        multidimensionalInsights: [
+          'Bộ công cụ Toán Nâng cao: Dùng "Nắn hình AI" để vẽ phác tay thành đường thẳng/đường tròn/tam giác chuẩn; bật "Thước kẻ cm" và "Thước đo góc 180°" có thể kéo xoay trực tiếp trên hình; chèn "Bảng biến thiên" và "Trục số xét dấu" chỉ với 1 chạm.',
+          'Sơ đồ tư duy Toán (Quick Mindmap) & AI Nét vẽ → LaTeX: Tạo nhanh các nhánh tư duy chứng minh hình học hoặc bấm "Nét vẽ → LaTeX (AI)" để chuyển ngay chữ viết tay trên bảng thành công thức chuẩn mực.',
+          'Cơ chế Cooldown chống lạm dụng Mic khẩn cấp: Sau 1 lần giành mic ưu tiên, máy chủ tự khóa quyền này trong 5–10 phút (chống tải lại trang F5 để lách luật) trừ khi Giáo viên chủ động bấm mở khóa lượt 2 ngay trên bảng điều khiển.',
+        ],
+        keyTerms: [
+          'Chế độ Đơn giản và Nâng cao',
+          'Nắn hình AI và Thước đo góc 180°',
+          'Sơ đồ tư duy Toán và AI Nét vẽ sang LaTeX',
+          'Thời gian chờ Cooldown Mic ưu tiên tại máy chủ',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Kết hợp đa công cụ để giải thích sắc sảo & giữ nhịp lớp',
+        advancedScenarios: [
+          'Học sinh chụp ảnh bài làm trên vở lưu trong Google Drive, đẩy thẳng lên bảng cá nhân, bấm mở Máy tính GD&ĐT thu gọn góc để bấm kiểm tra lại nghiệm rồi giơ tay mời Thầy chấm trực tiếp.',
+          'Giáo viên giữ quyền điều phối Micro tối cao: vừa xem hàng đợi giơ tay theo thứ tự trước-sau, vừa linh hoạt thay đổi thời gian hồi quyền Mic ưu tiên (Chỉ GV mở lại / 5 phút / 10 phút) ngay trong lớp học.',
+        ],
+        proTips: [
+          'Sau khi bấm "Nét vẽ → LaTeX (AI)", bạn có thể chọn "Dán công thức & Dọn nét viết tay" để bảng luôn sạch đẹp như sách giáo khoa.',
+          'Quyền đọc Google Drive chỉ giữ tạm trong bộ nhớ phiên học hiện tại và tự xóa hoàn toàn khi bạn đăng xuất.',
+        ],
+        keyTerms: [
+          'Điều phối Micro tối cao của Giáo viên',
+          'Bảo mật phiên Google Drive trong bộ nhớ',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'fe-moet-calculator',
+        targetSurface: 'frontend',
+        label: 'Chuyên sâu Máy tính chuẩn Bộ GD&ĐT & Thị phạm phím',
+        connectionReason: 'Xem cách dùng đủ 4 dòng máy Casio, Vinacal, Flexio cùng phím nhớ A/B/C/X.',
+      },
+      {
+        targetChapterId: 'be-admin-tier',
+        targetSurface: 'backend',
+        label: 'Đồng bộ chính sách Bảng vẽ, Google Drive & Micro từ Backend',
+        connectionReason: 'Admin và SuperAdmin cấu hình mặc định chế độ bảng, bật/tắt Drive, AI OCR và Cooldown Mic.',
+      },
+    ],
+    masteryChecklist: [
+      'Thử mở Máy tính GD&ĐT ngay trên thanh bảng, kéo sang góc trái rồi bấm Thu gọn góc',
+      'Thử chuyển sang chế độ Nâng cao để mở Thước kẻ cm, Bảng biến thiên và Sơ đồ tư duy',
+      'Thử gõ công thức toán với thanh ký hiệu nhanh và kiểm tra nút Giơ tay / Nói ưu tiên',
+    ],
+    quickAction: { label: 'Trải nghiệm ngay trong Lớp #zpd', actionId: 'open_zpd' },
+  },
 ];
 
 export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
@@ -482,7 +563,7 @@ export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
         steps: [
           'Mục Quản trị & Phân quyền: Cấp hoặc thu hồi vai trò Admin, Giáo viên, Phụ huynh, Học sinh và theo dõi Nhật ký kiểm toán (Audit Log).',
           'Mục Kênh YouTube & AI Agent: Chỉ định đường dẫn kênh YouTube lưu kho bài giảng, cấu hình email nhận báo cáo và ngưỡng điểm AI tự duyệt.',
-          'Mục Máy tính GD&ĐT · Bảo mật · MXH: Khóa chế độ phòng thi khi có kỳ kiểm tra lớn, duyệt chính sách chống chia sẻ tài khoản và cài đặt Hashtag lan tỏa.',
+          'Mục Máy tính GD&ĐT · Bảo mật · MXH · Bảng & Micro: Khóa chế độ phòng thi, cấu hình chế độ Bảng vẽ mặc định (Đơn giản/Nâng cao), bật/tắt Google Drive cá nhân, AI Nét vẽ → LaTeX và thời gian hồi quyền Mic ưu tiên khẩn cấp (5–10 phút hoặc chỉ GV mở lại).',
           'Mục Hộp thư Đề xuất .md AI Studio: Đọc ý kiến gốc song song bản đặc tả .md do AI dịch, bấm Đã tiếp nhận / Đã nâng cấp hoặc ghi rõ lý do Chưa thực hiện, rồi sao chép .md đưa vào AI Studio nâng cấp.',
         ],
         keyTerms: [
@@ -561,7 +642,7 @@ export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
         steps: [
           'Vào mục DS GV · HS · Phụ huynh để thêm/sửa hồ sơ Học sinh, Phụ huynh (Cha & Mẹ liên kết 1-nhiều với con), Giáo viên, Nhóm học ZPD và Lịch học.',
           'Sử dụng thanh lọc đa chiều (theo trạng thái học phí, khối lớp, mức ZPD, khóa thiết bị) và bấm Xuất CSV khi cần đối chiếu kế toán hoặc báo cáo Ban giám hiệu.',
-          'Vào mục Máy tính GD&ĐT · Bảo mật · MXH để bật/tắt dòng máy tính được phép dùng trên Frontend/Phòng thi hoặc thêm mẫu mới theo công văn Bộ GD&ĐT.',
+          'Vào mục Máy tính GD&ĐT · Bảo mật · MXH: Bật/tắt dòng máy tính được phép dùng trên Frontend/Phòng thi, đồng thời đồng bộ Mục 4 (Điều phối Bảng vẽ Toán, Google Drive cá nhân & Chính sách Micro chủ động) trực tiếp tới các phòng học #zpd đang diễn ra.',
           'Nếu thấy thao tác nào còn chậm hoặc thiếu trường dữ liệu, bấm ngay nút Đề xuất nâng cấp mục này ở góc trên để gửi yêu cầu tự động dịch sang .md cho SuperAdmin.',
         ],
         keyTerms: [
@@ -636,7 +717,7 @@ export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
         durationLabel: '45 giây',
         steps: [
           'Trước giờ dạy: Chuẩn bị tài liệu chuẩn trong Thư viện, gắn đúng vùng ZPD và bật/tắt quyền Cho phép MXH tùy loại tài liệu.',
-          'Trong giờ dạy (#zpd): Mở công tắc Thị phạm phím Máy tính khi hướng dẫn thao tác Casio/Vinacal, quản lý mic linh hoạt và khen thưởng biểu cảm cho học sinh.',
+          'Trong giờ dạy (#zpd): Dùng quyền Quản trị Micro tối cao (cấp/thu hồi mic theo hàng đợi giơ tay, chỉnh thời gian hồi Mic ưu tiên hoặc mở khóa lượt 2 cho học sinh), bật chế độ Bảng vẽ Nâng cao (Nắn hình AI, Thước, Bảng biến thiên, Sơ đồ tư duy) và mở Máy tính GD&ĐT kéo thả ngay trên bảng.',
           'Sau giờ dạy: Kiểm tra Timeline video AI tạo tự động, trả lời các câu hỏi cần chuyển lên Tầng 2/Tầng 3 và gửi Đề xuất cải tiến công cụ giảng dạy khi phát hiện nhu cầu thực tế.',
         ],
         keyTerms: [

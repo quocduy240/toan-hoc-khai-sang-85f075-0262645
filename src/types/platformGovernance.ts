@@ -51,12 +51,25 @@ export interface SocialSharePolicy {
   centerShareTagline: string;
 }
 
+export interface ClassroomControlPolicy {
+  defaultWhiteboardMode: 'simple' | 'advanced';
+  allowPersonalGoogleDrive: boolean;
+  allowAiHandwritingToLatex: boolean;
+  calculatorDefaultDockCorner: 'bottom-right' | 'bottom-left';
+  masterMuteStudentsByDefault: boolean;
+  emergencyMicEnabled: boolean;
+  emergencyMicCooldownMinutes: number; // 0 = chỉ mở lượt tiếp khi Giáo viên cho phép; mặc định 5 phút (hoặc 10 phút)
+  emergencyMicMaxDurationSec: number; // Mặc định 20 giây tự trả mic về Thầy
+  allowTeacherOverrideMicPolicy: boolean;
+}
+
 export interface PlatformGovernanceConfig {
   moetRegulationRef: string;
   examModeLockEnabled: boolean;
   calculators: MoetCalculatorModel[];
   securityPolicy: ClassroomSecurityPolicy;
   socialSharePolicy: SocialSharePolicy;
+  classroomControlPolicy: ClassroomControlPolicy;
   updatedAt: string;
 }
 
@@ -247,6 +260,17 @@ export function createInitialPlatformGovernanceConfig(): PlatformGovernanceConfi
       defaultHashtags: ['#ToanHocKhaiSang', '#TuDuyZPD', '#HocToanBanChat', '#ToanKhaiSangApp'],
       referralUtmSource: 'tks_community_share',
       centerShareTagline: 'Hiểu bản chất Toán học · Không học vẹt · Đồng hành cùng Vygotsky ZPD',
+    },
+    classroomControlPolicy: {
+      defaultWhiteboardMode: 'simple',
+      allowPersonalGoogleDrive: true,
+      allowAiHandwritingToLatex: true,
+      calculatorDefaultDockCorner: 'bottom-right',
+      masterMuteStudentsByDefault: true,
+      emergencyMicEnabled: true,
+      emergencyMicCooldownMinutes: 5,
+      emergencyMicMaxDurationSec: 20,
+      allowTeacherOverrideMicPolicy: true,
     },
     updatedAt: now,
   };

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Eye,
   Loader2,
+  Mic,
   Plus,
   RefreshCw,
   Save,
@@ -702,6 +703,218 @@ export const AdminPlatformGovernancePanel: React.FC = () => {
               }
               className="w-full px-3 py-2 border border-slate-300 rounded-lg"
             />
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 4: SYNCHRONIZED CLASSROOM WHITEBOARD, PERSONAL DRIVE & ACTIVE MIC GOVERNANCE */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div className="flex items-center gap-2">
+            <Mic className="w-5 h-5 text-[#0F2D52]" />
+            <h3 className="font-display text-base font-bold text-[#0F2D52]">
+              4. Đồng bộ Bảng vẽ Toán, Google Drive cá nhân &amp; Quản trị Micro Chủ động (Ưu tiên Khẩn cấp)
+            </h3>
+          </div>
+          <span className="text-[11px] font-semibold text-emerald-800">
+            Đồng bộ tức thì tới tất cả lớp học #zpd đang mở
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          {/* Whiteboard Default Mode */}
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+            <label className="font-bold text-slate-700 block">
+              Chế độ công cụ Bảng vẽ Toán mặc định
+            </label>
+            <select
+              value={config.classroomControlPolicy.defaultWhiteboardMode}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  classroomControlPolicy: {
+                    ...config.classroomControlPolicy,
+                    defaultWhiteboardMode: e.target.value === 'advanced' ? 'advanced' : 'simple',
+                  },
+                })
+              }
+              className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white font-semibold"
+            >
+              <option value="simple">Đơn giản (Gọn nhẹ, ít xao nhãng — HS tự bật Nâng cao khi cần)</option>
+              <option value="advanced">Nâng cao (Hiện sẵn Nắn hình AI, Thước, Mindmap, Bảng biến thiên)</option>
+            </select>
+          </div>
+
+          {/* Calculator Dock Corner */}
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+            <label className="font-bold text-slate-700 block">
+              Góc thu gọn mặc định của Máy tính GD&amp;ĐT
+            </label>
+            <select
+              value={config.classroomControlPolicy.calculatorDefaultDockCorner}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  classroomControlPolicy: {
+                    ...config.classroomControlPolicy,
+                    calculatorDefaultDockCorner:
+                      e.target.value === 'bottom-left' ? 'bottom-left' : 'bottom-right',
+                  },
+                })
+              }
+              className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white font-semibold"
+            >
+              <option value="bottom-right">Góc dưới bên phải (Khuyên dùng)</option>
+              <option value="bottom-left">Góc dưới bên trái</option>
+            </select>
+          </div>
+
+          {/* Drive & AI OCR toggles */}
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+            <p className="font-bold text-slate-700">Tiện ích mở rộng trên Bảng cá nhân</p>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.classroomControlPolicy.allowPersonalGoogleDrive}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    classroomControlPolicy: {
+                      ...config.classroomControlPolicy,
+                      allowPersonalGoogleDrive: e.target.checked,
+                    },
+                  })
+                }
+              />
+              <span>Cho phép Thầy &amp; Trò chọn ảnh/PDF từ Google Drive cá nhân</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.classroomControlPolicy.allowAiHandwritingToLatex}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    classroomControlPolicy: {
+                      ...config.classroomControlPolicy,
+                      allowAiHandwritingToLatex: e.target.checked,
+                    },
+                  })
+                }
+              />
+              <span>Bật nút AI chuyển Nét vẽ tay → Công thức LaTeX chuẩn</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Active Mic Governance Controls */}
+        <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3 text-xs">
+          <p className="font-bold text-[#0F2D52]">
+            Chính sách Quản trị Micro Chủ động (Giáo viên nắm quyền tối cao · Giành mic khẩn cấp 1 lần)
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 block">
+                Thời gian chờ hồi quyền &quot;Nói ưu tiên khẩn cấp&quot; (Cooldown)
+              </label>
+              <select
+                value={config.classroomControlPolicy.emergencyMicCooldownMinutes}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    classroomControlPolicy: {
+                      ...config.classroomControlPolicy,
+                      emergencyMicCooldownMinutes: Number(e.target.value),
+                    },
+                  })
+                }
+                className="w-full px-2.5 py-2 border border-amber-300 rounded-lg bg-white font-semibold"
+              >
+                <option value={0}>Chỉ Giáo viên bấm mở lại mới có lượt 2</option>
+                <option value={3}>3 phút tự hồi quyền</option>
+                <option value={5}>5 phút tự hồi quyền (Khuyên dùng)</option>
+                <option value={10}>10 phút tự hồi quyền</option>
+                <option value={15}>15 phút tự hồi quyền</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 block">
+                Thời lượng tối đa mỗi lần nói ưu tiên khẩn cấp
+              </label>
+              <select
+                value={config.classroomControlPolicy.emergencyMicMaxDurationSec}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    classroomControlPolicy: {
+                      ...config.classroomControlPolicy,
+                      emergencyMicMaxDurationSec: Number(e.target.value),
+                    },
+                  })
+                }
+                className="w-full px-2.5 py-2 border border-amber-300 rounded-lg bg-white font-semibold"
+              >
+                <option value={15}>15 giây (Tự trả mic về Thầy)</option>
+                <option value={20}>20 giây (Khuyên dùng · Tự trả mic)</option>
+                <option value={30}>30 giây (Tự trả mic về Thầy)</option>
+                <option value={45}>45 giây (Tự trả mic về Thầy)</option>
+              </select>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={config.classroomControlPolicy.masterMuteStudentsByDefault}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      classroomControlPolicy: {
+                        ...config.classroomControlPolicy,
+                        masterMuteStudentsByDefault: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                <span>Khóa Mic học sinh mặc định (Giơ tay chờ Thầy cấp)</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={config.classroomControlPolicy.emergencyMicEnabled}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      classroomControlPolicy: {
+                        ...config.classroomControlPolicy,
+                        emergencyMicEnabled: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                <span>Cho phép nút &quot;Nói ưu tiên khẩn cấp (1 lần)&quot;</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={config.classroomControlPolicy.allowTeacherOverrideMicPolicy}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      classroomControlPolicy: {
+                        ...config.classroomControlPolicy,
+                        allowTeacherOverrideMicPolicy: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                <span>Cho phép Giáo viên tùy chỉnh thời gian hồi ngay trong lớp</span>
+              </label>
+            </div>
           </div>
         </div>
       </section>

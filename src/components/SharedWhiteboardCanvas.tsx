@@ -23,18 +23,51 @@ import {
   Download,
   Camera,
   Loader2,
+  Calculator,
+  Sparkles,
+  Wand2,
+  Network,
+  Ruler,
+  TableProperties,
+  GitCommitHorizontal,
+  CloudUpload,
+  ExternalLink,
+  RotateCw,
+  RotateCcw,
+  X,
+  Sigma,
+  Check,
+  Move,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type {
   BoardWhiteboardData,
   WhiteboardGridStyle,
+  WhiteboardMindmapNode,
   WhiteboardNote,
   WhiteboardPage,
   WhiteboardPoint,
   WhiteboardStroke,
   WhiteboardTool,
 } from '../types/zpdWhiteboard';
+import {
+  beautifyFreehandMathStroke,
+  createSignNumberLineTemplate,
+  createVariationTableTemplate,
+} from '../utils/mathShapeBeautifier';
+import {
+  MATH_FORMULA_SNIPPETS,
+  MathFormulaNoteRenderer,
+} from './MathFormulaNoteRenderer';
+import {
+  connectPersonalGoogleDrive,
+  downloadPickedDriveFileAsBlob,
+  getCachedDriveAccessToken,
+  getCachedDriveUserEmail,
+  openPersonalGoogleDrivePicker,
+  parseGoogleDriveShareLink,
+} from '../services/googleDriveBoardService';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -48,6 +81,10 @@ interface SharedWhiteboardCanvasProps {
   authorName: string;
   height?: number;
   compact?: boolean;
+  defaultToolMode?: 'simple' | 'advanced';
+  allowPersonalGoogleDrive?: boolean;
+  allowAiHandwritingToLatex?: boolean;
+  onOpenCalculator?: (boardId: string) => void;
   onAddStroke: (boardId: string, stroke: WhiteboardStroke) => void;
   onAddNote: (boardId: string, note: WhiteboardNote) => void;
   onUndo: (boardId: string) => void;
@@ -75,7 +112,15 @@ function normalizePages(data: BoardWhiteboardData): {
 } {
   if (Array.isArray(data.pages) && data.pages.length > 0) {
     const idx = Math.max(0, Math.min(data.pages.length - 1, data.activePageIndex ?? 0));
-    return { pages: data.pages, activeIdx: idx };
+    return {
+      pages: data.pages.map((pg) => ({
+        ...pg,
+        strokes: Array.isArray(pg.strokes) ? pg.strokes : [],
+        notes: Array.isArray(pg.notes) ? pg.notes : [],
+        mindmapNodes: Array.isArray(pg.mindmapNodes) ? pg.mindmapNodes : [],
+      })),
+      activeIdx: idx,
+    };
   }
   return {
     pages: [
@@ -83,9 +128,11 @@ function normalizePages(data: BoardWhiteboardData): {
         id: 'pg-1',
         title: 'Trang 1 · Bảng chính',
         backgroundImageUrl: data.backgroundImageUrl,
+        driveSourceUrl: data.driveSourceUrl,
         gridStyle: data.gridStyle || 'dots',
         strokes: data.strokes || [],
         notes: data.notes || [],
+        mindmapNodes: data.mindmapNodes || [],
       },
     ],
     activeIdx: 0,
@@ -98,9 +145,11 @@ function packBoardData(pages: WhiteboardPage[], activeIdx: number): BoardWhitebo
   return {
     strokes: cur.strokes,
     notes: cur.notes,
+    mindmapNodes: cur.mindmapNodes || [],
     activePageIndex: safeIdx,
     gridStyle: cur.gridStyle,
     backgroundImageUrl: cur.backgroundImageUrl,
+    driveSourceUrl: cur.driveSourceUrl,
     pages,
   };
 }
@@ -190,6 +239,10 @@ export function SharedWhiteboardCanvas({
   authorName,
   height = 240,
   compact = false,
+  defaultToolMode = 'simple',
+  allowPersonalGoogleDrive = true,
+  allowAiHandwritingToLatex = true,
+  onOpenCalculator,
   onAddStroke,
   onAddNote,
   onUndo,
@@ -198,11 +251,15 @@ export function SharedWhiteboardCanvas({
   onExportSnapshotToReport,
 }: SharedWhiteboardCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const noteInputRef = useRef<HTMLInputElement | null>(null);
 
   const { pages, activeIdx } = useMemo(() => normalizePages(data), [data]);
   const activePage = pages[activeIdx];
+  const mindmapNodes = activePage.mindmapNodes || [];
 
+  const [toolMode, setToolMode] = useState<'simple' | 'advanced'>(defaultToolMode);
   const [tool, setTool] = useState<WhiteboardTool>('pen');
   const [color, setColor] = useState<string>('#0F2D52');
   const [strokeWidth, setStrokeWidth] = useState<number>(2.5);
@@ -211,24 +268,175 @@ export function SharedWhiteboardCanvas({
   const [cursorCoord, setCursorCoord] = useState<{ x: number; y: number } | null>(null);
   const [draftPoints, setDraftPoints] = useState<WhiteboardPoint[] | null>(null);
 
+  // Math Formula + Text Typing Mode
   const [noteMode, setNoteMode] = useState(false);
   const [noteText, setNoteText] = useState('');
-  const [noteFontSize, setNoteFontSize] = useState<number>(13);
+  const [noteFontSize, setNoteFontSize] = useState<number>(14);
+  const [noteIsFormula, setNoteIsFormula] = useState<boolean>(false);
+  const [showFormulaPalette, setShowFormulaPalette] = useState<boolean>(true);
 
+  // Media / Google Drive Personal Sharing state
   const [importingMedia, setImportingMedia] = useState(false);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [showDrivePanel, setShowDrivePanel] = useState(false);
+  const [driveLinkInput, setDriveLinkInput] = useState('');
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveEmail, setDriveEmail] = useState<string | null>(() => getCachedDriveUserEmail());
+
+  // AI Handwriting-to-LaTeX OCR state
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrDraft, setOcrDraft] = useState<{
+    mixedBoardNote: string;
+    latex: string;
+    confidence: string;
+    notesVi: string;
+  } | null>(null);
+
+  // Interactive Geometry Instruments (Ruler cm + Protractor 180°)
+  const [rulerState, setRulerState] = useState<{
+    visible: boolean;
+    x: number;
+    y: number;
+    angle: number;
+  }>({ visible: false, x: 18, y: 58, angle: 0 });
+  const [protractorState, setProtractorState] = useState<{
+    visible: boolean;
+    x: number;
+    y: number;
+    angle: number;
+  }>({ visible: false, x: 52, y: 45, angle: 0 });
+  const dragInstrumentRef = useRef<{
+    kind: 'ruler' | 'protractor';
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
+  // Mindmap node editing & dragging
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingNodeText, setEditingNodeText] = useState<string>('');
+  const dragMindmapRef = useRef<{
+    nodeId: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  // Sync defaultToolMode if Backend policy changes while mounted
+  useEffect(() => {
+    setToolMode(defaultToolMode);
+  }, [defaultToolMode]);
 
   // Clear stale notice automatically
   useEffect(() => {
     if (!mediaNotice) return;
-    const t = window.setTimeout(() => setMediaNotice(null), 4500);
+    const t = window.setTimeout(() => setMediaNotice(null), 5000);
     return () => window.clearTimeout(t);
   }, [mediaNotice]);
+
+  // Global pointer listeners for dragging Ruler / Protractor / Mindmap nodes
+  useEffect(() => {
+    function handleWindowMove(e: PointerEvent) {
+      const stage = stageRef.current;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      if (dragInstrumentRef.current) {
+        const d = dragInstrumentRef.current;
+        const dxPct = ((e.clientX - d.startClientX) / rect.width) * 100;
+        const dyPct = ((e.clientY - d.startClientY) / rect.height) * 100;
+        const nextX = Math.max(2, Math.min(88, d.startX + dxPct));
+        const nextY = Math.max(4, Math.min(88, d.startY + dyPct));
+        if (d.kind === 'ruler') {
+          setRulerState((prev) => ({ ...prev, x: nextX, y: nextY }));
+        } else {
+          setProtractorState((prev) => ({ ...prev, x: nextX, y: nextY }));
+        }
+        return;
+      }
+
+      if (dragMindmapRef.current && onReplaceBoard) {
+        const dm = dragMindmapRef.current;
+        const dxNorm = (e.clientX - dm.startClientX) / rect.width;
+        const dyNorm = (e.clientY - dm.startClientY) / rect.height;
+        const nx = Math.max(0.06, Math.min(0.94, Math.round((dm.origX + dxNorm) * 1000) / 1000));
+        const ny = Math.max(0.08, Math.min(0.92, Math.round((dm.origY + dyNorm) * 1000) / 1000));
+        const nextPages = pages.map((pg, idx) =>
+          idx === activeIdx
+            ? {
+                ...pg,
+                mindmapNodes: (pg.mindmapNodes || []).map((nd) =>
+                  nd.id === dm.nodeId ? { ...nd, x: nx, y: ny } : nd
+                ),
+              }
+            : pg
+        );
+        commitPages(nextPages, activeIdx);
+      }
+    }
+
+    function handleWindowUp() {
+      dragInstrumentRef.current = null;
+      dragMindmapRef.current = null;
+    }
+
+    window.addEventListener('pointermove', handleWindowMove);
+    window.addEventListener('pointerup', handleWindowUp);
+    return () => {
+      window.removeEventListener('pointermove', handleWindowMove);
+      window.removeEventListener('pointerup', handleWindowUp);
+    };
+  });
 
   function commitPages(nextPages: WhiteboardPage[], nextIdx: number) {
     const packed = packBoardData(nextPages, nextIdx);
     if (onReplaceBoard) {
       onReplaceBoard(boardId, packed);
+    }
+  }
+
+  function insertMathSnippet(snippet: string) {
+    setNoteText((prev) => {
+      const trimmed = prev.trim();
+      if (noteIsFormula) {
+        return prev ? `${prev} ${snippet}` : snippet;
+      }
+      // If user is writing mixed Vietnamese + LaTeX, wrap snippet nicely in $...$
+      const wrapped = `$${snippet}$`;
+      return trimmed ? `${prev} ${wrapped}` : wrapped;
+    });
+    window.setTimeout(() => noteInputRef.current?.focus(), 0);
+  }
+
+  function placeNoteAt(x: number, y: number, overrideText?: string, forceFormulaFlag?: boolean) {
+    const trimmed = (overrideText ?? noteText).trim();
+    if (!trimmed) return;
+    const newNote: WhiteboardNote = {
+      id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      x,
+      y,
+      text: trimmed,
+      isFormula: forceFormulaFlag ?? noteIsFormula,
+      color,
+      fontSize: noteFontSize,
+      authorRole,
+      authorName,
+      createdAt: Date.now(),
+    };
+    if (onReplaceBoard && (pages.length > 1 || activePage.backgroundImageUrl || mindmapNodes.length > 0)) {
+      const nextPages = pages.map((pg, idx) =>
+        idx === activeIdx ? { ...pg, notes: [...pg.notes.slice(-29), newNote] } : pg
+      );
+      commitPages(nextPages, activeIdx);
+    } else {
+      onAddNote(boardId, newNote);
+    }
+    if (overrideText === undefined) {
+      setNoteText('');
+      setNoteMode(false);
     }
   }
 
@@ -239,7 +447,14 @@ export function SharedWhiteboardCanvas({
     if (rect.width <= 0 || rect.height <= 0) return null;
     let x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     let y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-    if (snapToGrid && tool !== 'pen' && tool !== 'highlighter' && tool !== 'eraser') {
+    if (
+      snapToGrid &&
+      tool !== 'pen' &&
+      tool !== 'smart_pen' &&
+      tool !== 'highlighter' &&
+      tool !== 'eraser' &&
+      tool !== 'mindmap'
+    ) {
       x = Math.round(x / SNAP_STEP_X) * SNAP_STEP_X;
       y = Math.round(y / SNAP_STEP_Y) * SNAP_STEP_Y;
     }
@@ -249,36 +464,88 @@ export function SharedWhiteboardCanvas({
     };
   }
 
+  function handleAddMindmapNode(x: number, y: number, parentId?: string) {
+    if (!onReplaceBoard) return;
+    const existing = activePage.mindmapNodes || [];
+    if (existing.length >= 24) {
+      setMediaNotice('Đã đạt giới hạn tối đa 24 nút Sơ đồ tư duy trên trang này.');
+      return;
+    }
+    const newNode: WhiteboardMindmapNode = {
+      id: `mm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      parentId: parentId ?? null,
+      x: Math.max(0.08, Math.min(0.92, x)),
+      y: Math.max(0.1, Math.min(0.9, y)),
+      label: parentId ? 'Ý nhánh mới' : 'Chủ đề Toán học',
+      color,
+      authorName,
+      createdAt: Date.now(),
+    };
+    const nextPages = pages.map((pg, idx) =>
+      idx === activeIdx ? { ...pg, mindmapNodes: [...(pg.mindmapNodes || []), newNode] } : pg
+    );
+    commitPages(nextPages, activeIdx);
+    setEditingNodeId(newNode.id);
+    setEditingNodeText(newNode.label);
+  }
+
+  function handleSaveMindmapNodeText(nodeId: string) {
+    if (!onReplaceBoard) {
+      setEditingNodeId(null);
+      return;
+    }
+    const nextLabel = editingNodeText.trim() || 'Ý chính';
+    const nextPages = pages.map((pg, idx) =>
+      idx === activeIdx
+        ? {
+            ...pg,
+            mindmapNodes: (pg.mindmapNodes || []).map((nd) =>
+              nd.id === nodeId ? { ...nd, label: nextLabel } : nd
+            ),
+          }
+        : pg
+    );
+    commitPages(nextPages, activeIdx);
+    setEditingNodeId(null);
+  }
+
+  function handleDeleteMindmapNode(nodeId: string) {
+    if (!onReplaceBoard) return;
+    // Remove node and its recursive descendants
+    const toRemove = new Set<string>([nodeId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const nd of mindmapNodes) {
+        if (nd.parentId && toRemove.has(nd.parentId) && !toRemove.has(nd.id)) {
+          toRemove.add(nd.id);
+          changed = true;
+        }
+      }
+    }
+    const nextPages = pages.map((pg, idx) =>
+      idx === activeIdx
+        ? {
+            ...pg,
+            mindmapNodes: (pg.mindmapNodes || []).filter((nd) => !toRemove.has(nd.id)),
+          }
+        : pg
+    );
+    commitPages(nextPages, activeIdx);
+  }
+
   function handlePointerDown(e: React.PointerEvent<SVGSVGElement>) {
     if (!canDraw) return;
     const pt = getNormalizedPoint(e);
     if (!pt) return;
 
     if (noteMode) {
-      const trimmed = noteText.trim();
-      if (trimmed) {
-        const newNote: WhiteboardNote = {
-          id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          x: pt.x,
-          y: pt.y,
-          text: trimmed,
-          color,
-          fontSize: noteFontSize,
-          authorRole,
-          authorName,
-          createdAt: Date.now(),
-        };
-        if (onReplaceBoard && pages.length > 1) {
-          const nextPages = pages.map((pg, idx) =>
-            idx === activeIdx ? { ...pg, notes: [...pg.notes.slice(-29), newNote] } : pg
-          );
-          commitPages(nextPages, activeIdx);
-        } else {
-          onAddNote(boardId, newNote);
-        }
-        setNoteText('');
-        setNoteMode(false);
-      }
+      placeNoteAt(pt.x, pt.y);
+      return;
+    }
+
+    if (tool === 'mindmap') {
+      handleAddMindmapNode(pt.x, pt.y);
       return;
     }
 
@@ -346,20 +613,39 @@ export function SharedWhiteboardCanvas({
       setDraftPoints(null);
       return;
     }
+
+    let finalTool: WhiteboardTool = tool;
+    let finalPoints = draftPoints;
+
+    if (tool === 'smart_pen') {
+      const beautified = beautifyFreehandMathStroke(draftPoints);
+      finalTool = beautified.tool;
+      finalPoints = beautified.points;
+      if (beautified.recognizedLabel) {
+        setMediaNotice(beautified.recognizedLabel);
+      }
+    }
+
     const stroke: WhiteboardStroke = {
       id: `stk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      tool,
+      tool: finalTool,
       color,
-      width: tool === 'highlighter' ? Math.max(10, strokeWidth * 3.5) : strokeWidth,
-      dashed: dashed && tool !== 'highlighter',
-      points: draftPoints,
+      width: finalTool === 'highlighter' ? Math.max(10, strokeWidth * 3.5) : strokeWidth,
+      dashed: dashed && finalTool !== 'highlighter',
+      points: finalPoints,
       authorRole,
       authorName,
       createdAt: Date.now(),
     };
     setDraftPoints(null);
 
-    if (onReplaceBoard && (pages.length > 1 || activePage.backgroundImageUrl || activePage.gridStyle !== 'dots')) {
+    if (
+      onReplaceBoard &&
+      (pages.length > 1 ||
+        activePage.backgroundImageUrl ||
+        activePage.gridStyle !== 'dots' ||
+        mindmapNodes.length > 0)
+    ) {
       const nextPages = pages.map((pg, idx) =>
         idx === activeIdx ? { ...pg, strokes: [...pg.strokes.slice(-149), stroke] } : pg
       );
@@ -388,6 +674,7 @@ export function SharedWhiteboardCanvas({
       gridStyle: activePage.gridStyle || 'dots',
       strokes: [],
       notes: [],
+      mindmapNodes: [],
     };
     commitPages([...pages, newPage], pages.length);
   }
@@ -403,6 +690,9 @@ export function SharedWhiteboardCanvas({
         if (idx !== activeIdx) return pg;
         if (pg.strokes.length > 0) return { ...pg, strokes: pg.strokes.slice(0, -1) };
         if (pg.notes.length > 0) return { ...pg, notes: pg.notes.slice(0, -1) };
+        if ((pg.mindmapNodes || []).length > 0) {
+          return { ...pg, mindmapNodes: (pg.mindmapNodes || []).slice(0, -1) };
+        }
         return pg;
       });
       commitPages(nextPages, activeIdx);
@@ -414,11 +704,91 @@ export function SharedWhiteboardCanvas({
   function handleClearCurrent() {
     if (onReplaceBoard) {
       const nextPages = pages.map((pg, idx) =>
-        idx === activeIdx ? { ...pg, strokes: [], notes: [], backgroundImageUrl: undefined } : pg
+        idx === activeIdx
+          ? {
+              ...pg,
+              strokes: [],
+              notes: [],
+              mindmapNodes: [],
+              backgroundImageUrl: undefined,
+              driveSourceUrl: undefined,
+            }
+          : pg
       );
       commitPages(nextPages, activeIdx);
     } else {
       onClear(boardId);
+    }
+  }
+
+  function handleInsertTemplate(kind: 'variation_table' | 'sign_line') {
+    if (!onReplaceBoard) return;
+    const tpl =
+      kind === 'variation_table'
+        ? createVariationTableTemplate(authorRole, authorName)
+        : createSignNumberLineTemplate(authorRole, authorName);
+    const nextPages = pages.map((pg, idx) =>
+      idx === activeIdx
+        ? {
+            ...pg,
+            strokes: [...pg.strokes, ...tpl.strokes].slice(-150),
+            notes: [...pg.notes, ...tpl.notes].slice(-30),
+          }
+        : pg
+    );
+    commitPages(nextPages, activeIdx);
+    setMediaNotice(
+      kind === 'variation_table'
+        ? 'Đã chèn nhanh Bảng biến thiên mẫu (có thể vẽ thêm hoặc sửa giá trị trực tiếp).'
+        : 'Đã chèn nhanh Trục số xét dấu f(x) mẫu.'
+    );
+  }
+
+  async function embedUploadedFileToBoard(file: File, driveSourceUrl?: string) {
+    if (!onReplaceBoard) return;
+    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      const slideUrls = await renderPdfToSlideImages(file, Math.max(1, 12 - pages.length));
+      if (slideUrls.length === 0) {
+        setMediaNotice('Không trích xuất được trang nào từ file PDF.');
+        return;
+      }
+      const baseName = file.name.replace(/\.pdf$/i, '').slice(0, 28);
+      const newSlides: WhiteboardPage[] = slideUrls.map((url, idx) => ({
+        id: `pdf-${Date.now().toString(36)}-${idx}`,
+        title: `${baseName} · Tr.${idx + 1}`,
+        backgroundImageUrl: url,
+        driveSourceUrl,
+        gridStyle: 'blank',
+        strokes: [],
+        notes: [],
+        mindmapNodes: [],
+      }));
+      const nextPages = [...pages, ...newSlides].slice(0, 12);
+      commitPages(nextPages, pages.length);
+      setMediaNotice(
+        `Đã nhúng ${slideUrls.length} trang PDF ${driveSourceUrl ? 'từ Google Drive' : ''} làm slide nền — vẽ trực tiếp lên đề!`
+      );
+    } else if (file.type.startsWith('image/')) {
+      const imgUrl = await compressImageFile(file, 1080);
+      const nextPages = pages.map((pg, idx) =>
+        idx === activeIdx
+          ? {
+              ...pg,
+              title: file.name.slice(0, 32) || pg.title,
+              backgroundImageUrl: imgUrl,
+              driveSourceUrl,
+              gridStyle: 'blank' as WhiteboardGridStyle,
+            }
+          : pg
+      );
+      commitPages(nextPages, activeIdx);
+      setMediaNotice(
+        driveSourceUrl
+          ? 'Đã nhúng ảnh đề bài từ Google Drive cá nhân lên bảng!'
+          : 'Đã nhúng ảnh đề bài/slide vào trang bảng hiện tại.'
+      );
+    } else {
+      setMediaNotice('Vui lòng chọn ảnh (PNG/JPG/WebP) hoặc tài liệu PDF (Google Docs/Slides xuất PDF).');
     }
   }
 
@@ -430,46 +800,178 @@ export function SharedWhiteboardCanvas({
     setImportingMedia(true);
     setMediaNotice(null);
     try {
-      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-        const slideUrls = await renderPdfToSlideImages(file, Math.max(1, 12 - pages.length));
-        if (slideUrls.length === 0) {
-          setMediaNotice('Không trích xuất được trang nào từ file PDF.');
-          return;
-        }
-        const baseName = file.name.replace(/\.pdf$/i, '').slice(0, 28);
-        const newSlides: WhiteboardPage[] = slideUrls.map((url, idx) => ({
-          id: `pdf-${Date.now().toString(36)}-${idx}`,
-          title: `${baseName} · Tr.${idx + 1}`,
-          backgroundImageUrl: url,
-          gridStyle: 'blank',
-          strokes: [],
-          notes: [],
-        }));
-        const nextPages = [...pages, ...newSlides].slice(0, 12);
-        commitPages(nextPages, pages.length);
-        setMediaNotice(`Đã nhúng ${slideUrls.length} trang PDF làm slide nền — vẽ trực tiếp lên đề!`);
-      } else if (file.type.startsWith('image/')) {
-        const imgUrl = await compressImageFile(file, 1080);
-        const nextPages = pages.map((pg, idx) =>
-          idx === activeIdx
-            ? {
-                ...pg,
-                title: file.name.slice(0, 32) || pg.title,
-                backgroundImageUrl: imgUrl,
-                gridStyle: 'blank' as WhiteboardGridStyle,
-              }
-            : pg
-        );
-        commitPages(nextPages, activeIdx);
-        setMediaNotice('Đã nhúng ảnh đề bài/slide vào trang bảng hiện tại.');
-      } else {
-        setMediaNotice('Vui lòng chọn ảnh (PNG/JPG/WebP) hoặc tài liệu PDF (PowerPoint/Word xuất PDF).');
-      }
+      await embedUploadedFileToBoard(file);
     } catch (err) {
       setMediaNotice(err instanceof Error ? err.message : 'Lỗi khi nhúng tài liệu vào bảng.');
     } finally {
       setImportingMedia(false);
     }
+  }
+
+  async function handlePickFromPersonalGoogleDrive() {
+    if (!onReplaceBoard) return;
+    setDriveBusy(true);
+    setMediaNotice(null);
+    try {
+      let token = getCachedDriveAccessToken();
+      if (!token) {
+        const connected = await connectPersonalGoogleDrive();
+        token = connected.accessToken;
+        setDriveEmail(connected.email);
+      }
+
+      const picked = await openPersonalGoogleDrivePicker(token);
+      if (!picked) {
+        setDriveBusy(false);
+        return;
+      }
+
+      setMediaNotice(`Đang tải "${picked.name}" từ Google Drive cá nhân...`);
+      const downloaded = await downloadPickedDriveFileAsBlob(picked, token);
+      if (
+        downloaded &&
+        (downloaded.resolvedMime.startsWith('image/') ||
+          downloaded.resolvedMime === 'application/pdf' ||
+          downloaded.fileObj.name.toLowerCase().endsWith('.pdf'))
+      ) {
+        await embedUploadedFileToBoard(downloaded.fileObj, picked.url);
+        setShowDrivePanel(false);
+      } else {
+        // Non-image/PDF Drive file: attach clickable source link on page + note
+        const nextPages = pages.map((pg, idx) =>
+          idx === activeIdx
+            ? {
+                ...pg,
+                driveSourceUrl: picked.url,
+                notes: [
+                  ...pg.notes.slice(-29),
+                  {
+                    id: `drive-note-${Date.now()}`,
+                    x: 0.12,
+                    y: 0.16,
+                    text: `Google Drive: ${picked.name}`,
+                    color: '#0F2D52',
+                    fontSize: 13,
+                    authorRole,
+                    authorName,
+                    createdAt: Date.now(),
+                  },
+                ],
+              }
+            : pg
+        );
+        commitPages(nextPages, activeIdx);
+        setMediaNotice(`Đã gắn liên kết tệp "${picked.name}" từ Google Drive lên bảng.`);
+        setShowDrivePanel(false);
+      }
+    } catch (err) {
+      setMediaNotice(
+        err instanceof Error
+          ? err.message
+          : 'Không thể mở Google Drive lúc này. Bạn có thể dán link Google Drive ở ô bên cạnh.'
+      );
+    } finally {
+      setDriveBusy(false);
+    }
+  }
+
+  function handleEmbedPastedDriveLink() {
+    if (!onReplaceBoard) return;
+    const parsed = parseGoogleDriveShareLink(driveLinkInput);
+    if (!parsed) {
+      setMediaNotice(
+        'Liên kết Google Drive chưa đúng định dạng (cần dạng drive.google.com/file/d/... hoặc docs.google.com/...).'
+      );
+      return;
+    }
+    const nextPages = pages.map((pg, idx) =>
+      idx === activeIdx
+        ? {
+            ...pg,
+            title: `Drive · ${parsed.fileId.slice(0, 10)}`,
+            backgroundImageUrl: parsed.thumbnailUrl,
+            driveSourceUrl: parsed.viewUrl,
+            gridStyle: 'blank' as WhiteboardGridStyle,
+          }
+        : pg
+    );
+    commitPages(nextPages, activeIdx);
+    setDriveLinkInput('');
+    setShowDrivePanel(false);
+    setMediaNotice('Đã nhúng bản xem trước & liên kết Google Drive lên bảng!');
+  }
+
+  async function handleRecognizeHandwritingToLatex() {
+    if (activePage.strokes.length === 0) {
+      setMediaNotice('Hãy viết công thức hoặc chữ tay lên bảng trước khi bấm chuyển đổi AI.');
+      return;
+    }
+    setOcrLoading(true);
+    setMediaNotice(null);
+    try {
+      const pngDataUrl = await renderCompositePngDataUrl();
+      const res = await fetch('/api/zpd/handwriting-to-latex', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl: pngDataUrl,
+          contextHint: `${boardLabel} — ${activePage.title}`,
+        }),
+      });
+      const dataJson = await res.json();
+      if (!res.ok) {
+        throw new Error(dataJson?.error || 'AI chưa đọc được nét viết tay lúc này.');
+      }
+      setOcrDraft({
+        mixedBoardNote: String(dataJson.mixedBoardNote || dataJson.latex || ''),
+        latex: String(dataJson.latex || ''),
+        confidence: String(dataJson.confidence || 'medium'),
+        notesVi: String(dataJson.notesVi || ''),
+      });
+    } catch (err) {
+      setMediaNotice(
+        err instanceof Error ? err.message : 'Lỗi kết nối dịch vụ AI nhận dạng nét vẽ.'
+      );
+    } finally {
+      setOcrLoading(false);
+    }
+  }
+
+  function handleCommitOcrDraft(clearRawStrokes: boolean) {
+    if (!ocrDraft?.mixedBoardNote.trim()) return;
+    const textVal = ocrDraft.mixedBoardNote.trim();
+    const newNote: WhiteboardNote = {
+      id: `ocr-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      x: 0.14,
+      y: 0.24,
+      text: textVal,
+      isFormula: !textVal.includes('$') && Boolean(ocrDraft.latex),
+      color: '#0F2D52',
+      fontSize: 15,
+      authorRole,
+      authorName,
+      createdAt: Date.now(),
+    };
+    if (onReplaceBoard) {
+      const nextPages = pages.map((pg, idx) =>
+        idx === activeIdx
+          ? {
+              ...pg,
+              strokes: clearRawStrokes ? [] : pg.strokes,
+              notes: [...pg.notes.slice(-29), newNote],
+            }
+          : pg
+      );
+      commitPages(nextPages, activeIdx);
+    } else {
+      onAddNote(boardId, newNote);
+    }
+    setOcrDraft(null);
+    setMediaNotice(
+      clearRawStrokes
+        ? 'Đã chuyển nét viết tay thành công thức LaTeX chuẩn và dọn sạch nét nháp!'
+        : 'Đã dán công thức LaTeX chuẩn lên bảng!'
+    );
   }
 
   async function renderCompositePngDataUrl(): Promise<string> {
@@ -486,6 +988,7 @@ export function SharedWhiteboardCanvas({
     if (activePage.backgroundImageUrl) {
       await new Promise<void>((resolve) => {
         const img = new Image();
+        img.crossOrigin = 'anonymous';
         img.onload = () => {
           const scale = Math.min(CANVAS_W / img.width, CANVAS_H / img.height);
           const dw = img.width * scale;
@@ -498,7 +1001,7 @@ export function SharedWhiteboardCanvas({
       });
     }
 
-    // 2. Serialize SVG vector layer (grid + CAD shapes + strokes)
+    // 2. Serialize SVG vector layer (grid + CAD shapes + strokes + mindmap lines)
     const svgEl = svgRef.current;
     if (svgEl) {
       const serializer = new XMLSerializer();
@@ -520,7 +1023,7 @@ export function SharedWhiteboardCanvas({
       });
     }
 
-    // 3. Draw pinned text notes
+    // 3. Draw pinned text/formula notes
     for (const n of activePage.notes) {
       const nx = n.x * CANVAS_W;
       const ny = n.y * CANVAS_H;
@@ -539,7 +1042,11 @@ export function SharedWhiteboardCanvas({
     // 4. Watermark footer for parent clarity
     ctx.fillStyle = '#0F2D52';
     ctx.font = '600 12px monospace';
-    ctx.fillText(`Toan Hoc Khai Sang (toankhaisang.app) · ${boardLabel} · ${activePage.title}`, 14, CANVAS_H - 12);
+    ctx.fillText(
+      `Toan Hoc Khai Sang (toankhaisang.app) · ${boardLabel} · ${activePage.title}`,
+      14,
+      CANVAS_H - 12
+    );
 
     return canvas.toDataURL('image/png');
   }
@@ -715,7 +1222,6 @@ export function SharedWhiteboardCanvas({
     }
 
     if (stk.tool === 'triangle') {
-      // Right/isosceles geometry triangle from apex/base drag
       const topX = (x1 + x2) / 2;
       const topY = Math.min(y1, y2);
       const baseY = Math.max(y1, y2);
@@ -732,7 +1238,6 @@ export function SharedWhiteboardCanvas({
             strokeDasharray={dashArr}
             strokeLinejoin="round"
           />
-          {/* Altitude helper line */}
           <line
             x1={topX}
             y1={topY}
@@ -748,7 +1253,6 @@ export function SharedWhiteboardCanvas({
     }
 
     if (stk.tool === 'angle') {
-      // CAD angle protractor: horizontal reference ray + dragged ray + degree arc
       const r = Math.max(30, Math.hypot(x2 - x1, y2 - y1));
       const arcR = Math.min(52, r * 0.55);
       const rad = Math.atan2(y2 - y1, x2 - x1);
@@ -804,7 +1308,7 @@ export function SharedWhiteboardCanvas({
     );
   }
 
-  const totalItems = activePage.strokes.length + activePage.notes.length;
+  const totalItems = activePage.strokes.length + activePage.notes.length + mindmapNodes.length;
   const gridLabel =
     activePage.gridStyle === 'grid'
       ? 'Ô ly CAD'
@@ -814,21 +1318,33 @@ export function SharedWhiteboardCanvas({
           ? 'Nền trắng'
           : 'Chấm bi';
 
-  const cadTools: Array<{ id: WhiteboardTool; label: string; icon: typeof PenTool }> = [
+  const simpleTools: Array<{ id: WhiteboardTool; label: string; icon: typeof PenTool }> = [
     { id: 'pen', label: 'Bút viết', icon: PenTool },
     { id: 'highlighter', label: 'Tô sáng', icon: Highlighter },
-    { id: 'line', label: 'Đoạn thẳng CAD', icon: Minus },
-    { id: 'arrow', label: 'Mũi tên', icon: ArrowUpRight },
-    { id: 'rect', label: 'Hình chữ nhật', icon: Square },
-    { id: 'circle', label: 'Đường tròn R', icon: Circle },
-    { id: 'triangle', label: 'Tam giác', icon: Triangle },
-    { id: 'angle', label: 'Đo góc °', icon: Compass },
+    { id: 'line', label: 'Đoạn thẳng', icon: Minus },
+    { id: 'circle', label: 'Đường tròn', icon: Circle },
     { id: 'eraser', label: 'Tẩy nét', icon: Eraser },
   ];
 
+  const advancedTools: Array<{ id: WhiteboardTool; label: string; icon: typeof PenTool }> = [
+    { id: 'pen', label: 'Bút viết', icon: PenTool },
+    { id: 'smart_pen', label: 'Nắn hình AI', icon: Wand2 },
+    { id: 'highlighter', label: 'Tô sáng', icon: Highlighter },
+    { id: 'line', label: 'Đoạn thẳng', icon: Minus },
+    { id: 'arrow', label: 'Mũi tên', icon: ArrowUpRight },
+    { id: 'rect', label: 'Chữ nhật', icon: Square },
+    { id: 'circle', label: 'Đường tròn', icon: Circle },
+    { id: 'triangle', label: 'Tam giác', icon: Triangle },
+    { id: 'angle', label: 'Đo góc °', icon: Compass },
+    { id: 'mindmap', label: 'Sơ đồ tư duy', icon: Network },
+    { id: 'eraser', label: 'Tẩy nét', icon: Eraser },
+  ];
+
+  const visibleTools = toolMode === 'advanced' ? advancedTools : simpleTools;
+
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-      {/* Row 1: Slide Page Navigation + Media Embed (Image / PDF) + Snapshot Export */}
+      {/* Row 1: Slide Page Navigation + In-Board MOET Calculator + Media / Google Drive + Snapshot Export */}
       <div className="px-3 py-2 bg-[#0F2D52] text-white flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-semibold truncate">{boardLabel}</span>
@@ -864,7 +1380,7 @@ export function SharedWhiteboardCanvas({
               disabled={pages.length >= 12}
               onClick={handleAddBlankPage}
               title="Thêm trang bảng mới"
-              className="h-6 px-2 rounded bg-white/15 hover:bg-white/25 disabled:opacity-40 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="h-6 px-2 rounded bg-white/15 hover:bg-white/25 disabled:opacity-40 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3 h-3" aria-hidden="true" />
               <span>Trang mới</span>
@@ -873,6 +1389,19 @@ export function SharedWhiteboardCanvas({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* In-Board Draggable / Corner-Dockable MOET Calculator Trigger */}
+          {onOpenCalculator && (
+            <button
+              type="button"
+              onClick={() => onOpenCalculator(boardId)}
+              title="Mở Máy tính cầm tay chuẩn Bộ GD&ĐT (kéo thả tự do & thu gọn góc)"
+              className="h-6 px-2.5 rounded bg-amber-400 hover:bg-amber-300 text-[#0F2D52] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+            >
+              <Calculator className="w-3 h-3" aria-hidden="true" />
+              <span>Máy tính GD&amp;ĐT</span>
+            </button>
+          )}
+
           {canDraw && onReplaceBoard && (
             <>
               <input
@@ -886,16 +1415,32 @@ export function SharedWhiteboardCanvas({
                 type="button"
                 disabled={importingMedia}
                 onClick={() => fileInputRef.current?.click()}
-                title="Nhúng Ảnh đề bài, Tài liệu PDF nhiều trang hoặc Slide trình chiếu lên bảng"
-                className="h-6 px-2 rounded bg-white text-[#0F2D52] hover:bg-slate-100 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                title="Nhúng Ảnh đề bài, Tài liệu PDF nhiều trang hoặc Slide trình chiếu từ máy tính"
+                className="h-6 px-2 rounded bg-white text-[#0F2D52] hover:bg-slate-100 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
                 {importingMedia ? (
                   <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                 ) : (
                   <FileUp className="w-3 h-3 text-[#C8102E]" aria-hidden="true" />
                 )}
-                <span>{importingMedia ? 'Đang tách trang...' : 'Nhúng Ảnh / PDF / Slide'}</span>
+                <span>{importingMedia ? 'Đang tách...' : compact ? 'Ảnh/PDF' : 'Ảnh / PDF'}</span>
               </button>
+
+              {allowPersonalGoogleDrive && (
+                <button
+                  type="button"
+                  onClick={() => setShowDrivePanel((v) => !v)}
+                  title="Gửi ảnh, PDF, tài liệu từ Google Drive cá nhân lên bảng"
+                  className={`h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 border ${
+                    showDrivePanel
+                      ? 'bg-emerald-500 text-white border-emerald-400'
+                      : 'bg-white/15 hover:bg-white/25 text-white border-white/25'
+                  }`}
+                >
+                  <CloudUpload className="w-3 h-3" aria-hidden="true" />
+                  <span>Google Drive</span>
+                </button>
+              )}
             </>
           )}
 
@@ -903,7 +1448,7 @@ export function SharedWhiteboardCanvas({
             type="button"
             onClick={() => void handleExportPng(false)}
             title="Tải ảnh bảng hiện tại (PNG)"
-            className="h-6 px-2 rounded border border-white/25 hover:bg-white/15 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            className="h-6 px-2 rounded border border-white/25 hover:bg-white/15 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-3 h-3" aria-hidden="true" />
             {!compact && <span>Lưu PNG</span>}
@@ -914,21 +1459,111 @@ export function SharedWhiteboardCanvas({
               type="button"
               onClick={() => void handleExportPng(true)}
               title="Chụp ảnh bảng kèm nét vẽ gửi trực tiếp vào Báo cáo Phụ huynh"
-              className="h-6 px-2 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="h-6 px-2 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Camera className="w-3 h-3" aria-hidden="true" />
-              <span>Gửi Báo cáo PH</span>
+              <span>Gửi PH</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Row 2: AutoCAD Precision Toolbar + Text Typing + Grid/Snap Controls */}
+      {/* Personal Google Drive Inline Picker & Link Panel */}
+      {canDraw && showDrivePanel && allowPersonalGoogleDrive && (
+        <div className="px-3 py-2.5 bg-emerald-50/80 border-b border-emerald-200 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[#0F2D52] font-bold">
+              <CloudUpload className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <span>Chia sẻ Ảnh / PDF / Tài liệu từ Google Drive cá nhân lên bảng</span>
+              {driveEmail && (
+                <span className="font-mono text-[10px] font-normal text-emerald-800">
+                  ({driveEmail})
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDrivePanel(false)}
+              className="w-6 h-6 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white inline-flex items-center justify-center cursor-pointer"
+              title="Đóng bảng Google Drive"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={driveBusy}
+              onClick={() => void handlePickFromPersonalGoogleDrive()}
+              className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {driveBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              )}
+              <span>{driveBusy ? 'Đang mở Drive...' : 'Chọn tệp từ Google Drive (Chính thức)'}</span>
+            </button>
+
+            <div className="flex-1 min-w-[210px] flex items-center gap-1.5">
+              <input
+                type="url"
+                value={driveLinkInput}
+                onChange={(e) => setDriveLinkInput(e.target.value)}
+                placeholder="Hoặc dán liên kết chia sẻ Google Drive (drive.google.com/file/d/...)"
+                className="flex-1 h-8 px-2.5 rounded-lg border border-emerald-300 bg-white text-xs text-[#0F2D52]"
+              />
+              <button
+                type="button"
+                onClick={handleEmbedPastedDriveLink}
+                className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Nhúng link
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-600">
+            Hỗ trợ ảnh chụp bài làm, file PDF, Google Docs/Slides (tự xuất thành slide nền để thầy trò vẽ trực tiếp lên bài). Quyền truy cập chỉ đọc đúng tệp bạn chọn và tự xóa khỏi bộ nhớ khi đăng xuất.
+          </p>
+        </div>
+      )}
+
+      {/* Row 2: Simple / Advanced Switch + Math Drawing Tools + Text/Formula Trigger */}
       <div className="px-2.5 py-1.5 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-1.5">
         {canDraw ? (
           <>
             <div className="flex flex-wrap items-center gap-1">
-              {cadTools.map((t) => {
+              {/* Simple vs Advanced Segmented Switch */}
+              <div
+                className="inline-flex items-center rounded border border-slate-300 bg-white p-0.5 mr-1"
+                role="group"
+                aria-label="Chế độ công cụ vẽ Toán"
+              >
+                <button
+                  type="button"
+                  onClick={() => setToolMode('simple')}
+                  className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                    toolMode === 'simple'
+                      ? 'bg-[#0F2D52] text-white'
+                      : 'text-slate-600 hover:text-[#0F2D52]'
+                  }`}
+                >
+                  Đơn giản
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setToolMode('advanced')}
+                  className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                    toolMode === 'advanced'
+                      ? 'bg-[#C8102E] text-white'
+                      : 'text-slate-600 hover:text-[#0F2D52]'
+                  }`}
+                >
+                  Nâng cao
+                </button>
+              </div>
+
+              {visibleTools.map((t) => {
                 const Icon = t.icon;
                 const active = !noteMode && tool === t.id;
                 return (
@@ -940,7 +1575,7 @@ export function SharedWhiteboardCanvas({
                       setNoteMode(false);
                     }}
                     title={t.label}
-                    className={`h-7 px-2 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    className={`h-7 px-2 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
                         : 'bg-white text-[#0F2D52] border-slate-300 hover:border-[#0F2D52]'
@@ -952,65 +1587,66 @@ export function SharedWhiteboardCanvas({
                 );
               })}
 
+              {/* Upgraded T Gõ chữ + Công thức Toán */}
               <button
                 type="button"
                 onClick={() => setNoteMode((v) => !v)}
-                title="Gõ chữ / Công thức dán lên bảng"
-                className={`h-7 px-2 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                title="Gõ chữ tiếng Việt kết hợp Công thức Toán (LaTeX / KaTeX) dán lên bảng"
+                className={`h-7 px-2 rounded border text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                   noteMode
                     ? 'bg-[#C8102E] text-white border-[#C8102E]'
-                    : 'bg-white text-[#0F2D52] border-slate-300 hover:border-[#0F2D52]'
+                    : 'bg-amber-50 text-[#0F2D52] border-amber-300 hover:border-[#0F2D52]'
                 }`}
               >
                 <TypeIcon className="w-3 h-3" aria-hidden="true" />
-                <span>Gõ chữ</span>
+                <span>Gõ chữ &amp; Công thức</span>
               </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {/* CAD Dashed Line Toggle (for auxiliary geometry lines!) */}
-              <button
-                type="button"
-                onClick={() => setDashed((v) => !v)}
-                title="Bật/tắt Nét đứt (vẽ đường phụ hình học)"
-                className={`h-7 px-2 rounded border text-[10px] font-mono font-semibold cursor-pointer ${
-                  dashed
-                    ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
-                    : 'bg-white text-[#0F2D52] border-slate-300'
-                }`}
-              >
-                {dashed ? '--- Đứt' : '─── Liền'}
-              </button>
+              {toolMode === 'advanced' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDashed((v) => !v)}
+                    title="Bật/tắt Nét đứt (vẽ đường phụ hình học)"
+                    className={`h-7 px-2 rounded border text-[10px] font-mono font-semibold cursor-pointer whitespace-nowrap ${
+                      dashed
+                        ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                        : 'bg-white text-[#0F2D52] border-slate-300'
+                    }`}
+                  >
+                    {dashed ? '--- Đứt' : '─── Liền'}
+                  </button>
 
-              {/* CAD Snap-to-Grid Toggle */}
-              <button
-                type="button"
-                onClick={() => setSnapToGrid((v) => !v)}
-                title="Bắt điểm lưới chính xác kiểu AutoCAD"
-                className={`h-7 px-2 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                  snapToGrid
-                    ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-white text-[#0F2D52] border-slate-300'
-                }`}
-              >
-                <Magnet className="w-3 h-3" aria-hidden="true" />
-                <span>Snap</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => setSnapToGrid((v) => !v)}
+                    title="Bắt điểm lưới chính xác kiểu AutoCAD"
+                    className={`h-7 px-2 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                      snapToGrid
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-[#0F2D52] border-slate-300'
+                    }`}
+                  >
+                    <Magnet className="w-3 h-3" aria-hidden="true" />
+                    <span>Snap</span>
+                  </button>
+                </>
+              )}
 
-              {/* Grid / Coordinate Axes switcher */}
               {onReplaceBoard && (
                 <button
                   type="button"
                   onClick={handleCycleGridStyle}
                   title="Đổi nền bảng: Chấm bi / Ô ly CAD / Hệ trục Oxy / Trắng"
-                  className="h-7 px-2 rounded border border-slate-300 bg-white hover:border-[#0F2D52] text-[10px] font-semibold text-[#0F2D52] inline-flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2 rounded border border-slate-300 bg-white hover:border-[#0F2D52] text-[10px] font-semibold text-[#0F2D52] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Grid3X3 className="w-3 h-3" aria-hidden="true" />
                   <span>{gridLabel}</span>
                 </button>
               )}
 
-              {/* Width selector */}
               <select
                 aria-label="Độ dày nét vẽ"
                 value={strokeWidth}
@@ -1023,7 +1659,6 @@ export function SharedWhiteboardCanvas({
                 <option value={7}>Rất đậm</option>
               </select>
 
-              {/* Color swatches */}
               <div className="inline-flex items-center gap-1">
                 {STROKE_COLORS.map((c) => (
                   <button
@@ -1045,7 +1680,7 @@ export function SharedWhiteboardCanvas({
                 type="button"
                 disabled={totalItems === 0}
                 onClick={handleUndoCurrent}
-                title="Hoàn tác nét gần nhất"
+                title="Hoàn tác thao tác gần nhất"
                 className="h-7 px-2 rounded border border-slate-300 bg-white hover:border-[#0F2D52] disabled:opacity-40 text-[#0F2D52] cursor-pointer"
               >
                 <Undo2 className="w-3 h-3" aria-hidden="true" />
@@ -1067,34 +1702,239 @@ export function SharedWhiteboardCanvas({
         ) : (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
             <Lock className="w-3 h-3 text-[#C8102E]" aria-hidden="true" />
-            <span>Chế độ theo dõi trực tiếp nét vẽ & slide giảng của Giáo viên</span>
+            <span>Chế độ theo dõi trực tiếp nét vẽ &amp; slide giảng của Giáo viên</span>
           </span>
         )}
       </div>
 
-      {/* Text / Formula Typing Strip */}
+      {/* Row 2B: Dedicated Math Advanced Strip (Ruler, Protractor, Variation Table, Sign Line, AI Handwriting->LaTeX) */}
+      {canDraw && toolMode === 'advanced' && (
+        <div className="px-2.5 py-1.5 bg-slate-100/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono font-bold text-slate-500 uppercase tracking-wider mr-0.5">
+              Toán nâng cao:
+            </span>
+            <button
+              type="button"
+              onClick={() => setRulerState((s) => ({ ...s, visible: !s.visible }))}
+              className={`h-6 px-2 rounded border font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                rulerState.visible
+                  ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                  : 'bg-white text-[#0F2D52] border-slate-300 hover:border-[#0F2D52]'
+              }`}
+            >
+              <Ruler className="w-3 h-3" aria-hidden="true" />
+              <span>Thước kẻ cm</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setProtractorState((s) => ({ ...s, visible: !s.visible }))}
+              className={`h-6 px-2 rounded border font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                protractorState.visible
+                  ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                  : 'bg-white text-[#0F2D52] border-slate-300 hover:border-[#0F2D52]'
+              }`}
+            >
+              <Compass className="w-3 h-3" aria-hidden="true" />
+              <span>Thước đo góc 180°</span>
+            </button>
+
+            {onReplaceBoard && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleInsertTemplate('variation_table')}
+                  className="h-6 px-2 rounded border border-slate-300 bg-white hover:border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <TableProperties className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+                  <span>Bảng biến thiên</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleInsertTemplate('sign_line')}
+                  className="h-6 px-2 rounded border border-slate-300 bg-white hover:border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <GitCommitHorizontal className="w-3 h-3 text-violet-700" aria-hidden="true" />
+                  <span>Trục số xét dấu</span>
+                </button>
+              </>
+            )}
+          </div>
+
+          {allowAiHandwritingToLatex && (
+            <button
+              type="button"
+              disabled={ocrLoading || activePage.strokes.length === 0}
+              onClick={() => void handleRecognizeHandwritingToLatex()}
+              title="Dùng AI chuyển nét viết tay trên bảng thành công thức Toán LaTeX sắc nét"
+              className="h-6 px-2.5 rounded bg-violet-700 hover:bg-violet-800 disabled:opacity-40 text-white font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {ocrLoading ? (
+                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="w-3 h-3 text-amber-300" aria-hidden="true" />
+              )}
+              <span>{ocrLoading ? 'AI đang đọc nét viết...' : 'Nét vẽ → LaTeX (AI)'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* AI Handwriting-to-LaTeX Preview Bar */}
+      {ocrDraft && (
+        <div className="px-3 py-2.5 bg-violet-50 border-b border-violet-200 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-violet-950 inline-flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-violet-700" aria-hidden="true" />
+              <span>Kết quả nhận dạng chữ viết tay → Công thức LaTeX</span>
+              <span className="font-mono text-[10px] text-violet-700">
+                (Độ tin cậy: {ocrDraft.confidence})
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setOcrDraft(null)}
+              className="w-6 h-6 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white inline-flex items-center justify-center cursor-pointer"
+              title="Đóng xem trước"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={ocrDraft.mixedBoardNote}
+              onChange={(e) =>
+                setOcrDraft((prev) =>
+                  prev ? { ...prev, mixedBoardNote: e.target.value } : null
+                )
+              }
+              className="h-9 px-2.5 rounded-lg border border-violet-300 bg-white font-mono text-xs text-[#0F2D52]"
+            />
+            <div className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-violet-200 flex items-center text-[#0F2D52]">
+              <MathFormulaNoteRenderer
+                text={ocrDraft.mixedBoardNote}
+                forceFormula={!ocrDraft.mixedBoardNote.includes('$')}
+              />
+            </div>
+          </div>
+
+          {ocrDraft.notesVi && (
+            <p className="text-[11px] text-violet-900">{ocrDraft.notesVi}</p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleCommitOcrDraft(true)}
+              className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Dán công thức &amp; Dọn nét viết tay</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCommitOcrDraft(false)}
+              className="h-8 px-3 rounded-lg border border-violet-300 bg-white hover:bg-violet-100 text-violet-950 font-semibold cursor-pointer"
+            >
+              Dán thêm (Giữ nguyên nét vẽ)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Upgraded Text + Visual Math Formula Typing Strip */}
       {canDraw && noteMode && (
-        <div className="px-3 py-2 bg-amber-50/70 border-b border-amber-200 flex flex-wrap items-center gap-2 text-xs">
-          <input
-            type="text"
-            value={noteText}
-            onChange={(e) => setNoteText(e.target.value)}
-            placeholder="Gõ chữ hoặc công thức (VD: ΔABC ∽ ΔDEF, k = Δy/Δx = 2) rồi nhấp lên vị trí cần đặt..."
-            className="flex-1 min-w-[200px] h-8 px-2.5 rounded border border-amber-300 bg-white text-xs text-[#0F2D52]"
-          />
-          <select
-            aria-label="Cỡ chữ ghi chú"
-            value={noteFontSize}
-            onChange={(e) => setNoteFontSize(Number(e.target.value))}
-            className="h-8 px-2 rounded border border-amber-300 bg-white text-xs font-mono text-[#0F2D52]"
-          >
-            <option value={12}>12px</option>
-            <option value={14}>14px</option>
-            <option value={18}>18px</option>
-          </select>
-          <span className="text-[11px] font-semibold text-amber-900 whitespace-nowrap">
-            Nhấp lên bảng để đặt chữ
-          </span>
+        <div className="px-3 py-2.5 bg-amber-50/85 border-b border-amber-200 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={noteInputRef}
+              type="text"
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && noteText.trim()) {
+                  e.preventDefault();
+                  placeNoteAt(0.16, 0.28);
+                }
+              }}
+              placeholder="Gõ chữ kèm công thức $...$ (VD: Giải $x^2 - 4x + 3 = 0 \Rightarrow x_1 = 1$) rồi nhấp lên bảng..."
+              className="flex-1 min-w-[220px] h-8 px-2.5 rounded border border-amber-300 bg-white text-xs text-[#0F2D52] font-mono"
+            />
+            <select
+              aria-label="Cỡ chữ ghi chú"
+              value={noteFontSize}
+              onChange={(e) => setNoteFontSize(Number(e.target.value))}
+              className="h-8 px-2 rounded border border-amber-300 bg-white text-xs font-mono text-[#0F2D52]"
+            >
+              <option value={12}>12px</option>
+              <option value={14}>14px</option>
+              <option value={18}>18px</option>
+              <option value={22}>22px</option>
+            </select>
+
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0F2D52] cursor-pointer whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={noteIsFormula}
+                onChange={(e) => setNoteIsFormula(e.target.checked)}
+              />
+              <span>Thuần LaTeX</span>
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setShowFormulaPalette((v) => !v)}
+              className="h-8 px-2.5 rounded border border-amber-300 bg-white hover:bg-amber-100 text-[#0F2D52] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <Sigma className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+              <span>{showFormulaPalette ? 'Ẩn ký hiệu' : 'Ký hiệu Toán'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!noteText.trim()}
+              onClick={() => placeNoteAt(0.16, 0.28)}
+              className="h-8 px-3 rounded bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+            >
+              Đặt ngay lên bảng
+            </button>
+          </div>
+
+          {/* Visual LaTeX Snippet Palette */}
+          {showFormulaPalette && (
+            <div className="flex flex-wrap items-center gap-1">
+              {MATH_FORMULA_SNIPPETS.map((sn) => (
+                <button
+                  key={sn.label}
+                  type="button"
+                  title={`${sn.title} (${sn.insert})`}
+                  onClick={() => insertMathSnippet(sn.insert)}
+                  className="h-6 px-2 rounded border border-amber-300/90 bg-white hover:bg-[#0F2D52] hover:text-white text-[#0F2D52] text-[11px] font-semibold cursor-pointer transition-colors"
+                >
+                  {sn.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Live KaTeX Preview */}
+          {noteText.trim() && (
+            <div className="px-2.5 py-1.5 rounded bg-white border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#0F2D52]">
+                <span className="text-[10px] font-mono font-bold uppercase text-amber-800">
+                  Xem trước:
+                </span>
+                <MathFormulaNoteRenderer text={noteText} forceFormula={noteIsFormula} />
+              </div>
+              <span className="text-[10px] font-semibold text-amber-900">
+                Nhấp vào vị trí bất kỳ trên bảng hoặc bấm &quot;Đặt ngay lên bảng&quot;
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -1111,8 +1951,8 @@ export function SharedWhiteboardCanvas({
         </div>
       )}
 
-      {/* Interactive Layered Multimedia CAD Stage */}
-      <div className="relative bg-white overflow-hidden" style={{ height }}>
+      {/* Interactive Layered Multimedia CAD + Math Stage */}
+      <div ref={stageRef} className="relative bg-white overflow-hidden" style={{ height }}>
         {/* Layer 0: Embedded Image / PDF Page / Presentation Slide */}
         {activePage.backgroundImageUrl && (
           <img
@@ -1123,7 +1963,7 @@ export function SharedWhiteboardCanvas({
           />
         )}
 
-        {/* Layer 1: Vector CAD Grid + Shapes + Strokes */}
+        {/* Layer 1: Vector CAD Grid + Shapes + Strokes + Mindmap Bézier Branches */}
         <svg
           ref={svgRef}
           viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
@@ -1166,7 +2006,6 @@ export function SharedWhiteboardCanvas({
             </pattern>
           </defs>
 
-          {/* Optional Grid or Cartesian Axes Background */}
           {activePage.gridStyle === 'dots' && (
             <rect width={CANVAS_W} height={CANVAS_H} fill={`url(#dots-${boardId})`} />
           )}
@@ -1177,17 +2016,58 @@ export function SharedWhiteboardCanvas({
             <g stroke="#0F2D52" strokeWidth="1.5" opacity="0.55">
               <line x1="0" y1={CANVAS_H / 2} x2={CANVAS_W} y2={CANVAS_H / 2} />
               <line x1={CANVAS_W / 2} y1="0" x2={CANVAS_W / 2} y2={CANVAS_H} />
-              <text x={CANVAS_W - 22} y={CANVAS_H / 2 - 8} fontSize="14" fontFamily="serif" fill="#0F2D52">
+              <text
+                x={CANVAS_W - 22}
+                y={CANVAS_H / 2 - 8}
+                fontSize="14"
+                fontFamily="serif"
+                fill="#0F2D52"
+              >
                 x
               </text>
-              <text x={CANVAS_W / 2 + 10} y="18" fontSize="14" fontFamily="serif" fill="#0F2D52">
+              <text
+                x={CANVAS_W / 2 + 10}
+                y="18"
+                fontSize="14"
+                fontFamily="serif"
+                fill="#0F2D52"
+              >
                 y
               </text>
-              <text x={CANVAS_W / 2 + 6} y={CANVAS_H / 2 + 15} fontSize="12" fontFamily="monospace" fill="#0F2D52">
+              <text
+                x={CANVAS_W / 2 + 6}
+                y={CANVAS_H / 2 + 15}
+                fontSize="12"
+                fontFamily="monospace"
+                fill="#0F2D52"
+              >
                 O
               </text>
             </g>
           )}
+
+          {/* Mindmap Cubic Bézier Connectors */}
+          {mindmapNodes.map((nd) => {
+            if (!nd.parentId) return null;
+            const parent = mindmapNodes.find((p) => p.id === nd.parentId);
+            if (!parent) return null;
+            const x1 = parent.x * CANVAS_W;
+            const y1 = parent.y * CANVAS_H;
+            const x2 = nd.x * CANVAS_W;
+            const y2 = nd.y * CANVAS_H;
+            const cx = (x1 + x2) / 2;
+            return (
+              <path
+                key={`mm-edge-${nd.id}`}
+                d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
+                fill="none"
+                stroke={nd.color || '#0F2D52'}
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                opacity={0.78}
+              />
+            );
+          })}
 
           {/* Committed strokes & CAD shapes */}
           {activePage.strokes.map((stk) => renderStrokeElement(stk, false))}
@@ -1198,7 +2078,7 @@ export function SharedWhiteboardCanvas({
             renderStrokeElement(
               {
                 id: 'draft-live',
-                tool,
+                tool: tool === 'smart_pen' ? 'pen' : tool,
                 color,
                 width: tool === 'highlighter' ? Math.max(10, strokeWidth * 3.5) : strokeWidth,
                 dashed: dashed && tool !== 'highlighter',
@@ -1208,7 +2088,7 @@ export function SharedWhiteboardCanvas({
             )}
         </svg>
 
-        {/* Layer 2: Typed Text / Formula Notes */}
+        {/* Layer 2: Typed Text & KaTeX Formula Notes */}
         {activePage.notes.map((n) => (
           <div
             key={n.id}
@@ -1219,30 +2099,354 @@ export function SharedWhiteboardCanvas({
               color: n.color,
               fontSize: `${n.fontSize || 13}px`,
             }}
-            className="absolute z-20 -translate-y-1/2 max-w-[280px] px-2 py-0.5 rounded bg-white/95 border font-semibold shadow-xs pointer-events-none"
+            className="absolute z-20 -translate-y-1/2 max-w-[340px] px-2 py-0.5 rounded bg-white/95 border font-semibold shadow-xs pointer-events-none"
           >
-            <span>{n.text}</span>
+            <MathFormulaNoteRenderer text={n.text} forceFormula={n.isFormula} />
           </div>
         ))}
+
+        {/* Layer 3: Interactive Quick Math Mindmap Nodes */}
+        {mindmapNodes.map((nd) => {
+          const isEditing = editingNodeId === nd.id;
+          return (
+            <div
+              key={nd.id}
+              style={{
+                left: `${(nd.x * 100).toFixed(2)}%`,
+                top: `${(nd.y * 100).toFixed(2)}%`,
+                borderColor: nd.color || '#0F2D52',
+              }}
+              className="absolute z-20 -translate-x-1/2 -translate-y-1/2 bg-white border-2 rounded-lg shadow-sm px-2 py-1 text-xs min-w-[96px] max-w-[220px]"
+            >
+              <div className="flex items-center gap-1">
+                {canDraw && onReplaceBoard && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      dragMindmapRef.current = {
+                        nodeId: nd.id,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        origX: nd.x,
+                        origY: nd.y,
+                      };
+                    }}
+                    title="Kéo để di chuyển nút sơ đồ"
+                    className="text-slate-400 hover:text-[#0F2D52] cursor-move shrink-0"
+                  >
+                    <Move className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
+
+                {isEditing ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={editingNodeText}
+                    onChange={(e) => setEditingNodeText(e.target.value)}
+                    onBlur={() => handleSaveMindmapNodeText(nd.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveMindmapNodeText(nd.id);
+                      if (e.key === 'Escape') setEditingNodeId(null);
+                    }}
+                    className="w-28 px-1 py-0.5 border border-slate-300 rounded text-[11px] font-semibold text-[#0F2D52] bg-white"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onDoubleClick={() => {
+                      if (!canDraw) return;
+                      setEditingNodeId(nd.id);
+                      setEditingNodeText(nd.label);
+                    }}
+                    onClick={() => {
+                      if (!canDraw) return;
+                      setEditingNodeId(nd.id);
+                      setEditingNodeText(nd.label);
+                    }}
+                    className="text-left font-bold text-[#0F2D52] text-[11px] leading-snug cursor-text truncate"
+                    title="Nhấp để sửa nội dung nút (hỗ trợ $LaTeX$)"
+                  >
+                    <MathFormulaNoteRenderer text={nd.label} />
+                  </button>
+                )}
+
+                {canDraw && onReplaceBoard && (
+                  <div className="inline-flex items-center gap-0.5 ml-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAddMindmapNode(
+                          Math.min(0.9, nd.x + 0.16),
+                          Math.min(0.88, Math.max(0.12, nd.y + (Math.random() - 0.5) * 0.24)),
+                          nd.id
+                        );
+                      }}
+                      title="Thêm nhánh con"
+                      className="w-4 h-4 rounded bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <Plus className="w-2.5 h-2.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteMindmapNode(nd.id);
+                      }}
+                      title="Xóa nút này"
+                      className="w-4 h-4 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+
+        {/* Layer 4: Draggable & Rotatable cm Ruler Overlay */}
+        {rulerState.visible && (
+          <div
+            style={{
+              left: `${rulerState.x}%`,
+              top: `${rulerState.y}%`,
+              transform: `rotate(${rulerState.angle}deg)`,
+              transformOrigin: 'left center',
+            }}
+            className="absolute z-30 select-none pointer-events-none"
+          >
+            <div className="pointer-events-auto inline-flex items-center gap-1 mb-0.5 px-1.5 py-0.5 rounded bg-[#0F2D52]/90 text-white text-[9px] font-mono shadow-xs">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  dragInstrumentRef.current = {
+                    kind: 'ruler',
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startX: rulerState.x,
+                    startY: rulerState.y,
+                  };
+                }}
+                className="cursor-move inline-flex items-center gap-0.5 font-bold"
+                title="Kéo di chuyển thước kẻ"
+              >
+                <Move className="w-2.5 h-2.5" />
+                <span>Thước {rulerState.angle}°</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRulerState((s) => ({ ...s, angle: s.angle - 5 }))}
+                className="px-1 hover:bg-white/20 rounded cursor-pointer"
+                title="Xoay -5°"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setRulerState((s) => ({ ...s, angle: s.angle + 5 }))}
+                className="px-1 hover:bg-white/20 rounded cursor-pointer"
+                title="Xoay +5°"
+              >
+                <RotateCw className="w-2.5 h-2.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setRulerState((s) => ({ ...s, angle: 0 }))}
+                className="px-1 hover:bg-white/20 rounded cursor-pointer"
+              >
+                0°
+              </button>
+              <button
+                type="button"
+                onClick={() => setRulerState((s) => ({ ...s, visible: false }))}
+                className="px-1 bg-[#C8102E] rounded cursor-pointer"
+                title="Ẩn thước kẻ"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            </div>
+            <svg
+              width="320"
+              height="42"
+              viewBox="0 0 320 42"
+              className="block rounded border border-amber-500/70 bg-amber-100/60 shadow-xs"
+            >
+              {Array.from({ length: 61 }).map((_, idx) => {
+                const xPos = 10 + idx * 5;
+                const isCm = idx % 5 === 0;
+                return (
+                  <g key={idx}>
+                    <line
+                      x1={xPos}
+                      y1={0}
+                      x2={xPos}
+                      y2={isCm ? 16 : 9}
+                      stroke="#0F2D52"
+                      strokeWidth={isCm ? 1.3 : 0.7}
+                    />
+                    {isCm && (
+                      <text
+                        x={xPos}
+                        y={28}
+                        textAnchor="middle"
+                        fontSize="8.5"
+                        fontFamily="monospace"
+                        fontWeight="700"
+                        fill="#0F2D52"
+                      >
+                        {idx / 5}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+              <text x="294" y="38" fontSize="8" fontFamily="monospace" fill="#78350F">
+                cm
+              </text>
+            </svg>
+          </div>
+        )}
+
+        {/* Layer 4B: Draggable & Rotatable 180° Protractor Overlay */}
+        {protractorState.visible && (
+          <div
+            style={{
+              left: `${protractorState.x}%`,
+              top: `${protractorState.y}%`,
+              transform: `rotate(${protractorState.angle}deg)`,
+              transformOrigin: 'center bottom',
+            }}
+            className="absolute z-30 select-none pointer-events-none"
+          >
+            <svg
+              width="210"
+              height="112"
+              viewBox="0 0 210 112"
+              className="block overflow-visible"
+            >
+              <path
+                d="M 10 105 A 95 95 0 0 1 200 105 Z"
+                fill="rgba(219, 234, 254, 0.52)"
+                stroke="#0F2D52"
+                strokeWidth="1.5"
+              />
+              <circle cx="105" cy="105" r="3" fill="#C8102E" />
+              {Array.from({ length: 19 }).map((_, idx) => {
+                const deg = idx * 10;
+                const rad = (deg * Math.PI) / 180;
+                const xOuter = 105 - Math.cos(rad) * 95;
+                const yOuter = 105 - Math.sin(rad) * 95;
+                const xInner = 105 - Math.cos(rad) * (deg % 30 === 0 ? 80 : 87);
+                const yInner = 105 - Math.sin(rad) * (deg % 30 === 0 ? 80 : 87);
+                const xTxt = 105 - Math.cos(rad) * 68;
+                const yTxt = 105 - Math.sin(rad) * 68;
+                return (
+                  <g key={deg}>
+                    <line
+                      x1={xOuter}
+                      y1={yOuter}
+                      x2={xInner}
+                      y2={yInner}
+                      stroke="#0F2D52"
+                      strokeWidth={deg % 30 === 0 ? 1.3 : 0.7}
+                    />
+                    {deg % 30 === 0 && (
+                      <text
+                        x={xTxt}
+                        y={yTxt + 3}
+                        textAnchor="middle"
+                        fontSize="8"
+                        fontFamily="monospace"
+                        fontWeight="700"
+                        fill="#0F2D52"
+                      >
+                        {deg}°
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+            <div className="pointer-events-auto inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-[#0F2D52]/90 text-white text-[9px] font-mono shadow-xs">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  dragInstrumentRef.current = {
+                    kind: 'protractor',
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startX: protractorState.x,
+                    startY: protractorState.y,
+                  };
+                }}
+                className="cursor-move inline-flex items-center gap-0.5 font-bold"
+                title="Kéo di chuyển thước đo góc"
+              >
+                <Move className="w-2.5 h-2.5" />
+                <span>Đo góc {protractorState.angle}°</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setProtractorState((s) => ({ ...s, angle: s.angle - 15 }))}
+                className="px-1 hover:bg-white/20 rounded cursor-pointer"
+              >
+                -15°
+              </button>
+              <button
+                type="button"
+                onClick={() => setProtractorState((s) => ({ ...s, angle: s.angle + 15 }))}
+                className="px-1 hover:bg-white/20 rounded cursor-pointer"
+              >
+                +15°
+              </button>
+              <button
+                type="button"
+                onClick={() => setProtractorState((s) => ({ ...s, visible: false }))}
+                className="px-1 bg-[#C8102E] rounded cursor-pointer"
+                title="Ẩn thước đo góc"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Empty Canvas Hint */}
         {totalItems === 0 && !activePage.backgroundImageUrl && !draftPoints && (
           <div className="absolute inset-0 z-0 flex items-center justify-center pointer-events-none px-4 text-center">
             <p className="text-[11px] text-slate-400 max-w-md">
               {canDraw
-                ? 'Bảng CAD Đa phương tiện: Vẽ tay, dựng đường thẳng/đường tròn/đo góc chuẩn, gõ chữ hoặc bấm "Nhúng Ảnh / PDF / Slide" để giảng trực tiếp lên đề.'
+                ? 'Bảng Toán Thông Minh: Viết tay, gõ công thức LaTeX, mở Máy tính GD&ĐT ngay trên bảng, hoặc chuyển chế độ "Nâng cao" để dùng Nắn hình AI, Thước kẻ, Sơ đồ tư duy & Google Drive cá nhân.'
                 : 'Đang đồng bộ thời gian thực — nét giảng và tài liệu từ Giáo viên sẽ hiển thị tại đây.'}
             </p>
           </div>
         )}
 
-        {/* AutoCAD Live Coordinate & Page Title Status Bar */}
-        <div className="absolute bottom-1.5 left-2 right-2 z-20 flex items-center justify-between pointer-events-none text-[10px] font-mono tabular-nums">
-          <span className="px-1.5 py-0.5 rounded bg-white/90 border border-slate-200 text-slate-600 truncate max-w-[60%]">
-            {activePage.title} · {totalItems} đối tượng
-          </span>
+        {/* AutoCAD Live Coordinate & Drive Source Status Bar */}
+        <div className="absolute bottom-1.5 left-2 right-2 z-20 flex items-center justify-between gap-2 pointer-events-none text-[10px] font-mono tabular-nums">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="px-1.5 py-0.5 rounded bg-white/90 border border-slate-200 text-slate-600 truncate max-w-[240px]">
+              {activePage.title} · {totalItems} đối tượng
+            </span>
+            {activePage.driveSourceUrl && (
+              <a
+                href={activePage.driveSourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pointer-events-auto px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-300 text-emerald-900 font-semibold inline-flex items-center gap-1 hover:bg-emerald-100"
+              >
+                <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+                <span>Mở tệp Drive gốc</span>
+              </a>
+            )}
+          </div>
           {cursorCoord && (
-            <span className="px-1.5 py-0.5 rounded bg-[#0F2D52]/90 text-white">
+            <span className="px-1.5 py-0.5 rounded bg-[#0F2D52]/90 text-white shrink-0">
               X: {cursorCoord.x.toFixed(1)} · Y: {cursorCoord.y.toFixed(1)}
               {snapToGrid ? ' · SNAP' : ''}
             </span>

@@ -59,18 +59,26 @@ export function computeClientDeviceFingerprint(): {
 }
 
 export async function fetchPlatformGovernanceConfig(): Promise<PlatformGovernanceConfig> {
+  const defaults = createInitialPlatformGovernanceConfig();
   try {
     const res = await fetch('/api/platform/config');
     if (res.ok) {
-      const data = (await res.json()) as PlatformGovernanceConfig;
+      const data = (await res.json()) as Partial<PlatformGovernanceConfig>;
       if (data && Array.isArray(data.calculators) && data.securityPolicy && data.socialSharePolicy) {
-        return data;
+        return {
+          ...defaults,
+          ...data,
+          classroomControlPolicy: {
+            ...defaults.classroomControlPolicy,
+            ...(data.classroomControlPolicy || {}),
+          },
+        };
       }
     }
   } catch {
     // Graceful fallback to initial defaults
   }
-  return createInitialPlatformGovernanceConfig();
+  return defaults;
 }
 
 export async function savePlatformGovernanceConfig(

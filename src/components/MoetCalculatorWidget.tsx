@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
 import {
   Calculator,
@@ -6,7 +6,11 @@ import {
   Copy,
   Delete,
   FunctionSquare,
+  GripHorizontal,
   History,
+  Maximize2,
+  Minimize2,
+  MoveHorizontal,
   Radio,
   Send,
   ShieldCheck,
@@ -42,6 +46,7 @@ import {
 export interface MoetCalculatorWidgetProps {
   isOpen: boolean;
   onClose: () => void;
+  restoreSignal?: number;
   contextLabel?: string;
   examMode?: boolean;
   governanceConfig?: PlatformGovernanceConfig | null;
@@ -74,6 +79,7 @@ interface CalcHistoryEntry {
 export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   isOpen,
   onClose,
+  restoreSignal = 0,
   contextLabel = 'Bảng thông minh & Nháp Toán',
   examMode = false,
   governanceConfig,
@@ -104,6 +110,17 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   const [mirrorBroadcastOn, setMirrorBroadcastOn] = useState<boolean>(false);
   const [broadcastSeq, setBroadcastSeq] = useState<string[]>([]);
   const [highlightedMirrorKey, setHighlightedMirrorKey] = useState<string>('');
+
+  // Floating draggable & corner-dock minimize state (preserves 100% calculation memory!)
+  const [isMinimized, setIsMinimized] = useState<boolean>(false);
+  const [dockCorner, setDockCorner] = useState<'bottom-right' | 'bottom-left'>(
+    () =>
+      governanceConfig?.classroomControlPolicy?.calculatorDefaultDockCorner || 'bottom-right'
+  );
+  const [floatingPos, setFloatingPos] = useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{ dx: number; dy: number } | null>(null);
 
   // Equation solver state
   const [eqnType, setEqnType] = useState<'quad' | 'cubic' | 'sys2'>('quad');
@@ -147,17 +164,82 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   useEffect(() => {
     if (governanceConfig) {
       setConfig(governanceConfig);
+      if (governanceConfig.classroomControlPolicy?.calculatorDefaultDockCorner) {
+        setDockCorner(governanceConfig.classroomControlPolicy.calculatorDefaultDockCorner);
+      }
       return;
     }
     if (!isOpen) return;
     let active = true;
     void fetchPlatformGovernanceConfig().then((cfg) => {
-      if (active) setConfig(cfg);
+      if (active) {
+        setConfig(cfg);
+        if (cfg.classroomControlPolicy?.calculatorDefaultDockCorner) {
+          setDockCorner(cfg.classroomControlPolicy.calculatorDefaultDockCorner);
+        }
+      }
     });
     return () => {
       active = false;
     };
   }, [governanceConfig, isOpen]);
+
+  // Auto-restore from minimized corner dock when user clicks in-board Calculator button again
+  useEffect(() => {
+    if (restoreSignal > 0) {
+      setIsMinimized(false);
+    }
+  }, [restoreSignal]);
+
+  // Initialize floating position neatly to the right edge so center problem statement stays visible
+  useEffect(() => {
+    if (!isOpen || isMinimized || floatingPos !== null || typeof window === 'undefined') return;
+    const width = Math.min(480, window.innerWidth - 24);
+    const initialX = Math.max(12, window.innerWidth - width - 20);
+    const initialY = Math.max(16, Math.min(84, window.innerHeight - 620));
+    setFloatingPos({ x: initialX, y: Math.max(16, initialY) });
+  }, [isOpen, isMinimized, floatingPos]);
+
+  useEffect(() => {
+    if (!isDragging) return;
+    const handleMove = (e: PointerEvent) => {
+      if (!dragStartRef.current) return;
+      const panelW = panelRef.current?.offsetWidth || 460;
+      const panelH = panelRef.current?.offsetHeight || 520;
+      const nextX = Math.max(
+        8,
+        Math.min(window.innerWidth - Math.min(panelW, 240) - 8, e.clientX - dragStartRef.current.dx)
+      );
+      const nextY = Math.max(
+        8,
+        Math.min(window.innerHeight - Math.min(panelH, 120) - 8, e.clientY - dragStartRef.current.dy)
+      );
+      setFloatingPos({ x: nextX, y: nextY });
+    };
+    const handleUp = () => {
+      setIsDragging(false);
+      dragStartRef.current = null;
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+  }, [isDragging]);
+
+  const startHeaderDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const rect = panelRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragStartRef.current = {
+      dx: e.clientX - rect.left,
+      dy: e.clientY - rect.top,
+    };
+    setIsDragging(true);
+  };
 
   const availableModels = useMemo<MoetCalculatorModel[]>(() => {
     const activeExam = examMode || config.examModeLockEnabled;
@@ -178,13 +260,13 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
+      if (e.key === 'Escape' && !isMinimized) {
+        setIsMinimized(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isMinimized]);
 
   const renderedKatexHtml = useMemo(() => {
     const tex = lastResult?.latex || (expr.trim() ? expr.replace(/\*/g, '\\cdot ') : '0');
@@ -485,44 +567,126 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
         : lastResult.decimal
       : lastResult?.error || '0';
 
+  if (isMinimized) {
+    return (
+      <div
+        className={`fixed z-[95] bottom-4 ${
+          dockCorner === 'bottom-left' ? 'left-4' : 'right-4'
+        } max-w-[340px] rounded-xl border-2 border-white/20 shadow-2xl text-white overflow-hidden`}
+        style={{ backgroundColor: activeModel.themeAccent || '#0F2D52' }}
+        role="region"
+        aria-label="Máy tính GD&ĐT đang thu gọn ở góc"
+      >
+        <div className="px-3 py-2 flex items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={() => setIsMinimized(false)}
+            className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+            title="Mở lại máy tính để tiếp tục bấm phép tính đang dở"
+          >
+            <Calculator className="w-4 h-4 text-amber-300 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold truncate group-hover:text-amber-200">
+                {activeModel.name.replace(/\s*\(.*?\)/g, '')}
+              </p>
+              <p className="text-[10px] font-mono text-emerald-200 truncate tabular-nums">
+                {expr ? `${expr} → ` : ''}Ans = {formatNumberDisplay(vars.Ans)}
+              </p>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setDockCorner((prev) => (prev === 'bottom-right' ? 'bottom-left' : 'bottom-right'))
+              }
+              title="Chuyển góc ghim (Trái ⇔ Phải)"
+              className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+            >
+              <MoveHorizontal className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMinimized(false)}
+              title="Mở rộng bấm tiếp"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
+            >
+              <Maximize2 className="w-3 h-3" />
+              <span>Bấm tiếp</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng hẳn máy tính"
+              title="Đóng hẳn máy tính"
+              className="p-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+      ref={panelRef}
+      style={
+        floatingPos
+          ? { left: `${floatingPos.x}px`, top: `${floatingPos.y}px` }
+          : { right: '20px', top: '76px' }
+      }
+      className={`fixed z-[95] w-[calc(100vw-24px)] max-w-[490px] max-h-[86vh] bg-white border-2 border-slate-300 rounded-xl shadow-2xl flex flex-col overflow-hidden ${
+        isDragging ? 'select-none ring-4 ring-[#0F2D52]/25' : ''
+      }`}
       role="dialog"
-      aria-modal="true"
-      aria-label="Máy tính cầm tay khoa học chuẩn Bộ GD&ĐT Việt Nam"
+      aria-modal="false"
+      aria-label="Máy tính cầm tay khoa học chuẩn Bộ GD&ĐT Việt Nam (Kéo thả tự do)"
     >
-      <div className="w-full max-w-[540px] max-h-[92vh] bg-white border border-slate-300 rounded-xl shadow-2xl flex flex-col overflow-hidden">
-        {/* Top Header Bar with High-Visibility Crimson Red Close Button */}
-        <div
-          className="px-4 py-3 text-white flex items-center justify-between gap-3 shrink-0"
-          style={{ backgroundColor: activeModel.themeAccent || '#0F2D52' }}
-        >
+      {/* Draggable Top Header Bar with Minimize-to-Corner & High-Visibility Crimson Red Close Button */}
+      <div
+        onPointerDown={startHeaderDrag}
+        className="px-3.5 py-2.5 text-white flex items-center justify-between gap-2 shrink-0 cursor-grab active:cursor-grabbing select-none"
+        style={{ backgroundColor: activeModel.themeAccent || '#0F2D52' }}
+        title="Giữ và kéo thanh tiêu đề này để di chuyển máy tính sang vị trí thuận mắt"
+      >
+        <div className="min-w-0 flex items-center gap-2">
+          <GripHorizontal className="w-4 h-4 text-white/60 shrink-0" aria-hidden="true" />
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <Calculator className="w-4 h-4 text-amber-300 shrink-0" />
-              <h3 className="text-sm font-bold truncate">
-                {activeModel.name}
-              </h3>
-              <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-white/15 border border-white/25 rounded shrink-0">
-                {activeModel.badgeLabel}
-              </span>
+              <h3 className="text-sm font-bold truncate">{activeModel.name}</h3>
             </div>
-            <p className="text-[11px] text-slate-200 truncate mt-0.5 flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              <span>Chuẩn Bộ GD&ĐT · {contextLabel}</span>
+            <p className="text-[10px] text-slate-200 truncate mt-0.5 flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" />
+              <span>Kéo thả tự do · {contextLabel}</span>
             </p>
           </div>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsMinimized(true)}
+            aria-label="Thu gọn máy tính về góc để xem đề bài"
+            title="Thu gọn tạm về góc màn hình (giữ nguyên phép tính & bộ nhớ Ans)"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold border border-white/25 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            <span>Thu gọn góc</span>
+          </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Đóng máy tính"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold shadow-md border border-red-300/40 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-[11px] font-bold shadow-md border border-red-300/40 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span>Đóng</span>
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      </div>
 
         {/* Model Selector Strip (Governed by Backend CMS) */}
         <div className="px-4 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap shrink-0">
@@ -1308,6 +1472,14 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
           </div>
           <button
             type="button"
+            onClick={() => setIsMinimized(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-100 hover:bg-slate-200 text-[#0F2D52] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            <span>Thu gọn góc</span>
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -1315,7 +1487,6 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
-      </div>
     </div>
   );
 };

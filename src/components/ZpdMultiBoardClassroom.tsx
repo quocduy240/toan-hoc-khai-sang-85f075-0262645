@@ -54,6 +54,7 @@ import type {
   ClassEnrollmentRequest,
   ClassroomPeer,
   ClassroomRole,
+  ClientWsEvent,
   DistributionTargetBoardId,
   MediaQuestionItem,
   SharedClassroomState,
@@ -64,6 +65,11 @@ import type {
   ZpdDistributionMap,
   ZpdDistributionRule,
 } from '../types/zpdWhiteboard';
+import {
+  createInitialPlatformGovernanceConfig,
+  type PlatformGovernanceConfig,
+} from '../types/platformGovernance';
+import { fetchPlatformGovernanceConfig } from '../services/platformGovernanceService';
 import {
   ZpdRealtimeClient,
   applyServerWsEvent,
@@ -338,7 +344,24 @@ export function ZpdMultiBoardClassroom({
   const [expandedStage, setExpandedStage] = useState<boolean>(false);
   const [teacherFocusMode, setTeacherFocusMode] = useState<boolean>(false);
   const [showMoetCalculator, setShowMoetCalculator] = useState<boolean>(false);
+  const [calcTargetBoardId, setCalcTargetBoardId] = useState<string | null>(null);
+  const [calcRestoreSignal, setCalcRestoreSignal] = useState<number>(0);
+  const [governanceConfig, setGovernanceConfig] = useState<PlatformGovernanceConfig>(
+    createInitialPlatformGovernanceConfig
+  );
   const [socialSharePayload, setSocialSharePayload] = useState<SocialSharePayload | null>(null);
+
+  useEffect(() => {
+    void fetchPlatformGovernanceConfig()
+      .then((cfg) => setGovernanceConfig(cfg))
+      .catch(() => {});
+  }, []);
+
+  const handleOpenCalculatorFromBoard = useCallback((boardId: string) => {
+    setCalcTargetBoardId(boardId);
+    setShowMoetCalculator(true);
+    setCalcRestoreSignal((n) => n + 1);
+  }, []);
   const [activityLog, setActivityLog] = useState<ClassroomActivityLogEntry[]>(() => {
     const now = Date.now();
     const fmt = (ms: number) =>
@@ -1800,8 +1823,15 @@ export function ZpdMultiBoardClassroom({
             selfPeerId={selfPeerId}
             students={students}
             liveBroadcast={liveBroadcast}
+            micGovernance={sharedState.micGovernance}
+            activeStudentId={activeStudent.id}
+            activeStudentGrade={activeStudent.grade}
+            activeStudentBoardId={studentResolvedBoard.id}
             incomingSignal={incomingSignal}
             onUpdateBroadcast={handleUpdateBroadcast}
+            onMicCommand={(ev: ClientWsEvent) => {
+              clientRef.current?.send(ev);
+            }}
             onSendSignal={handleSendWebRtcSignal}
             onMediaStatusChange={setMediaActive}
           />
@@ -2013,6 +2043,16 @@ export function ZpdMultiBoardClassroom({
                         authorRole="teacher"
                         authorName={currentDisplayName}
                         height={240}
+                        defaultToolMode={
+                          governanceConfig.classroomControlPolicy.defaultWhiteboardMode
+                        }
+                        allowPersonalGoogleDrive={
+                          governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
+                        }
+                        allowAiHandwritingToLatex={
+                          governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
+                        }
+                        onOpenCalculator={handleOpenCalculatorFromBoard}
                         onAddStroke={handleAddWhiteboardStroke}
                         onAddNote={handleAddWhiteboardNote}
                         onUndo={handleUndoWhiteboard}
@@ -2373,6 +2413,16 @@ export function ZpdMultiBoardClassroom({
                               authorName={currentDisplayName}
                               height={isFocused ? 280 : 210}
                               compact={!isFocused}
+                              defaultToolMode={
+                                governanceConfig.classroomControlPolicy.defaultWhiteboardMode
+                              }
+                              allowPersonalGoogleDrive={
+                                governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
+                              }
+                              allowAiHandwritingToLatex={
+                                governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
+                              }
+                              onOpenCalculator={handleOpenCalculatorFromBoard}
                               onAddStroke={handleAddWhiteboardStroke}
                               onAddNote={handleAddWhiteboardNote}
                               onUndo={handleUndoWhiteboard}
@@ -2789,6 +2839,16 @@ export function ZpdMultiBoardClassroom({
                           authorRole="student"
                           authorName={activeStudent.name}
                           height={250}
+                          defaultToolMode={
+                            governanceConfig.classroomControlPolicy.defaultWhiteboardMode
+                          }
+                          allowPersonalGoogleDrive={
+                            governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
+                          }
+                          allowAiHandwritingToLatex={
+                            governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
+                          }
+                          onOpenCalculator={handleOpenCalculatorFromBoard}
                           onAddStroke={handleAddWhiteboardStroke}
                           onAddNote={handleAddWhiteboardNote}
                           onUndo={handleUndoWhiteboard}
@@ -3124,6 +3184,16 @@ export function ZpdMultiBoardClassroom({
                   authorRole="teacher"
                   authorName={currentDisplayName}
                   height={380}
+                  defaultToolMode={
+                    governanceConfig.classroomControlPolicy.defaultWhiteboardMode
+                  }
+                  allowPersonalGoogleDrive={
+                    governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
+                  }
+                  allowAiHandwritingToLatex={
+                    governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
+                  }
+                  onOpenCalculator={handleOpenCalculatorFromBoard}
                   onAddStroke={handleAddWhiteboardStroke}
                   onAddNote={handleAddWhiteboardNote}
                   onUndo={handleUndoWhiteboard}
@@ -3144,10 +3214,12 @@ export function ZpdMultiBoardClassroom({
         </div>
       )}
 
-      {/* VIETNAMESE MOET-APPROVED SCIENTIFIC CALCULATORS (TEACHER & STUDENT SMART BOARD / SCRATCHPAD) */}
+      {/* VIETNAMESE MOET-APPROVED SCIENTIFIC CALCULATORS (DRAGGABLE & CORNER-DOCKABLE) */}
       <MoetCalculatorWidget
         isOpen={showMoetCalculator}
         onClose={() => setShowMoetCalculator(false)}
+        restoreSignal={calcRestoreSignal}
+        governanceConfig={governanceConfig}
         role={roleView}
         incomingMirror={calcMirrorState}
         onBroadcastKeystroke={(payload) => {
@@ -3157,18 +3229,22 @@ export function ZpdMultiBoardClassroom({
           });
         }}
         contextLabel={
-          roleView === 'student'
-            ? `Nháp Toán của ${activeStudent.name} (${activeStudent.grade})`
-            : `Bảng Giảng dạy Thầy (${(focusedBoardId || 'board-1').toUpperCase()})`
+          calcTargetBoardId
+            ? `Bảng ${calcTargetBoardId.toUpperCase()} · ${roleView === 'student' ? activeStudent.name : currentDisplayName}`
+            : roleView === 'student'
+              ? `Nháp Toán của ${activeStudent.name} (${activeStudent.grade})`
+              : `Bảng Giảng dạy Thầy (${(focusedBoardId || 'board-1').toUpperCase()})`
         }
         onInsertResult={(resultText) => {
           const targetBoardId =
-            roleView === 'student' ? studentResolvedBoard.id : focusedBoardId || 'board-1';
+            calcTargetBoardId ||
+            (roleView === 'student' ? studentResolvedBoard.id : focusedBoardId || 'board-1');
           handleAddWhiteboardNote(targetBoardId, {
             id: `calc-note-${Date.now()}`,
             text: `Máy tính GD&ĐT: ${resultText}`,
-            x: 80 + Math.round(Math.random() * 140),
-            y: 70 + Math.round(Math.random() * 120),
+            isFormula: true,
+            x: Math.round((0.14 + Math.random() * 0.34) * 1000) / 1000,
+            y: Math.round((0.18 + Math.random() * 0.36) * 1000) / 1000,
             color: '#0F2D52',
             authorName: currentDisplayName,
             authorRole: roleView === 'teacher' ? 'teacher' : 'student',

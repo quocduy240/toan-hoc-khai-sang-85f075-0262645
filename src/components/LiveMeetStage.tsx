@@ -12,14 +12,25 @@ import {
   Users,
   PhoneOff,
   AlertCircle,
+  Hand,
+  ShieldAlert,
+  Lock,
+  Unlock,
+  RotateCcw,
+  CheckCircle2,
+  Clock,
+  VolumeX,
 } from 'lucide-react';
 import type { ZpdClassroomStudent } from '../data/zpdClassroomData';
-import type {
-  ClassroomPeer,
-  ClassroomRole,
-  TeacherAudioTargetScope,
-  TeacherLiveBroadcastState,
-  WebRtcSignalPayload,
+import {
+  DEFAULT_MIC_GOVERNANCE,
+  type ClassroomPeer,
+  type ClassroomRole,
+  type ClientWsEvent,
+  type MicGovernanceState,
+  type TeacherAudioTargetScope,
+  type TeacherLiveBroadcastState,
+  type WebRtcSignalPayload,
 } from '../types/zpdWhiteboard';
 import type { IncomingWebRtcSignal } from '../services/zpdRealtimeService';
 
@@ -30,8 +41,13 @@ interface LiveMeetStageProps {
   selfPeerId: string | null;
   students: ZpdClassroomStudent[];
   liveBroadcast: TeacherLiveBroadcastState;
+  micGovernance?: MicGovernanceState;
+  activeStudentId?: string;
+  activeStudentGrade?: string;
+  activeStudentBoardId?: string;
   incomingSignal: IncomingWebRtcSignal | null;
   onUpdateBroadcast: (patch: Partial<TeacherLiveBroadcastState>) => void;
+  onMicCommand?: (event: ClientWsEvent) => void;
   onSendSignal: (payload: WebRtcSignalPayload) => void;
   onMediaStatusChange: (active: boolean) => void;
 }
@@ -50,6 +66,34 @@ const SCOPE_LABELS: Record<TeacherAudioTargetScope, string> = {
   private: 'Giảng riêng 1-1 với Học sinh',
 };
 
+function playSoftEmergencyChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    // Ignore autoplay restrictions
+  }
+}
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export function LiveMeetStage({
   roleView,
   displayName,
@@ -57,8 +101,13 @@ export function LiveMeetStage({
   selfPeerId,
   students,
   liveBroadcast,
+  micGovernance = DEFAULT_MIC_GOVERNANCE,
+  activeStudentId,
+  activeStudentGrade = 'Học sinh',
+  activeStudentBoardId = 'board-1',
   incomingSignal,
   onUpdateBroadcast,
+  onMicCommand,
   onSendSignal,
   onMediaStatusChange,
 }: LiveMeetStageProps) {
@@ -66,17 +115,73 @@ export function LiveMeetStage({
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const prevEmergencyIdRef = useRef<string | null>(null);
 
   const [camOn, setCamOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [emergencyReasonDraft, setEmergencyReasonDraft] = useState('');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [remoteStreams, setRemoteStreams] = useState<
     Array<{ peerId: string; name: string; role: ClassroomRole; stream: MediaStream }>
   >([]);
 
   const isParentObserver = roleView === 'parent';
   const isTeacher = roleView === 'teacher';
+  const isStudent = roleView === 'student';
+
+  const effectiveStudentId = activeStudentId || students[0]?.id || 'stu-1';
+  const isHandRaised = micGovernance.handRaiseQueue.some((h) => h.studentId === effectiveStudentId);
+  const handQueuePos =
+    micGovernance.handRaiseQueue.findIndex((h) => h.studentId === effectiveStudentId) + 1;
+
+  const isEmergencyActive =
+    Boolean(micGovernance.emergencySpeaker) &&
+    (micGovernance.emergencySpeaker?.expiresAtMs || 0) > nowMs;
+  const isSelfEmergencySpeaker =
+    isEmergencyActive && micGovernance.emergencySpeaker?.studentId === effectiveStudentId;
+  const isSelfGrantedByTeacher = micGovernance.allowedStudentIds.includes(effectiveStudentId);
+
+  const studentCanSpeak =
+    !isStudent ||
+    !micGovernance.masterMuteStudents ||
+    isSelfGrantedByTeacher ||
+    isSelfEmergencySpeaker;
+
+  const selfCooldownUntil =
+    micGovernance.emergencyCooldownUntilByStudent[effectiveStudentId] || 0;
+  const isManualOnlyLock = selfCooldownUntil >= 8_000_000_000_000;
+  const selfCooldownRemainMs = Math.max(0, selfCooldownUntil - nowMs);
+  const canTriggerEmergency =
+    isStudent &&
+    micGovernance.emergencyEnabled &&
+    !isEmergencyActive &&
+    selfCooldownRemainMs === 0;
+
+  // Tick every 1s whenever an emergency timer or cooldown is running
+  const hasAnyActiveTimer =
+    Boolean(micGovernance.emergencySpeaker) ||
+    Object.values(micGovernance.emergencyCooldownUntilByStudent).some(
+      (ts) => ts > nowMs && ts < 8_000_000_000_000
+    );
+
+  useEffect(() => {
+    if (!hasAnyActiveTimer) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasAnyActiveTimer]);
+
+  // Play soft chime when a new emergency priority mic starts
+  useEffect(() => {
+    const curId = micGovernance.emergencySpeaker
+      ? `${micGovernance.emergencySpeaker.studentId}-${micGovernance.emergencySpeaker.startedAtMs}`
+      : null;
+    if (curId && curId !== prevEmergencyIdRef.current) {
+      playSoftEmergencyChime();
+    }
+    prevEmergencyIdRef.current = curId;
+  }, [micGovernance.emergencySpeaker]);
 
   const stopAllTracks = useCallback(() => {
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -94,6 +199,17 @@ export function LiveMeetStage({
     setScreenOn(false);
     onMediaStatusChange(false);
   }, [onMediaStatusChange]);
+
+  // Automatically enforce Teacher Mic Governance on Student audio tracks
+  useEffect(() => {
+    if (isStudent && !studentCanSpeak && micOn) {
+      localStreamRef.current?.getAudioTracks().forEach((t) => t.stop());
+      setMicOn(false);
+      setMediaError(
+        'Micro của em đã tự động tắt theo quyền điều phối của Thầy giáo (hoặc hết thời lượng Mic khẩn cấp).'
+      );
+    }
+  }, [isStudent, studentCanSpeak, micOn]);
 
   // Automatically lock mic/cam off if user switches to Parent Silent Observer
   useEffect(() => {
@@ -157,7 +273,6 @@ export function LiveMeetStage({
     [isParentObserver, onSendSignal]
   );
 
-  // Handle incoming WebRTC signaling offers/answers/ICE candidates
   useEffect(() => {
     if (!incomingSignal) return;
     let cancelled = false;
@@ -225,6 +340,14 @@ export function LiveMeetStage({
     if (isParentObserver) return;
     setMediaError(null);
 
+    // Enforce Teacher Supreme Mic Authority for Students
+    if (kind === 'audio' && !micOn && isStudent && !studentCanSpeak) {
+      setMediaError(
+        'Thầy đang giữ quyền điều phối Micro lớp học. Em hãy bấm "Giơ tay xin phát biểu" chờ Thầy duyệt, hoặc dùng nút "Mic ưu tiên khẩn cấp" nếu thật sự cần hỏi gấp!'
+      );
+      return;
+    }
+
     if (kind === 'video' && camOn) {
       localStreamRef.current?.getVideoTracks().forEach((t) => t.stop());
       setCamOn(false);
@@ -242,7 +365,7 @@ export function LiveMeetStage({
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setMediaError(
-        'Trình duyệt hiện tại không hỗ trợ Camera/Mic trực tiếp. Bạn vẫn có thể sử dụng đầy đủ Bảng CAD, định tuyến 1-1 và gửi câu hỏi.'
+        'Trình duyệt hiện tại không hỗ trợ Camera/Mic trực tiếp. Bạn vẫn có thể sử dụng đầy đủ Bảng Toán, Giơ tay & Điều phối lớp.'
       );
       return;
     }
@@ -266,7 +389,7 @@ export function LiveMeetStage({
       await broadcastOfferToPeers(stream);
     } catch {
       setMediaError(
-        'Không tìm thấy thiết bị Camera/Micro hoặc quyền trình duyệt đang bị chặn. Chế độ giảng dạy Bảng CAD & âm thanh mô phỏng vẫn sẵn sàng.'
+        'Không tìm thấy thiết bị Camera/Micro hoặc quyền trình duyệt đang bị chặn. Quyền điều phối âm thanh & Bảng Toán vẫn hoạt động đồng bộ.'
       );
     }
   }
@@ -306,14 +429,28 @@ export function LiveMeetStage({
 
   const privateTargetStudent = students.find((s) => s.id === liveBroadcast.privateStudentId);
 
+  // Cooldown list for Teacher to unlock a student's 2nd emergency turn anytime
+  const lockedEmergencyStudents = Object.entries(micGovernance.emergencyCooldownUntilByStudent)
+    .filter(([, until]) => until > nowMs)
+    .map(([studentId, until]) => {
+      const stu = students.find((s) => s.id === studentId);
+      return {
+        studentId,
+        name: stu?.name || studentId,
+        grade: stu?.grade || '',
+        until,
+      };
+    });
+
   return (
     <section className="rounded-xl bg-[#0F2D52] text-white border border-[#163B6B] overflow-hidden">
+      {/* Row 1: Room Header & Media Controls */}
       <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/10">
         <div className="flex flex-wrap items-center gap-3 min-w-0">
           <div className="inline-flex items-center gap-2 text-xs font-semibold">
             <Radio className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
             <span className="font-display text-sm font-bold text-white">
-              Phòng Trực Tuyến Zoom/Meet · Toán Học Khai Sáng
+              Phòng Trực Tuyến · Điều phối Micro Chủ động
             </span>
           </div>
           <span aria-hidden="true" className="text-white/25">
@@ -322,7 +459,7 @@ export function LiveMeetStage({
           <span className="text-xs text-slate-200 inline-flex items-center gap-1.5">
             <Volume2 className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
             <span>
-              Kênh giảng hiện tại:{' '}
+              Kênh giảng:{' '}
               <strong className="text-amber-300">
                 {liveBroadcast.audioScope === 'private' && privateTargetStudent
                   ? `Giảng riêng 1-1: ${privateTargetStudent.name} (${privateTargetStudent.grade})`
@@ -360,18 +497,33 @@ export function LiveMeetStage({
             <button
               type="button"
               onClick={() => void toggleCameraOrMic('audio')}
+              title={
+                isStudent && !studentCanSpeak
+                  ? 'Thầy đang khóa Mic lớp — hãy Giơ tay chờ Thầy cấp phép hoặc dùng Mic khẩn cấp'
+                  : 'Bật/tắt Micro'
+              }
               className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 micOn
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  : 'bg-white/10 hover:bg-white/20 text-white'
+                  : isStudent && !studentCanSpeak
+                    ? 'bg-slate-700/70 text-slate-300 border border-white/15'
+                    : 'bg-white/10 hover:bg-white/20 text-white'
               }`}
             >
               {micOn ? (
                 <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : isStudent && !studentCanSpeak ? (
+                <Lock className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
               ) : (
                 <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>{micOn ? 'Tắt Mic' : 'Bật Mic'}</span>
+              <span>
+                {micOn
+                  ? 'Tắt Mic'
+                  : isStudent && !studentCanSpeak
+                    ? 'Mic đang chờ Thầy cấp'
+                    : 'Bật Mic'}
+              </span>
             </button>
 
             <button
@@ -405,70 +557,428 @@ export function LiveMeetStage({
         )}
       </div>
 
-      {/* Teacher Audience / Multi-Class Audio Routing Controls */}
-      {isTeacher && (
-        <div className="px-4 py-2.5 bg-[#163B6B]/70 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-slate-200 mr-1">Chọn phạm vi giảng & âm thanh:</span>
-            {(
-              [
-                ['all', 'Toàn lớp'],
-                ['board-1', 'Bảng 1 (L5)'],
-                ['board-2', 'Bảng 2 (L8)'],
-                ['board-3', 'Bảng 3 (L9)'],
-                ['board-4', 'Bảng 4 (L11)'],
-                ['bridge', 'Bảng Liên thông'],
-                ['private', 'Nói riêng 1-1'],
-              ] as Array<[TeacherAudioTargetScope, string]>
-            ).map(([scopeKey, label]) => (
+      {/* ACTIVE EMERGENCY PRIORITY MIC BANNER (VISIBLE TO ENTIRE CLASSROOM) */}
+      {isEmergencyActive && micGovernance.emergencySpeaker && (
+        <div className="px-4 py-2.5 bg-[#C8102E] text-white border-b border-red-300/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldAlert className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+            <span className="font-bold">
+              MIC ƯU TIÊN KHẨN CẤP: {micGovernance.emergencySpeaker.studentName} (
+              {micGovernance.emergencySpeaker.grade})
+            </span>
+            {micGovernance.emergencySpeaker.reason && (
+              <span className="text-red-100 truncate">
+                — “{micGovernance.emergencySpeaker.reason}”
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="px-2 py-0.5 rounded bg-black/30 font-mono font-bold text-amber-200 tabular-nums">
+              Tự trả Mic Thầy sau{' '}
+              {Math.max(
+                0,
+                Math.ceil((micGovernance.emergencySpeaker.expiresAtMs - nowMs) / 1000)
+              )}
+              s
+            </span>
+            {isTeacher && onMicCommand && (
               <button
-                key={scopeKey}
                 type="button"
                 onClick={() =>
-                  onUpdateBroadcast({
-                    audioScope: scopeKey,
-                    privateStudentId:
-                      scopeKey === 'private'
-                        ? liveBroadcast.privateStudentId || students[0]?.id || null
-                        : null,
+                  onMicCommand({
+                    type: 'mic:teacher_revoke_student',
+                    payload: { studentId: micGovernance.emergencySpeaker!.studentId },
                   })
                 }
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                  liveBroadcast.audioScope === scopeKey
-                    ? 'bg-white text-[#0F2D52]'
-                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                className="px-2.5 py-1 rounded bg-white text-[#C8102E] hover:bg-slate-100 font-bold whitespace-nowrap cursor-pointer"
+              >
+                Thu hồi Mic ngay
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TEACHER SUPREME MICROPHONE GOVERNANCE & AUDIENCE ORCHESTRATION */}
+      {isTeacher && (
+        <div className="px-4 py-2.5 bg-[#163B6B]/75 border-b border-white/10 space-y-2.5 text-xs">
+          {/* Row A: Teacher Master Mic Governance Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-bold text-amber-200 inline-flex items-center gap-1 mr-1">
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Điều phối Micro (Quyền Thầy):</span>
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onMicCommand?.({
+                    type: 'mic:teacher_set_policy',
+                    payload: { masterMuteStudents: !micGovernance.masterMuteStudents },
+                  })
+                }
+                className={`h-7 px-2.5 rounded-md font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  micGovernance.masterMuteStudents
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-amber-500 text-slate-950'
                 }`}
               >
-                {label}
+                {micGovernance.masterMuteStudents ? (
+                  <>
+                    <Lock className="w-3 h-3" aria-hidden="true" />
+                    <span>Trật tự: HS giơ tay mới nói</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="w-3 h-3" aria-hidden="true" />
+                    <span>Đang mở Mic tự do cả lớp</span>
+                  </>
+                )}
               </button>
-            ))}
+
+              <button
+                type="button"
+                onClick={() => onMicCommand?.({ type: 'mic:teacher_mute_all' })}
+                className="h-7 px-2.5 rounded-md bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <VolumeX className="w-3 h-3" aria-hidden="true" />
+                <span>Tắt toàn bộ Mic HS</span>
+              </button>
+            </div>
+
+            {/* Teacher Quick Cooldown & Emergency Settings */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <label className="inline-flex items-center gap-1 text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={micGovernance.emergencyEnabled}
+                  onChange={(e) =>
+                    onMicCommand?.({
+                      type: 'mic:teacher_set_policy',
+                      payload: { emergencyEnabled: e.target.checked },
+                    })
+                  }
+                />
+                <span>Cho phép Mic khẩn</span>
+              </label>
+
+              <label className="inline-flex items-center gap-1 text-slate-200">
+                <Clock className="w-3 h-3 text-amber-300" aria-hidden="true" />
+                <span>Hồi quyền:</span>
+                <select
+                  aria-label="Thời gian hồi quyền Mic khẩn cấp"
+                  value={micGovernance.emergencyCooldownMinutes}
+                  onChange={(e) =>
+                    onMicCommand?.({
+                      type: 'mic:teacher_set_policy',
+                      payload: { emergencyCooldownMinutes: Number(e.target.value) },
+                    })
+                  }
+                  className="h-7 px-1.5 rounded bg-white text-[#0F2D52] font-semibold"
+                >
+                  <option value={3}>3 phút</option>
+                  <option value={5}>5 phút</option>
+                  <option value={10}>10 phút</option>
+                  <option value={15}>15 phút</option>
+                  <option value={0}>Chỉ Thầy mở lại</option>
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-1 text-slate-200">
+                <span>Nói khẩn:</span>
+                <select
+                  aria-label="Thời lượng tối đa mỗi lượt Mic khẩn cấp"
+                  value={micGovernance.emergencyMaxDurationSec}
+                  onChange={(e) =>
+                    onMicCommand?.({
+                      type: 'mic:teacher_set_policy',
+                      payload: { emergencyMaxDurationSec: Number(e.target.value) },
+                    })
+                  }
+                  className="h-7 px-1.5 rounded bg-white text-[#0F2D52] font-semibold"
+                >
+                  <option value={15}>15 giây</option>
+                  <option value={20}>20 giây</option>
+                  <option value={30}>30 giây</option>
+                </select>
+              </label>
+            </div>
           </div>
 
-          {liveBroadcast.audioScope === 'private' && (
-            <select
-              aria-label="Chọn học sinh nói riêng 1-1"
-              value={liveBroadcast.privateStudentId || students[0]?.id || ''}
-              onChange={(e) =>
-                onUpdateBroadcast({
-                  audioScope: 'private',
-                  privateStudentId: e.target.value,
-                })
-              }
-              className="h-7 px-2.5 rounded-md bg-white text-[#0F2D52] text-xs font-semibold"
-            >
-              {students.map((s) => (
-                <option key={s.id} value={s.id}>
-                  1-1: {s.name} ({s.grade})
-                </option>
+          {/* Row B: Hand-Raise Queue, Granted Mics, & Emergency Cooldown Reset */}
+          {(micGovernance.handRaiseQueue.length > 0 ||
+            micGovernance.allowedStudentIds.length > 0 ||
+            lockedEmergencyStudents.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-white/10">
+              {micGovernance.handRaiseQueue.map((h, idx) => (
+                <div
+                  key={h.studentId}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-300/50 text-amber-100"
+                >
+                  <Hand className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span className="font-semibold">
+                    #{idx + 1} {h.studentName} ({h.grade})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onMicCommand?.({
+                        type: 'mic:teacher_grant_student',
+                        payload: { studentId: h.studentId, studentName: h.studentName },
+                      })
+                    }
+                    className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    Cấp Mic
+                  </button>
+                </div>
               ))}
-            </select>
+
+              {micGovernance.allowedStudentIds.map((sid) => {
+                const stu = students.find((s) => s.id === sid);
+                return (
+                  <div
+                    key={sid}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/25 border border-emerald-300/50 text-emerald-100"
+                  >
+                    <Mic className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                    <span className="font-semibold">{stu?.name || sid} đang có Mic</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onMicCommand?.({
+                          type: 'mic:teacher_revoke_student',
+                          payload: { studentId: sid },
+                        })
+                      }
+                      className="px-2 py-0.5 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      Thu hồi
+                    </button>
+                  </div>
+                );
+              })}
+
+              {lockedEmergencyStudents.map((item) => (
+                <div
+                  key={item.studentId}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-slate-200"
+                >
+                  <Clock className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span className="text-[11px]">
+                    {item.name}:{' '}
+                    {item.until >= 8_000_000_000_000
+                      ? 'Đã hết 1 lượt khẩn'
+                      : `Hồi sau ${formatCountdown(item.until - nowMs)}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onMicCommand?.({
+                        type: 'mic:teacher_reset_emergency',
+                        payload: { studentId: item.studentId },
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white text-[#0F2D52] hover:bg-amber-100 text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                    title="Cho phép học sinh này có thêm lượt Mic khẩn cấp ngay mà không cần đợi hết giờ chờ"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" aria-hidden="true" />
+                    <span>Cấp lại lượt khẩn</span>
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
+
+          {/* Row C: Multi-Class Audio Routing Scope */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-slate-200 mr-1">Phạm vi giảng & âm thanh:</span>
+              {(
+                [
+                  ['all', 'Toàn lớp'],
+                  ['board-1', 'Bảng 1 (L5)'],
+                  ['board-2', 'Bảng 2 (L8)'],
+                  ['board-3', 'Bảng 3 (L9)'],
+                  ['board-4', 'Bảng 4 (L11)'],
+                  ['bridge', 'Bảng Liên thông'],
+                  ['private', 'Nói riêng 1-1'],
+                ] as Array<[TeacherAudioTargetScope, string]>
+              ).map(([scopeKey, label]) => (
+                <button
+                  key={scopeKey}
+                  type="button"
+                  onClick={() =>
+                    onUpdateBroadcast({
+                      audioScope: scopeKey,
+                      privateStudentId:
+                        scopeKey === 'private'
+                          ? liveBroadcast.privateStudentId || students[0]?.id || null
+                          : null,
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                    liveBroadcast.audioScope === scopeKey
+                      ? 'bg-white text-[#0F2D52]'
+                      : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {liveBroadcast.audioScope === 'private' && (
+              <select
+                aria-label="Chọn học sinh nói riêng 1-1"
+                value={liveBroadcast.privateStudentId || students[0]?.id || ''}
+                onChange={(e) =>
+                  onUpdateBroadcast({
+                    audioScope: 'private',
+                    privateStudentId: e.target.value,
+                  })
+                }
+                className="h-7 px-2.5 rounded-md bg-white text-[#0F2D52] text-xs font-semibold"
+              >
+                {students.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    1-1: {s.name} ({s.grade})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* STUDENT ACTIVE MICROPHONE, HAND-RAISE & 1-TIME EMERGENCY PRIORITY BAR */}
+      {isStudent && (
+        <div className="px-4 py-2.5 bg-[#163B6B]/75 border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {studentCanSpeak ? (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-200">
+                <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
+                <span>
+                  {isSelfEmergencySpeaker
+                    ? `Em đang dùng Mic ưu tiên khẩn cấp (còn ${Math.max(
+                        0,
+                        Math.ceil((micGovernance.emergencySpeaker!.expiresAtMs - nowMs) / 1000)
+                      )}s) — hãy nói ngắn gọn nhé!`
+                    : 'Thầy đã cho phép mở Micro — em có thể bấm "Bật Mic" ở trên để phát biểu.'}
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-slate-200">
+                <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                <span>
+                  Thầy đang giữ quyền điều phối Micro. Muốn phát biểu, em hãy{' '}
+                  <strong className="text-amber-200">Giơ tay chờ Thầy gọi</strong> nhé.
+                </span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Hand Raise Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!onMicCommand) return;
+                if (isHandRaised) {
+                  onMicCommand({
+                    type: 'mic:student_lower_hand',
+                    payload: { studentId: effectiveStudentId },
+                  });
+                } else {
+                  onMicCommand({
+                    type: 'mic:student_raise_hand',
+                    payload: {
+                      studentId: effectiveStudentId,
+                      studentName: displayName,
+                      grade: activeStudentGrade,
+                      boardId: activeStudentBoardId,
+                    },
+                  });
+                }
+              }}
+              className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                isHandRaised
+                  ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                  : 'bg-white text-[#0F2D52] hover:bg-slate-100'
+              }`}
+            >
+              <Hand className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {isHandRaised
+                  ? `Đang giơ tay (#${handQueuePos}) · Bấm hạ tay`
+                  : 'Giơ tay xin phát biểu'}
+              </span>
+            </button>
+
+            {/* 1-Time Emergency Priority Mic Controls */}
+            {micGovernance.emergencyEnabled && (
+              <div className="flex items-center gap-1.5">
+                {canTriggerEmergency && (
+                  <input
+                    type="text"
+                    value={emergencyReasonDraft}
+                    onChange={(e) => setEmergencyReasonDraft(e.target.value)}
+                    placeholder="Lý do khẩn (tuỳ chọn)..."
+                    className="hidden md:block h-8 w-44 px-2.5 rounded-lg bg-white/15 border border-white/25 text-white placeholder:text-slate-300 text-[11px] focus:outline-none focus:bg-white/20"
+                  />
+                )}
+                <button
+                  type="button"
+                  disabled={!canTriggerEmergency}
+                  onClick={() => {
+                    onMicCommand?.({
+                      type: 'mic:student_trigger_emergency',
+                      payload: {
+                        studentId: effectiveStudentId,
+                        studentName: displayName,
+                        grade: activeStudentGrade,
+                        reason: emergencyReasonDraft.trim() || 'Em cần hỏi gấp ý đang giảng ạ',
+                      },
+                    });
+                    setEmergencyReasonDraft('');
+                  }}
+                  title={
+                    canTriggerEmergency
+                      ? `Giành mic khẩn cấp 1 lần (${micGovernance.emergencyMaxDurationSec}s). Sau đó sẽ khóa ${
+                          micGovernance.emergencyCooldownMinutes > 0
+                            ? `${micGovernance.emergencyCooldownMinutes} phút`
+                            : 'tới khi Thầy cho phép lượt 2'
+                        }.`
+                      : 'Chưa thể bấm Mic khẩn cấp lúc này'
+                  }
+                  className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    canTriggerEmergency
+                      ? 'bg-[#C8102E] hover:bg-[#A30D25] text-white cursor-pointer shadow-sm'
+                      : 'bg-white/10 text-slate-300 border border-white/15 cursor-not-allowed'
+                  }`}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isSelfEmergencySpeaker
+                      ? `Đang nói ưu tiên (${Math.max(
+                          0,
+                          Math.ceil((micGovernance.emergencySpeaker!.expiresAtMs - nowMs) / 1000)
+                        )}s)`
+                      : selfCooldownRemainMs > 0
+                        ? isManualOnlyLock
+                          ? 'Đã dùng lượt khẩn · Chờ Thầy mở lại'
+                          : `Hồi Mic khẩn: ${formatCountdown(selfCooldownRemainMs)}`
+                        : `Nói ưu tiên khẩn cấp (1 lượt · ${micGovernance.emergencyMaxDurationSec}s)`}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
       {/* Video & Presence Strip */}
       <div className="px-4 py-3 flex flex-wrap items-center gap-3">
-        {/* Local Video Preview Tile when camera/screen active */}
         {(camOn || screenOn) && (
           <div className="w-44 h-24 rounded-lg overflow-hidden border border-white/20 bg-slate-900 relative shrink-0">
             <video
@@ -484,32 +994,37 @@ export function LiveMeetStage({
           </div>
         )}
 
-        {/* Remote Live Video Streams */}
         {remoteStreams.map((rs) => (
           <RemoteVideoTile key={rs.peerId} name={rs.name} stream={rs.stream} />
         ))}
 
-        {/* Connected Participants Compact Summary */}
-        <div className="flex-1 min-w-[220px] flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium">
-            <Users className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Trong phòng ({peers.length}):</span>
-          </span>
-          {peers.slice(0, 8).map((p) => (
-            <span
-              key={p.peerId}
-              className="px-2 py-0.5 rounded bg-white/10 text-[11px] text-slate-100 whitespace-nowrap"
-            >
-              {p.displayName} ·{' '}
-              {p.role === 'teacher'
-                ? 'GV'
-                : p.role === 'parent'
-                  ? 'PH Dự thính'
-                  : p.role === 'principal'
-                    ? 'Hiệu trưởng'
-                    : 'HS'}
+        <div className="flex-1 min-w-[220px] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium">
+              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Trong phòng ({peers.length}):</span>
             </span>
-          ))}
+            {peers.slice(0, 8).map((p) => (
+              <span
+                key={p.peerId}
+                className="px-2 py-0.5 rounded bg-white/10 text-[11px] text-slate-100 whitespace-nowrap"
+              >
+                {p.displayName} ·{' '}
+                {p.role === 'teacher'
+                  ? 'GV'
+                  : p.role === 'parent'
+                    ? 'PH Dự thính'
+                    : p.role === 'principal'
+                      ? 'Hiệu trưởng'
+                      : 'HS'}
+              </span>
+            ))}
+          </div>
+          {micGovernance.lastEventNote && (
+            <span className="text-[11px] text-amber-200/90 truncate max-w-full">
+              {micGovernance.lastEventNote}
+            </span>
+          )}
         </div>
       </div>
 
