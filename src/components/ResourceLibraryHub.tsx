@@ -80,6 +80,9 @@ import {
 } from '../services/libraryService';
 import { isBootstrappedAdminUser } from '../services/operationsService';
 import { MathFormula } from './MathFormula';
+import type { ClassRecordingItem, RecordingChapter } from '../types/recordings';
+import { buildYoutubeEmbedUrl, fetchRecordingsSnapshot } from '../services/recordingsService';
+import { ThreeTierExplanationPanel } from './ThreeTierExplanationPanel';
 
 interface ResourceLibraryHubProps {
   lang: Lang;
@@ -87,6 +90,7 @@ interface ResourceLibraryHubProps {
   onBackToHome: () => void;
   onOpenZpdClassroom: () => void;
   onOpenQuickJoin: () => void;
+  onOpenRecordingsArchive?: () => void;
 }
 
 type SpaceTab = 'center' | 'personal' | 'favorites';
@@ -149,6 +153,7 @@ export function ResourceLibraryHub({
   onBackToHome,
   onOpenZpdClassroom,
   onOpenQuickJoin,
+  onOpenRecordingsArchive,
 }: ResourceLibraryHubProps) {
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
   const [demoRole, setDemoRole] = useState<'teacher' | 'student'>('teacher');
@@ -160,6 +165,8 @@ export function ResourceLibraryHub({
   );
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [recordingsList, setRecordingsList] = useState<ClassRecordingItem[]>([]);
+  const [activeInlineClipKey, setActiveInlineClipKey] = useState<string | null>(null);
 
   // Navigation & Infinite Customization State
   const [spaceTab, setSpaceTab] = useState<SpaceTab>('center');
@@ -302,8 +309,34 @@ export function ResourceLibraryHub({
   );
 
   useEffect(() => {
+    let mounted = true;
+    fetchRecordingsSnapshot()
+      .then((snap) => {
+        if (mounted) setRecordingsList(snap.recordings || []);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const linkedRecordingChapters = useMemo(() => {
+    if (!readingItem) return [] as Array<{ recording: ClassRecordingItem; chapter: RecordingChapter }>;
+    const matches: Array<{ recording: ClassRecordingItem; chapter: RecordingChapter }> = [];
+    for (const rec of recordingsList) {
+      for (const ch of rec.chapters || []) {
+        if (ch.linkedResourceId === readingItem.id) {
+          matches.push({ recording: rec, chapter: ch });
+        }
+      }
+    }
+    return matches;
+  }, [recordingsList, readingItem]);
+
+  useEffect(() => {
     if (readingItem) {
       setNoteDraft(readingItem.personalNote || '');
+      setActiveInlineClipKey(null);
     }
   }, [readingItem?.id]);
 
@@ -1071,6 +1104,16 @@ export function ResourceLibraryHub({
                 <Zap className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Vào lớp nhanh</span>
               </button>
+              {onOpenRecordingsArchive && (
+                <button
+                  type="button"
+                  onClick={onOpenRecordingsArchive}
+                  className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-amber-300/50 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-xs font-semibold items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <PlayCircle className="w-3.5 h-3.5" />
+                  <span>Kho Video Buổi Học</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenZpdClassroom}
@@ -1943,24 +1986,132 @@ export function ResourceLibraryHub({
                   </div>
                 )}
 
-                {/* Structured Formatted Content */}
+                {/* Smart Video-to-Document Timeline Overview Strip */}
+                {linkedRecordingChapters.length > 0 && (
+                  <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[#0F2D52] flex items-center gap-1.5">
+                        <PlayCircle className="w-4 h-4 text-[#C8102E]" />
+                        Video Buổi Học Thực Tế Nhúng Thông Minh theo Từng Bài Toán ({linkedRecordingChapters.length} đoạn)
+                      </p>
+                      {onOpenRecordingsArchive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReadingItemId(null);
+                            onOpenRecordingsArchive();
+                          }}
+                          className="text-[11px] font-bold text-[#0F2D52] underline cursor-pointer"
+                        >
+                          Mở toàn bộ Kho Video Buổi học →
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {linkedRecordingChapters.map(({ recording, chapter }) => {
+                        const clipKey = `${recording.id}:${chapter.id}`;
+                        const isOpen = activeInlineClipKey === clipKey;
+                        return (
+                          <button
+                            key={clipKey}
+                            type="button"
+                            onClick={() =>
+                              setActiveInlineClipKey(isOpen ? null : clipKey)
+                            }
+                            className={`px-2.5 py-1.5 rounded-md text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                              isOpen
+                                ? 'bg-[#C8102E] text-white border-[#C8102E]'
+                                : 'bg-white text-[#0F2D52] border-emerald-300 hover:bg-[#0F2D52] hover:text-white'
+                            }`}
+                          >
+                            <PlayCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span className="font-mono tabular-nums">{chapter.timeLabel}</span>
+                            <span className="truncate max-w-[240px]">{chapter.topicTitle}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Structured Formatted Content + Inline Section Video Embeds */}
                 <div className="space-y-3 leading-[1.75]">
                   {readingItem.contentMarkdown.split(/\r?\n/).map((rawLine, idx) => {
                     const line = rawLine.trim();
                     if (!line) return <div key={idx} className="h-2" />;
                     if (line.startsWith('## ')) {
+                      const headingText = line.slice(3).trim();
+                      const headingLower = headingText.toLowerCase();
+                      const sectionClips = linkedRecordingChapters.filter(({ chapter }) => {
+                        const target = (chapter.linkedSectionHeading || '').trim().toLowerCase();
+                        return (
+                          target &&
+                          (headingLower.includes(target) || target.includes(headingLower))
+                        );
+                      });
+
                       return (
-                        <h3
-                          key={idx}
-                          className={`font-display font-bold pt-3 pb-1 border-b ${
-                            readerTheme === 'contrast'
-                              ? 'text-white border-slate-700'
-                              : 'text-[#0F2D52] border-slate-200'
-                          }`}
-                          style={{ fontSize: `${readerFontSize + 2}px` }}
-                        >
-                          {line.slice(3)}
-                        </h3>
+                        <div key={idx} className="space-y-2.5 pt-3">
+                          <h3
+                            className={`font-display font-bold pb-1 border-b ${
+                              readerTheme === 'contrast'
+                                ? 'text-white border-slate-700'
+                                : 'text-[#0F2D52] border-slate-200'
+                            }`}
+                            style={{ fontSize: `${readerFontSize + 2}px` }}
+                          >
+                            {headingText}
+                          </h3>
+                          {sectionClips.map(({ recording, chapter }) => {
+                            const clipKey = `${recording.id}:${chapter.id}`;
+                            const isOpen = activeInlineClipKey === clipKey;
+                            const embedUrl = buildYoutubeEmbedUrl(
+                              recording.youtubeUrl || recording.videoUrl,
+                              chapter.seconds
+                            );
+                            return (
+                              <div
+                                key={clipKey}
+                                className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-2.5 text-slate-900"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-bold uppercase tracking-wide text-[#C8102E]">
+                                      Video Giảng Đúng Phần Này · {recording.teacherName} ({recording.classGroupName})
+                                    </p>
+                                    <p className="text-xs font-bold text-[#0F2D52] mt-0.5">
+                                      [{chapter.timeLabel}] {chapter.topicTitle}
+                                    </p>
+                                    <p className="text-xs text-slate-600 mt-0.5">
+                                      {chapter.summaryVi}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setActiveInlineClipKey(isOpen ? null : clipKey)
+                                    }
+                                    className="px-3 py-1.5 rounded-md bg-[#C8102E] hover:bg-[#A60D26] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                                  >
+                                    <PlayCircle className="w-3.5 h-3.5" />
+                                    {isOpen ? 'Thu gọn Video' : `Xem ngay từ ${chapter.timeLabel}`}
+                                  </button>
+                                </div>
+                                {isOpen && embedUrl && (
+                                  <div className="aspect-video w-full rounded-md overflow-hidden border border-slate-300 bg-black">
+                                    <iframe
+                                      src={embedUrl}
+                                      title={`${recording.title} - ${chapter.topicTitle}`}
+                                      className="w-full h-full"
+                                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                      allowFullScreen
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       );
                     }
                     if (line.startsWith('### ')) {
@@ -1986,6 +2137,44 @@ export function ResourceLibraryHub({
                     return <p key={idx}>{line}</p>;
                   })}
                 </div>
+
+                {/* Standalone Expanded Player for any top-bar linked clip not matched to a ## heading */}
+                {activeInlineClipKey &&
+                  linkedRecordingChapters.some(
+                    ({ recording, chapter }) =>
+                      `${recording.id}:${chapter.id}` === activeInlineClipKey &&
+                      !readingItem.contentMarkdown
+                        .toLowerCase()
+                        .includes((chapter.linkedSectionHeading || '___').toLowerCase())
+                  ) &&
+                  (() => {
+                    const hit = linkedRecordingChapters.find(
+                      ({ recording, chapter }) =>
+                        `${recording.id}:${chapter.id}` === activeInlineClipKey
+                    );
+                    if (!hit) return null;
+                    const embedUrl = buildYoutubeEmbedUrl(
+                      hit.recording.youtubeUrl || hit.recording.videoUrl,
+                      hit.chapter.seconds
+                    );
+                    if (!embedUrl) return null;
+                    return (
+                      <div className="p-3 rounded-lg border border-blue-200 bg-blue-50/40 space-y-2">
+                        <p className="text-xs font-bold text-[#0F2D52]">
+                          Đang phát đoạn [{hit.chapter.timeLabel}] {hit.chapter.topicTitle} —{' '}
+                          {hit.recording.teacherName}
+                        </p>
+                        <div className="aspect-video w-full rounded-md overflow-hidden bg-black">
+                          <iframe
+                            src={embedUrl}
+                            title={hit.chapter.topicTitle}
+                            className="w-full h-full"
+                            allowFullScreen
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                 {/* Crisp KaTeX Formula Box */}
                 {readingItem.latexSnippets.length > 0 && (
@@ -2018,6 +2207,18 @@ export function ResourceLibraryHub({
                     <span>Mở liên kết tài nguyên gốc: {readingItem.externalUrl}</span>
                   </a>
                 )}
+
+                {/* 3-TIER ESCALATING EXPLANATION & REVIEW ENGINE ON EVERY DOCUMENT / EXAM / VIDEO */}
+                <ThreeTierExplanationPanel
+                  targetType="library"
+                  targetId={readingItem.id}
+                  targetTitle={readingItem.title}
+                  contextExcerpt={`${readingItem.summary}\n${readingItem.contentMarkdown}`}
+                  defaultSectionOrTimestamp={readingItem.subjectTopic || 'Toàn bài'}
+                  currentUserName={activeProfile.name}
+                  currentUserEmail={activeProfile.email}
+                  currentUserRole={activeProfile.role === 'student' ? 'student' : 'teacher'}
+                />
               </div>
 
               {/* Right Personal Notes & Instant Customization Sidebar */}

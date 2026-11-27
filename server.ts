@@ -44,6 +44,17 @@ import {
   type LibraryResourceItem,
   type LibrarySnapshot,
 } from './src/types/library.ts';
+import {
+  createInitialExplanationThreads,
+  createInitialRecordingsSnapshot,
+  type AiModerationReport,
+  type ClassRecordingItem,
+  type ClassroomAiAnalyticsReport,
+  type ExplanationThread,
+  type RecordingChapter,
+  type RecordingsSnapshot,
+  type YoutubePublishConfig,
+} from './src/types/recordings.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3127,6 +3138,886 @@ app.delete('/api/library/folders/:id', (req: Request, res: Response) => {
     updatedAt: nowIso,
   };
   res.json({ deleted: true, id });
+});
+
+// ============================================================================
+// CLASS RECORDINGS ARCHIVE, YOUTUBE AI SEO/MODERATION & EMAIL REPORTS
+// ============================================================================
+let recordingsState: RecordingsSnapshot = createInitialRecordingsSnapshot();
+
+// Seed env overrides for YouTube config if provided
+if (process.env.YOUTUBE_CHANNEL_NAME?.trim()) {
+  recordingsState.config.channelName = process.env.YOUTUBE_CHANNEL_NAME.trim();
+}
+if (process.env.YOUTUBE_CHANNEL_URL?.trim()) {
+  recordingsState.config.channelUrl = process.env.YOUTUBE_CHANNEL_URL.trim();
+}
+if (process.env.YOUTUBE_STUDIO_UPLOAD_URL?.trim()) {
+  recordingsState.config.studioUploadUrl = process.env.YOUTUBE_STUDIO_UPLOAD_URL.trim();
+}
+if (process.env.YOUTUBE_REPORT_EMAIL?.trim()) {
+  const envEmail = process.env.YOUTUBE_REPORT_EMAIL.trim().toLowerCase();
+  if (!recordingsState.config.reportRecipientEmails.includes(envEmail)) {
+    recordingsState.config.reportRecipientEmails.push(envEmail);
+  }
+}
+
+let explanationThreadsState: ExplanationThread[] = createInitialExplanationThreads();
+
+function parseTimeLabelSec(label: string): number {
+  const parts = String(label || '00:00')
+    .trim()
+    .split(':')
+    .map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] || 0;
+}
+
+app.get('/api/recordings', (_req: Request, res: Response) => {
+  res.json(recordingsState);
+});
+
+app.get('/api/recordings/config', (_req: Request, res: Response) => {
+  res.json(recordingsState.config);
+});
+
+app.put('/api/recordings/config', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<YoutubePublishConfig>;
+  const nowIso = new Date().toISOString();
+  const validVis = ['unlisted', 'private', 'public'];
+  const validEngines = ['browser_agent_playwright', 'youtube_data_api'];
+  const validModes = ['manual_approval', 'delegated_reviewer', 'ai_auto_agent'];
+
+  const nextConfig: YoutubePublishConfig = {
+    ...recordingsState.config,
+    channelName: cleanText(body.channelName, 160) || recordingsState.config.channelName,
+    channelUrl: cleanText(body.channelUrl, 400) || recordingsState.config.channelUrl,
+    studioUploadUrl: cleanText(body.studioUploadUrl, 400) || recordingsState.config.studioUploadUrl,
+    defaultVisibility: validVis.includes(String(body.defaultVisibility))
+      ? (body.defaultVisibility as YoutubePublishConfig['defaultVisibility'])
+      : recordingsState.config.defaultVisibility,
+    uploadEngine: validEngines.includes(String(body.uploadEngine))
+      ? (body.uploadEngine as YoutubePublishConfig['uploadEngine'])
+      : recordingsState.config.uploadEngine,
+    approvalMode: validModes.includes(String(body.approvalMode))
+      ? (body.approvalMode as YoutubePublishConfig['approvalMode'])
+      : recordingsState.config.approvalMode,
+    delegatedReviewerName:
+      body.delegatedReviewerName !== undefined
+        ? cleanText(body.delegatedReviewerName, 120)
+        : recordingsState.config.delegatedReviewerName,
+    delegatedReviewerEmail:
+      body.delegatedReviewerEmail !== undefined
+        ? cleanText(body.delegatedReviewerEmail, 160).toLowerCase()
+        : recordingsState.config.delegatedReviewerEmail,
+    reportRecipientEmails: Array.isArray(body.reportRecipientEmails)
+      ? body.reportRecipientEmails
+          .map((e) => cleanText(e, 160).toLowerCase())
+          .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+          .slice(0, 20)
+      : recordingsState.config.reportRecipientEmails,
+    aiMinPassScore:
+      typeof body.aiMinPassScore === 'number' && Number.isFinite(body.aiMinPassScore)
+        ? Math.max(50, Math.min(100, Math.round(body.aiMinPassScore)))
+        : recordingsState.config.aiMinPassScore,
+    autoIncludeWebsiteBacklink:
+      typeof body.autoIncludeWebsiteBacklink === 'boolean'
+        ? body.autoIncludeWebsiteBacklink
+        : recordingsState.config.autoIncludeWebsiteBacklink,
+    autoNotifyOnUpload:
+      typeof body.autoNotifyOnUpload === 'boolean'
+        ? body.autoNotifyOnUpload
+        : recordingsState.config.autoNotifyOnUpload,
+    updatedAt: nowIso,
+  };
+
+  recordingsState = {
+    ...recordingsState,
+    config: nextConfig,
+    updatedAt: nowIso,
+  };
+  res.json(nextConfig);
+});
+
+app.post('/api/recordings', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<ClassRecordingItem>;
+  const nowIso = new Date().toISOString();
+  const title = cleanText(body.title, 220);
+  if (!title) {
+    res.status(400).json({ error: 'Vui lòng nhập tiêu đề buổi học.' });
+    return;
+  }
+
+  const id =
+    cleanText(body.id, 80) ||
+    `rec-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+
+  const item: ClassRecordingItem = {
+    id,
+    title,
+    classGroupId: cleanText(body.classGroupId, 80) || 'grp-tks-general',
+    classGroupName: cleanText(body.classGroupName, 120) || 'Lớp Khai Sáng TKS',
+    grade: cleanText(body.grade, 60) || 'Lớp 8',
+    teacherEmail: cleanText(body.teacherEmail, 160).toLowerCase() || 'toankhaisang@gmail.com',
+    teacherName: cleanText(body.teacherName, 120) || 'ThS. Nguyễn Minh Khôi',
+    sessionDateIso: cleanText(body.sessionDateIso, 60) || nowIso,
+    durationMinutes:
+      typeof body.durationMinutes === 'number' && body.durationMinutes > 0
+        ? Math.min(360, Math.round(body.durationMinutes))
+        : 50,
+    subjectTopic: cleanText(body.subjectTopic, 200) || 'Chuyên đề Toán học Khai Sáng',
+    allowedEmails: Array.isArray(body.allowedEmails)
+      ? body.allowedEmails.map((e) => cleanText(e, 160).toLowerCase()).filter(Boolean).slice(0, 40)
+      : ['toankhaisang@gmail.com', 'duyvothucduong@gmail.com'],
+    videoUrl: cleanText(body.videoUrl, 500),
+    localFileName: cleanText(body.localFileName, 180) || `${id}.mp4`,
+    youtubeUrl: cleanText(body.youtubeUrl, 500),
+    youtubeTitle: cleanText(body.youtubeTitle, 140) || title.slice(0, 100),
+    youtubeDescription: cleanText(body.youtubeDescription, 5000),
+    youtubeTags: Array.isArray(body.youtubeTags)
+      ? body.youtubeTags.map((t) => cleanText(t, 40)).filter(Boolean).slice(0, 25)
+      : ['Toán Học Khai Sáng', cleanText(body.grade, 30) || 'Toán học'],
+    youtubePlaylist: cleanText(body.youtubePlaylist, 140) || 'Kho Bài Giảng Toán Học Khai Sáng',
+    youtubeCategory: cleanText(body.youtubeCategory, 60) || 'Education',
+    youtubeVisibility:
+      body.youtubeVisibility === 'public' ||
+      body.youtubeVisibility === 'private' ||
+      body.youtubeVisibility === 'unlisted'
+        ? body.youtubeVisibility
+        : recordingsState.config.defaultVisibility,
+    madeForKids: Boolean(body.madeForKids),
+    websiteSeoTitle: cleanText(body.websiteSeoTitle, 160) || `${title} | Toán Học Khai Sáng`,
+    websiteSeoDescription: cleanText(body.websiteSeoDescription, 400),
+    websiteSlug:
+      cleanText(body.websiteSlug, 160) ||
+      title
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 90),
+    chapters: Array.isArray(body.chapters) ? body.chapters.slice(0, 40) : [],
+    feedbackComments: Array.isArray(body.feedbackComments) ? body.feedbackComments.slice(0, 80) : [],
+    publishStatus: body.publishStatus || 'draft',
+    aiModeration: body.aiModeration || null,
+    approvedByEmail: cleanText(body.approvedByEmail, 160),
+    approvedByName: cleanText(body.approvedByName, 120),
+    reportEmailSentAt: cleanText(body.reportEmailSentAt, 60),
+    reportEmailNote: cleanText(body.reportEmailNote, 300),
+    viewsCount: typeof body.viewsCount === 'number' ? body.viewsCount : 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  recordingsState = {
+    ...recordingsState,
+    recordings: [item, ...recordingsState.recordings.filter((r) => r.id !== id)].slice(0, 150),
+    updatedAt: nowIso,
+  };
+  res.status(201).json(item);
+});
+
+app.put('/api/recordings/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 120);
+  const existing = recordingsState.recordings.find((r) => r.id === id);
+  if (!existing) {
+    res.status(404).json({ error: 'Không tìm thấy bản ghi buổi học.' });
+    return;
+  }
+
+  const body = (req.body || {}) as Partial<ClassRecordingItem>;
+  const nowIso = new Date().toISOString();
+  const updated: ClassRecordingItem = {
+    ...existing,
+    ...body,
+    id: existing.id,
+    title: body.title !== undefined ? cleanText(body.title, 220) || existing.title : existing.title,
+    youtubeTitle:
+      body.youtubeTitle !== undefined ? cleanText(body.youtubeTitle, 140) : existing.youtubeTitle,
+    youtubeDescription:
+      body.youtubeDescription !== undefined
+        ? cleanText(body.youtubeDescription, 5000)
+        : existing.youtubeDescription,
+    youtubeUrl:
+      body.youtubeUrl !== undefined ? cleanText(body.youtubeUrl, 500) : existing.youtubeUrl,
+    videoUrl: body.videoUrl !== undefined ? cleanText(body.videoUrl, 500) : existing.videoUrl,
+    updatedAt: nowIso,
+  };
+
+  recordingsState = {
+    ...recordingsState,
+    recordings: recordingsState.recordings.map((r) => (r.id === id ? updated : r)),
+    updatedAt: nowIso,
+  };
+  res.json(updated);
+});
+
+app.delete('/api/recordings/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 120);
+  recordingsState = {
+    ...recordingsState,
+    recordings: recordingsState.recordings.filter((r) => r.id !== id),
+    updatedAt: new Date().toISOString(),
+  };
+  res.json({ deleted: true, id });
+});
+
+app.post('/api/recordings/ai-seo', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'Chưa cấu hình GEMINI_API_KEY trên máy chủ. Hãy lấy key tại https://aistudio.google.com/apikey và dán vào Settings > Secrets (hoặc file .env theo mẫu .env.example).',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    title?: string;
+    grade?: string;
+    classGroupName?: string;
+    teacherName?: string;
+    subjectTopic?: string;
+    durationMinutes?: number;
+    notesOrTranscript?: string;
+    availableResources?: Array<{ id: string; title: string; grade: string; subjectTopic: string }>;
+  };
+
+  const title = cleanText(body.title, 220) || 'Buổi học Toán Khai Sáng';
+  const grade = cleanText(body.grade, 60) || 'Lớp 8';
+  const classGroupName = cleanText(body.classGroupName, 120) || 'Lớp Khai Sáng';
+  const teacherName = cleanText(body.teacherName, 120) || 'Giáo viên TKS';
+  const subjectTopic = cleanText(body.subjectTopic, 200) || 'Bản chất Toán học';
+  const durationMinutes = Number(body.durationMinutes) || 50;
+  const notes = cleanText(body.notesOrTranscript, 3000);
+  const resourceList = Array.isArray(body.availableResources)
+    ? body.availableResources.slice(0, 15)
+    : libraryState.resources.slice(0, 12).map((r) => ({
+        id: r.id,
+        title: r.title,
+        grade: r.grade,
+        subjectTopic: r.subjectTopic,
+      }));
+
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Bạn là chuyên gia SEO YouTube Giáo dục & Kiến trúc sư Nội dung của trung tâm Toán Học Khai Sáng (toankhaisang.app).
+Hãy phân tích buổi học sau và điền đầy đủ các trường nhập liệu chuẩn cho YouTube Studio + SEO Website + Timeline Chapters có liên kết thông minh tới tài liệu trong thư viện:
+
+- Tiêu đề buổi học: ${title}
+- Khối lớp: ${grade} | Nhóm lớp: ${classGroupName}
+- Giáo viên: ${teacherName}
+- Chủ đề trọng tâm: ${subjectTopic}
+- Thời lượng: ${durationMinutes} phút
+- Ghi chú diễn tiến buổi học: ${notes || 'Khởi động củng cố gốc, giảng giải bản chất ở vùng ZPD, học sinh tự thực hành và chốt phương pháp.'}
+- Danh sách tài liệu hiện có trong thư viện TKS (chọn linkedResourceId phù hợp nhất nếu trùng chủ đề, nếu không để chuỗi rỗng):
+${JSON.stringify(resourceList, null, 2)}
+
+Yêu cầu:
+1. youtubeTitle dưới 95 ký tự, giàu từ khóa tìm kiếm YouTube tiếng Việt nhưng sư phạm, không giật tít.
+2. youtubeDescription có phần giới thiệu buổi học, MỤC LỤC TIMELINE bắt đầu từ 00:00 (định dạng MM:SS khớp hoàn toàn với mảng chapters), và backlink tới https://toankhaisang.app.
+3. chapters có 3–5 mốc thời gian hợp lý nằm trong khoảng 00:00 đến ${durationMinutes}:00; mỗi mốc gắn linkedResourceId và linkedSectionHeading phù hợp nếu liên quan tới tài liệu thư viện.
+4. websiteSeoTitle, websiteSeoDescription, websiteSlug chuẩn SEO Google không dấu cho slug.`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            youtubeTitle: { type: Type.STRING },
+            youtubeDescription: { type: Type.STRING },
+            youtubeTags: { type: Type.ARRAY, items: { type: Type.STRING } },
+            youtubePlaylist: { type: Type.STRING },
+            websiteSeoTitle: { type: Type.STRING },
+            websiteSeoDescription: { type: Type.STRING },
+            websiteSlug: { type: Type.STRING },
+            chapters: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  timeLabel: { type: Type.STRING },
+                  topicTitle: { type: Type.STRING },
+                  summaryVi: { type: Type.STRING },
+                  linkedResourceId: { type: Type.STRING },
+                  linkedSectionHeading: { type: Type.STRING },
+                },
+                required: ['timeLabel', 'topicTitle', 'summaryVi'],
+              },
+            },
+          },
+          required: [
+            'youtubeTitle',
+            'youtubeDescription',
+            'youtubeTags',
+            'youtubePlaylist',
+            'websiteSeoTitle',
+            'websiteSeoDescription',
+            'websiteSlug',
+            'chapters',
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}') as {
+      youtubeTitle?: string;
+      youtubeDescription?: string;
+      youtubeTags?: string[];
+      youtubePlaylist?: string;
+      websiteSeoTitle?: string;
+      websiteSeoDescription?: string;
+      websiteSlug?: string;
+      chapters?: Array<{
+        timeLabel: string;
+        topicTitle: string;
+        summaryVi: string;
+        linkedResourceId?: string;
+        linkedSectionHeading?: string;
+      }>;
+    };
+
+    const chapters: RecordingChapter[] = (parsed.chapters || []).slice(0, 12).map((ch, idx) => ({
+      id: `ch-ai-${Date.now().toString(36)}-${idx}`,
+      timeLabel: cleanText(ch.timeLabel, 16) || '00:00',
+      seconds: parseTimeLabelSec(ch.timeLabel),
+      topicTitle: cleanText(ch.topicTitle, 180) || `Phần ${idx + 1}`,
+      summaryVi: cleanText(ch.summaryVi, 500),
+      linkedResourceId: cleanText(ch.linkedResourceId, 100),
+      linkedSectionHeading: cleanText(ch.linkedSectionHeading, 180),
+    }));
+
+    res.json({
+      youtubeTitle: cleanText(parsed.youtubeTitle, 120) || title,
+      youtubeDescription: cleanText(parsed.youtubeDescription, 5000),
+      youtubeTags: Array.isArray(parsed.youtubeTags)
+        ? parsed.youtubeTags.map((t) => cleanText(t, 40)).filter(Boolean).slice(0, 20)
+        : [],
+      youtubePlaylist: cleanText(parsed.youtubePlaylist, 120) || `${grade} · Toán Học Khai Sáng`,
+      websiteSeoTitle: cleanText(parsed.websiteSeoTitle, 160),
+      websiteSeoDescription: cleanText(parsed.websiteSeoDescription, 400),
+      websiteSlug: cleanText(parsed.websiteSlug, 120),
+      chapters,
+    });
+  } catch (err) {
+    console.error('[AI YouTube SEO] error:', err);
+    res.status(502).json({
+      error: 'Không thể gọi Gemini AI phân tích SEO lúc này. Vui lòng kiểm tra GEMINI_API_KEY và thử lại.',
+    });
+  }
+});
+
+app.post('/api/recordings/ai-moderate', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'Chưa cấu hình GEMINI_API_KEY để chạy AI Agent Kiểm duyệt. Hãy cấu hình key theo hướng dẫn trong .env.example.',
+    });
+    return;
+  }
+
+  const recordingId = cleanText(req.body?.recordingId, 120);
+  const recording = recordingsState.recordings.find((r) => r.id === recordingId);
+  if (!recording) {
+    res.status(404).json({ error: 'Không tìm thấy video buổi học để kiểm duyệt.' });
+    return;
+  }
+
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Bạn là AI Agent Kiểm duyệt Chuyên biệt (Quality & Privacy Gatekeeper) của Toán Học Khai Sáng.
+Hãy kiểm duyệt gói xuất bản YouTube sau theo 5 tiêu chí nghiêm ngặt:
+1. Quyền riêng tư học sinh (COPPA / không lộ số điện thoại, địa chỉ nhạy cảm; lớp riêng nên để unlisted hoặc nếu public phải phù hợp chuyên đề chung).
+2. Chuẩn mực sư phạm & thông điệp Khai Sáng.
+3. Chất lượng SEO YouTube (Tiêu đề, Mô tả, Tags, Danh sách phát, Backlink website).
+4. Cấu trúc Timeline Chapters rõ ràng, có mốc 00:00 và gắn đúng tài liệu.
+5. Độ sẵn sàng phát hành (đã có videoUrl/youtubeUrl hoặc file đầu vào).
+
+Dữ liệu buổi học cần kiểm duyệt:
+${JSON.stringify(
+  {
+    title: recording.title,
+    grade: recording.grade,
+    classGroupName: recording.classGroupName,
+    teacherName: recording.teacherName,
+    youtubeVisibility: recording.youtubeVisibility,
+    madeForKids: recording.madeForKids,
+    youtubeTitle: recording.youtubeTitle,
+    youtubeDescription: recording.youtubeDescription,
+    youtubeTags: recording.youtubeTags,
+    youtubeUrl: recording.youtubeUrl,
+    chaptersCount: recording.chapters.length,
+    chapters: recording.chapters.map((c) => `${c.timeLabel} - ${c.topicTitle}`),
+  },
+  null,
+  2
+)}`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            score: { type: Type.INTEGER },
+            verdict: {
+              type: Type.STRING,
+              enum: ['approve_ready', 'needs_human_review', 'revision_required'],
+            },
+            privacyPassed: { type: Type.BOOLEAN },
+            pedagogyScore: { type: Type.INTEGER },
+            seoScore: { type: Type.INTEGER },
+            chapterScore: { type: Type.INTEGER },
+            qualityScore: { type: Type.INTEGER },
+            summaryVi: { type: Type.STRING },
+            recommendations: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: [
+            'score',
+            'verdict',
+            'privacyPassed',
+            'pedagogyScore',
+            'seoScore',
+            'chapterScore',
+            'qualityScore',
+            'summaryVi',
+            'recommendations',
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}') as Partial<AiModerationReport>;
+    const nowIso = new Date().toISOString();
+    const report: AiModerationReport = {
+      score: Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 0))),
+      verdict:
+        parsed.verdict === 'approve_ready' ||
+        parsed.verdict === 'needs_human_review' ||
+        parsed.verdict === 'revision_required'
+          ? parsed.verdict
+          : 'needs_human_review',
+      privacyPassed: Boolean(parsed.privacyPassed),
+      pedagogyScore: Math.max(0, Math.min(100, Math.round(Number(parsed.pedagogyScore) || 0))),
+      seoScore: Math.max(0, Math.min(100, Math.round(Number(parsed.seoScore) || 0))),
+      chapterScore: Math.max(0, Math.min(100, Math.round(Number(parsed.chapterScore) || 0))),
+      qualityScore: Math.max(0, Math.min(100, Math.round(Number(parsed.qualityScore) || 0))),
+      summaryVi: cleanText(parsed.summaryVi, 1000),
+      recommendations: Array.isArray(parsed.recommendations)
+        ? parsed.recommendations.map((s) => cleanText(s, 300)).filter(Boolean).slice(0, 6)
+        : [],
+      reviewedAt: nowIso,
+    };
+
+    const canAutoPublish =
+      recordingsState.config.approvalMode === 'ai_auto_agent' &&
+      report.privacyPassed &&
+      report.score >= recordingsState.config.aiMinPassScore &&
+      report.verdict === 'approve_ready';
+
+    const updated: ClassRecordingItem = {
+      ...recording,
+      aiModeration: report,
+      publishStatus: canAutoPublish
+        ? recording.youtubeUrl
+          ? 'published'
+          : 'ai_approved'
+        : recording.publishStatus === 'draft'
+          ? 'pending_review'
+          : recording.publishStatus,
+      approvedByName: canAutoPublish ? 'AI Agent Kiểm duyệt TKS' : recording.approvedByName,
+      approvedByEmail: canAutoPublish ? 'ai-moderator@toankhaisang.app' : recording.approvedByEmail,
+      updatedAt: nowIso,
+    };
+
+    recordingsState = {
+      ...recordingsState,
+      recordings: recordingsState.recordings.map((r) => (r.id === recording.id ? updated : r)),
+      updatedAt: nowIso,
+    };
+
+    res.json({ report, autoPublished: canAutoPublish, recording: updated });
+  } catch (err) {
+    console.error('[AI Moderation] error:', err);
+    res.status(502).json({
+      error: 'AI Agent Kiểm duyệt tạm gián đoạn khi gọi Gemini. Vui lòng thử lại.',
+    });
+  }
+});
+
+app.post('/api/recordings/:id/notify-email', async (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 120);
+  const recording = recordingsState.recordings.find((r) => r.id === id);
+  if (!recording) {
+    res.status(404).json({ error: 'Không tìm thấy bản ghi buổi học.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const recipients = Array.from(
+    new Set(
+      [
+        ...recordingsState.config.reportRecipientEmails,
+        recordingsState.config.delegatedReviewerEmail,
+      ]
+        .map((e) => (e || '').trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    )
+  ).slice(0, 15);
+
+  const resendApiKey = process.env.RESEND_API_KEY?.trim() || '';
+  const fromEmail =
+    process.env.RESEND_FROM_EMAIL?.trim() || 'Toán Học Khai Sáng <onboarding@resend.dev>';
+
+  let sent = false;
+  let notice = '';
+
+  if (recipients.length === 0) {
+    notice = 'Chưa cấu hình email người phụ trách nhận báo cáo trong SuperAdmin -> Kênh YouTube.';
+  } else if (!resendApiKey) {
+    notice = `Đã ghi nhận báo cáo duyệt video tới ${recipients.join(', ')}. Cấu hình RESEND_API_KEY (xem link trong .env.example) để gửi email thật ra hộp thư.`;
+  } else {
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: recipients,
+          subject: `[Báo cáo Video YouTube] ${recording.youtubeTitle || recording.title}`,
+          html: `<div style="font-family:sans-serif;color:#0F2D52;line-height:1.6">
+            <h2 style="color:#0F2D52">Báo cáo Video Buổi Học Mới — Toán Học Khai Sáng</h2>
+            <p><strong>Buổi học:</strong> ${recording.title}</p>
+            <p><strong>Lớp / Khối:</strong> ${recording.classGroupName} (${recording.grade})</p>
+            <p><strong>Giáo viên:</strong> ${recording.teacherName}</p>
+            <p><strong>Trạng thái duyệt:</strong> ${recording.publishStatus}</p>
+            <p><strong>Điểm AI Kiểm duyệt:</strong> ${recording.aiModeration ? `${recording.aiModeration.score}/100` : 'Chưa chấm'}</p>
+            <p><strong>Kênh YouTube:</strong> ${recordingsState.config.channelName}</p>
+            ${recording.youtubeUrl ? `<p><strong>Link YouTube:</strong> <a href="${recording.youtubeUrl}">${recording.youtubeUrl}</a></p>` : ''}
+            <p><a href="${OFFICIAL_ORIGIN}/#recordings" style="display:inline-block;padding:10px 18px;background:#0F2D52;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold">Mở Kho Video & Duyệt Phát Hành</a></p>
+          </div>`,
+        }),
+      });
+      if (resp.ok) {
+        sent = true;
+        notice = `Đã gửi email báo cáo thật qua Resend tới: ${recipients.join(', ')}.`;
+      } else {
+        notice = `Resend trả mã ${resp.status} — vui lòng kiểm tra RESEND_API_KEY & RESEND_FROM_EMAIL trong .env.example.`;
+      }
+    } catch {
+      notice = 'Kết nối tới Resend tạm gián đoạn; báo cáo đã lưu trên hệ thống.';
+    }
+  }
+
+  const updated: ClassRecordingItem = {
+    ...recording,
+    reportEmailSentAt: nowIso,
+    reportEmailNote: notice,
+    updatedAt: nowIso,
+  };
+  recordingsState = {
+    ...recordingsState,
+    recordings: recordingsState.recordings.map((r) => (r.id === id ? updated : r)),
+    updatedAt: nowIso,
+  };
+
+  res.json({ sent, notice, recording: updated });
+});
+
+// ============================================================================
+// 3-TIER ESCALATING EXPLANATION ENGINE (AI Hệ thống -> GV/HS Giỏi -> AI/GV Chuyên sâu)
+// ============================================================================
+app.get('/api/explanations', (req: Request, res: Response) => {
+  const targetType = cleanText(req.query.targetType, 30);
+  const targetId = cleanText(req.query.targetId, 120);
+  const threads = explanationThreadsState.filter(
+    (t) => (!targetType || t.targetType === targetType) && (!targetId || t.targetId === targetId)
+  );
+  res.json({ threads });
+});
+
+app.post('/api/explanations/tier1', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'Chưa cấu hình GEMINI_API_KEY cho Tầng 1 (AI Hệ thống). Lấy key tại https://aistudio.google.com/apikey và cấu hình theo .env.example.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    targetType?: 'library' | 'recording';
+    targetId?: string;
+    targetTitle?: string;
+    sectionOrTimestamp?: string;
+    askerName?: string;
+    askerEmail?: string;
+    askerRole?: 'student' | 'parent' | 'teacher';
+    rating?: number;
+    questionText?: string;
+    contextExcerpt?: string;
+  };
+
+  const questionText = cleanText(body.questionText, 1600);
+  if (!questionText) {
+    res.status(400).json({ error: 'Vui lòng nhập câu hỏi hoặc điểm cần giải thích.' });
+    return;
+  }
+
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Bạn là AI Hệ thống Tầng 1 của Toán Học Khai Sáng (am hiểu sâu phương pháp Vygotsky ZPD, đã đọc toàn bộ giáo trình, đề thi và bài giảng của trung tâm).
+Người hỏi (${body.askerRole || 'student'} — ${cleanText(body.askerName, 100) || 'Học viên'}) đang xem ${body.targetType === 'recording' ? 'Video buổi học' : 'Tài liệu / Đề thi'}: "${cleanText(body.targetTitle, 200)}" tại vị trí "${cleanText(body.sectionOrTimestamp, 160) || 'Toàn bài'}".
+
+Ngữ cảnh nội dung gốc:
+${cleanText(body.contextExcerpt, 2500)}
+
+Câu hỏi / Góp ý của người học:
+"${questionText}"
+
+Hãy giải thích NGAY lập tức bằng tiếng Việt rõ ràng, khoa học, đi thẳng vào bản chất Toán học (không học vẹt mẹo), chia 3–4 ý mạch lạc, có 1 ví dụ kiểm chứng ngắn và lời khích lệ văn minh. Nếu là câu góp ý của phụ huynh/giáo viên thì phản hồi cầu thị và bổ sung góc nhìn sư phạm.`,
+    });
+
+    const nowIso = new Date().toISOString();
+    const thread: ExplanationThread = {
+      id: `exp-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+      targetType: body.targetType === 'recording' ? 'recording' : 'library',
+      targetId: cleanText(body.targetId, 120) || 'general',
+      targetTitle: cleanText(body.targetTitle, 220) || 'Tài liệu TKS',
+      sectionOrTimestamp: cleanText(body.sectionOrTimestamp, 160) || 'Toàn bài',
+      askerName: cleanText(body.askerName, 100) || 'Học viên TKS',
+      askerEmail: cleanText(body.askerEmail, 160).toLowerCase(),
+      askerRole:
+        body.askerRole === 'parent' || body.askerRole === 'teacher' ? body.askerRole : 'student',
+      rating: Math.max(1, Math.min(5, Math.round(Number(body.rating) || 5))),
+      questionText,
+      currentTier: 1,
+      resolved: false,
+      resolvedAtTier: 0,
+      tier1AiReply: (response.text || '').trim(),
+      tier1RepliedAt: nowIso,
+      tier1FeedbackNote: '',
+      tier2AssigneeName: '',
+      tier2AssigneeRole: '',
+      tier2ProposedBySelf: false,
+      tier2ReplyText: '',
+      tier2AudioDataUrl: '',
+      tier2SketchDataUrl: '',
+      tier2RepliedAt: '',
+      tier3ExpertMode: 'ai_expert',
+      tier3AuthorName: '',
+      tier3ReplyText: '',
+      tier3AudioDataUrl: '',
+      tier3SketchDataUrl: '',
+      tier3RepliedAt: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    explanationThreadsState = [thread, ...explanationThreadsState].slice(0, 200);
+    res.status(201).json(thread);
+  } catch (err) {
+    console.error('[3-Tier Explanation Tier 1] error:', err);
+    res.status(502).json({
+      error: 'AI Hệ thống Tầng 1 tạm gián đoạn khi gọi Gemini. Vui lòng thử lại sau giây lát.',
+    });
+  }
+});
+
+app.put('/api/explanations/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 120);
+  const existing = explanationThreadsState.find((t) => t.id === id);
+  if (!existing) {
+    res.status(404).json({ error: 'Không tìm thấy luồng giải thích.' });
+    return;
+  }
+
+  const body = (req.body || {}) as Partial<ExplanationThread>;
+  const nowIso = new Date().toISOString();
+  const updated: ExplanationThread = {
+    ...existing,
+    ...body,
+    id: existing.id,
+    updatedAt: nowIso,
+  };
+  explanationThreadsState = explanationThreadsState.map((t) => (t.id === id ? updated : t));
+  res.json(updated);
+});
+
+app.post('/api/explanations/tier3', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'Chưa cấu hình GEMINI_API_KEY cho Tầng 3 (AI Chuyên môn cao). Xem file .env.example.',
+    });
+    return;
+  }
+
+  const threadId = cleanText(req.body?.threadId, 120);
+  const contextExcerpt = cleanText(req.body?.contextExcerpt, 2500);
+  const thread = explanationThreadsState.find((t) => t.id === threadId);
+  if (!thread) {
+    res.status(404).json({ error: 'Không tìm thấy câu hỏi cần giải thích Tầng 3.' });
+    return;
+  }
+
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Bạn là **AI Chuyên Gia Toán Học Tầng 3 (Master Mathematical Mentor)** của Toán Học Khai Sáng.
+Học viên "${thread.askerName}" đã đọc giải thích Tầng 1 và Tầng 2 nhưng VẪN CHƯA THÔNG SUỐT hoàn toàn!
+Hãy giảng giải lại ở mức độ CHUYÊN SÂU NHẤT, ĐA GÓC NHÌN để tháo gỡ tận gốc điểm nghẽn tư duy:
+
+- Tài liệu/Video: ${thread.targetTitle} (${thread.sectionOrTimestamp})
+- Ngữ cảnh gốc: ${contextExcerpt || '(Theo tiêu đề bài học)'}
+- Câu hỏi gốc: "${thread.questionText}"
+- Giải thích Tầng 1 trước đó: ${thread.tier1AiReply}
+- Giải thích Tầng 2 trước đó: ${thread.tier2ReplyText || '(Chưa có)'}
+
+Hãy trình bày theo cấu trúc "Khai Thông 4 Bước":
+1. **Bắt mạch chính xác chỗ dễ hiểu nhầm** (vì sao các cách giải thích trước chưa chạm đúng điểm nút).
+2. **Mô hình hóa trực quan / Ẩn dụ hình học hoặc đời sống** cực kỳ dễ hình dung.
+3. **Chứng minh từng bước nhỏ không nhảy bước** (kèm kiểm tra phản ví dụ để thấy rõ đúng/sai).
+4. **1 câu hỏi tự kiểm tra 30 giây** để học sinh xác nhận mình đã thực sự làm chủ.`,
+    });
+
+    const nowIso = new Date().toISOString();
+    const updated: ExplanationThread = {
+      ...thread,
+      currentTier: 3,
+      tier3ExpertMode: 'ai_expert',
+      tier3AuthorName: 'AI Chuyên Môn Cao TKS (Tầng 3)',
+      tier3ReplyText: (response.text || '').trim(),
+      tier3RepliedAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    explanationThreadsState = explanationThreadsState.map((t) => (t.id === threadId ? updated : t));
+    res.json(updated);
+  } catch (err) {
+    console.error('[3-Tier Explanation Tier 3] error:', err);
+    res.status(502).json({
+      error: 'AI Chuyên Môn Cao Tầng 3 tạm gián đoạn. Giáo viên giỏi vẫn có thể thu âm + vẽ giải trực tiếp ngay bên dưới!',
+    });
+  }
+});
+
+// ============================================================================
+// ZPD CLASSROOM ACTIVITY LOG -> AI PEDAGOGY & STUDENT ANALYTICS
+// ============================================================================
+app.post('/api/zpd/analyze-session', async (req: Request, res: Response) => {
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'Chưa cấu hình GEMINI_API_KEY để phân tích Nhật ký Lớp học. Lấy key tại https://aistudio.google.com/apikey và cấu hình theo .env.example.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    roomId?: string;
+    teacherName?: string;
+    activeTopic?: string;
+    activityLog?: unknown[];
+    reactionTotals?: Record<string, number>;
+    studentSnapshots?: unknown[];
+  };
+
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Bạn là Chuyên gia Khảo thí Sư phạm Vygotsky ZPD & Phân tích Dữ liệu Lớp học của Toán Học Khai Sáng.
+Hãy phân tích dữ liệu diễn tiến thực tế của buổi học dưới đây theo 2 trục độc lập:
+(A) TIÊU CHÍ CHUYÊN MÔN CỦA THẦY: độ khớp phân tầng ZPD, nhịp độ giảng giải, chất lượng giàn giáo gợi mở, điểm mạnh & điểm cần nâng cấp.
+(B) TIÊU CHÍ TRẢI NGHIỆM CỦA TRÒ: mức độ hài lòng, yêu thích, thỏa mãn khi được hỗ trợ, tỷ lệ khai thông bế tắc ("À há!").
+(C) Đề xuất hành động cụ thể cho buổi học kế tiếp.
+
+Dữ liệu buổi học:
+${JSON.stringify(
+  {
+    roomId: cleanText(body.roomId, 80),
+    teacherName: cleanText(body.teacherName, 120),
+    activeTopic: cleanText(body.activeTopic, 200),
+    reactionTotals: body.reactionTotals || {},
+    studentSnapshots: Array.isArray(body.studentSnapshots) ? body.studentSnapshots.slice(0, 20) : [],
+    activityLog: Array.isArray(body.activityLog) ? body.activityLog.slice(0, 60) : [],
+  },
+  null,
+  2
+)}`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            overallScore: { type: Type.INTEGER },
+            teacherPedagogy: {
+              type: Type.OBJECT,
+              properties: {
+                score: { type: Type.INTEGER },
+                zpdCalibrationVi: { type: Type.STRING },
+                pacingAndClarityVi: { type: Type.STRING },
+                strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+                improvements: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: [
+                'score',
+                'zpdCalibrationVi',
+                'pacingAndClarityVi',
+                'strengths',
+                'improvements',
+              ],
+            },
+            studentExperience: {
+              type: Type.OBJECT,
+              properties: {
+                satisfactionScore: { type: Type.INTEGER },
+                enjoymentScore: { type: Type.INTEGER },
+                supportFulfillmentScore: { type: Type.INTEGER },
+                unblockRateScore: { type: Type.INTEGER },
+                summaryVi: { type: Type.STRING },
+                highlightStudents: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: [
+                'satisfactionScore',
+                'enjoymentScore',
+                'supportFulfillmentScore',
+                'unblockRateScore',
+                'summaryVi',
+                'highlightStudents',
+              ],
+            },
+            nextSessionProposals: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: ['overallScore', 'teacherPedagogy', 'studentExperience', 'nextSessionProposals'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}') as Omit<
+      ClassroomAiAnalyticsReport,
+      'generatedAt'
+    >;
+    const report: ClassroomAiAnalyticsReport = {
+      ...parsed,
+      generatedAt: new Date().toISOString(),
+    };
+    res.json(report);
+  } catch (err) {
+    console.error('[ZPD AI Session Analytics] error:', err);
+    res.status(502).json({
+      error: 'Không thể phân tích Nhật ký Lớp học qua Gemini lúc này. Vui lòng thử lại.',
+    });
+  }
 });
 
 app.get('/api/zpd/rooms/:roomId', (req: Request, res: Response) => {

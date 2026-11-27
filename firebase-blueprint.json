@@ -428,7 +428,9 @@
             "study_groups",
             "class_schedules",
             "library_resources",
-            "library_folders"
+            "library_folders",
+            "class_recordings",
+            "youtube_publish_config"
           ]
         },
         "targetId": {
@@ -833,6 +835,82 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ClassRecording": {
+      "title": "ClassRecording",
+      "description": "Recorded live class session archive with AI YouTube/Website SEO fields, timeline chapters linked to library documents, moderation verdict, and timestamped review comments.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "roomId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "grade": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "teacherName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "teacherEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "participantEmails": { "type": "array", "description": "Up to 35 allowed Gmail addresses for class replay access." },
+        "recordedAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "durationMinutes": { "type": "integer" },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "youtubeUrl": { "type": "string", "maxLength": 400 },
+        "youtubeTitle": { "type": "string", "maxLength": 120 },
+        "youtubeDescription": { "type": "string", "maxLength": 5000 },
+        "youtubeTags": { "type": "array", "description": "Up to 20 YouTube SEO tags." },
+        "youtubeVisibility": { "type": "string", "enum": ["unlisted", "private", "public"] },
+        "publishStatus": { "type": "string", "enum": ["draft", "ai_ready", "pending_review", "approved", "published_youtube"] },
+        "moderationScore": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "roomId",
+        "groupName",
+        "grade",
+        "teacherName",
+        "teacherEmail",
+        "participantEmails",
+        "recordedAtIso",
+        "durationMinutes",
+        "topic",
+        "youtubeUrl",
+        "youtubeTitle",
+        "youtubeDescription",
+        "youtubeTags",
+        "youtubeVisibility",
+        "publishStatus",
+        "moderationScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "YoutubePublishConfig": {
+      "title": "YoutubePublishConfig",
+      "description": "SuperAdmin configuration specifying the target YouTube channel, upload automation mode, approval governance, and report recipient emails.",
+      "type": "object",
+      "properties": {
+        "channelName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "channelUrl": { "type": "string", "maxLength": 300 },
+        "studioUploadUrl": { "type": "string", "maxLength": 300 },
+        "defaultVisibility": { "type": "string", "enum": ["unlisted", "private", "public"] },
+        "approvalMode": { "type": "string", "enum": ["manual_approval", "delegated_reviewer", "ai_auto_agent"] },
+        "delegatedReviewerEmail": { "type": "string", "maxLength": 160 },
+        "reportRecipientEmails": { "type": "array", "description": "Up to 10 notification recipient emails." },
+        "aiMinPassScore": { "type": "integer" },
+        "uploadEngine": { "type": "string", "enum": ["browser_agent_playwright", "youtube_data_api"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "channelName",
+        "channelUrl",
+        "studioUploadUrl",
+        "defaultVisibility",
+        "approvalMode",
+        "delegatedReviewerEmail",
+        "reportRecipientEmails",
+        "aiMinPassScore",
+        "uploadEngine",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -895,6 +973,14 @@
     "/library_folders/{folderId}": {
       "schema": { "$ref": "#/entities/LibraryFolder" },
       "description": "Custom visual folders and bookshelves created by teachers, students, or center admins."
+    },
+    "/class_recordings/{recordingId}": {
+      "schema": { "$ref": "#/entities/ClassRecording" },
+      "description": "Private class replay archive with AI YouTube SEO metadata, timeline chapter links, and approval workflow."
+    },
+    "/youtube_publish_config/{configId}": {
+      "schema": { "$ref": "#/entities/YoutubePublishConfig" },
+      "description": "SuperAdmin YouTube channel and AI publishing governance configuration."
     }
   }
 }

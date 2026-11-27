@@ -24,12 +24,21 @@ import {
   UserCog,
   Calendar,
   GraduationCap,
+  Youtube,
+  Bot,
 } from 'lucide-react';
 import { AdminAcademyManager } from './AdminAcademyManager';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import type { CmsArticle, CmsCourse, CmsData, CmsFaculty, CmsFaq, Lang } from '../types/app';
 import type { AuditLogRecord, OpsRole, UserProfileRecord } from '../types/operations';
+import type { YoutubePublishConfig } from '../types/recordings';
+import { createInitialYoutubeConfig } from '../types/recordings';
+import {
+  fetchRecordingsSnapshot,
+  mirrorYoutubeConfigToFirestore,
+  saveYoutubeConfigApi,
+} from '../services/recordingsService';
 import { BRAND_CONFIG, FALLBACK_CMS } from '../data/content';
 import {
   OFFICIAL_ADMIN_EMAIL,
@@ -51,9 +60,11 @@ interface BackendCmsPortalProps {
   onOpenZpdClassroom: (roomId?: string) => void;
   onOpenOperationsPortal: () => void;
   onOpenLibrary?: () => void;
+  onOpenRecordingsArchive?: () => void;
+  initialTab?: BackendTab;
 }
 
-type BackendTab =
+export type BackendTab =
   | 'brand'
   | 'courses'
   | 'faculty'
@@ -62,6 +73,7 @@ type BackendTab =
   | 'promo_seo'
   | 'academy_roster'
   | 'academy_schedule'
+  | 'youtube_archive'
   | 'governance';
 
 export function BackendCmsPortal({
@@ -72,6 +84,8 @@ export function BackendCmsPortal({
   onOpenZpdClassroom,
   onOpenOperationsPortal,
   onOpenLibrary,
+  onOpenRecordingsArchive,
+  initialTab,
 }: BackendCmsPortalProps) {
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
   const [authReady, setAuthReady] = useState(false);
@@ -80,7 +94,12 @@ export function BackendCmsPortal({
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<BackendTab>('brand');
+  const [activeTab, setActiveTab] = useState<BackendTab>(initialTab || 'brand');
+  const [ytConfig, setYtConfig] = useState<YoutubePublishConfig>(createInitialYoutubeConfig);
+  const [ytEmailsInput, setYtEmailsInput] = useState<string>(
+    createInitialYoutubeConfig().reportRecipientEmails.join(', ')
+  );
+  const [savingYtConfig, setSavingYtConfig] = useState(false);
   const [draft, setDraft] = useState<CmsData>(() => ({
     ...FALLBACK_CMS,
     ...cms,
@@ -97,6 +116,53 @@ export function BackendCmsPortal({
   const isSuperAdmin = isSuperAdminUser(authUser);
   const isOfficialAdmin = isBootstrappedAdminUser(authUser) || profile?.role === 'admin';
   const hasBackendAccess = isSuperAdmin || isOfficialAdmin;
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    let active = true;
+    fetchRecordingsSnapshot()
+      .then((snap) => {
+        if (!active || !snap.config) return;
+        setYtConfig(snap.config);
+        setYtEmailsInput((snap.config.reportRecipientEmails || []).join(', '));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSaveYoutubeConfig() {
+    setSavingYtConfig(true);
+    setSaveBanner(null);
+    try {
+      const emails = ytEmailsInput
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean);
+      const saved = await saveYoutubeConfigApi({
+        ...ytConfig,
+        reportRecipientEmails: emails,
+      });
+      setYtConfig(saved);
+      setYtEmailsInput(saved.reportRecipientEmails.join(', '));
+      await mirrorYoutubeConfigToFirestore(saved);
+      setSaveBanner({
+        type: 'ok',
+        text: 'Đã lưu cấu hình Kênh YouTube, Chế độ AI Agent Kiểm duyệt & Email báo cáo thành công!',
+      });
+    } catch (err) {
+      setSaveBanner({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể lưu cấu hình YouTube.',
+      });
+    } finally {
+      setSavingYtConfig(false);
+    }
+  }
 
   useEffect(() => {
     setDraft({
@@ -537,6 +603,7 @@ export function BackendCmsPortal({
     { id: 'faculty', label: `Giáo viên CMS (${facultyList.length})`, icon: Users },
     { id: 'academy_roster', label: 'DS Giáo viên · HS · Nhóm', icon: GraduationCap },
     { id: 'academy_schedule', label: 'Lịch học & Nhắc 10p', icon: Calendar },
+    { id: 'youtube_archive', label: 'Kênh YouTube & AI Duyệt', icon: Youtube },
     { id: 'articles', label: `Bài viết (${draft.articles.length})`, icon: FileText },
     { id: 'faqs', label: `FAQ (${draft.faqs.length})`, icon: HelpCircle },
     { id: 'promo_seo', label: 'Ưu đãi & SEO', icon: Megaphone },
@@ -1377,6 +1444,233 @@ export function BackendCmsPortal({
               hasFirestoreWriteAccess={hasBackendAccess}
               onOpenZpdClassroom={onOpenZpdClassroom}
             />
+          )}
+          {activeTab === 'youtube_archive' && (
+            <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#C8102E]">
+                    Cấu hình SuperAdmin · Kho Lưu Trữ Buổi Học & Tự Động YouTube
+                  </p>
+                  <h2 className="text-lg font-bold text-[#0F2D52] mt-0.5 flex items-center gap-2">
+                    <Youtube className="w-5 h-5 text-[#C8102E]" />
+                    Chỉ định Kênh YouTube Thư viện, AI Agent Kiểm duyệt & Báo cáo Email
+                  </h2>
+                </div>
+                {onOpenRecordingsArchive && (
+                  <button
+                    type="button"
+                    onClick={onOpenRecordingsArchive}
+                    className="px-3.5 py-2 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Mở Kho Video Buổi Học →
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Tên Kênh YouTube Thư viện Trung tâm
+                  </label>
+                  <input
+                    type="text"
+                    value={ytConfig.channelName}
+                    onChange={(e) => setYtConfig({ ...ytConfig, channelName: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Đường dẫn Kênh YouTube (Channel URL)
+                  </label>
+                  <input
+                    type="url"
+                    value={ytConfig.channelUrl}
+                    onChange={(e) => setYtConfig({ ...ytConfig, channelUrl: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    URL YouTube Studio Upload (cho AI Browser Agent mở)
+                  </label>
+                  <input
+                    type="url"
+                    value={ytConfig.studioUploadUrl}
+                    onChange={(e) => setYtConfig({ ...ytConfig, studioUploadUrl: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Chế độ hiển thị mặc định (bảo mật hình ảnh học sinh)
+                  </label>
+                  <select
+                    value={ytConfig.defaultVisibility}
+                    onChange={(e) =>
+                      setYtConfig({
+                        ...ytConfig,
+                        defaultVisibility: e.target.value as YoutubePublishConfig['defaultVisibility'],
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="unlisted">Không công khai (Unlisted — Khuyên dùng cho buổi học lớp riêng)</option>
+                    <option value="private">Riêng tư (Private)</option>
+                    <option value="public">Công khai (Public — Chuyên đề mở rộng SEO)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Cơ chế tự động Upload lên YouTube
+                  </label>
+                  <select
+                    value={ytConfig.uploadEngine}
+                    onChange={(e) =>
+                      setYtConfig({
+                        ...ytConfig,
+                        uploadEngine: e.target.value as YoutubePublishConfig['uploadEngine'],
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="browser_agent_playwright">
+                      AI Browser Agent (Playwright giả lập thao tác người thật trên YouTube Studio)
+                    </option>
+                    <option value="youtube_data_api">
+                      YouTube Data API v3 (OAuth — khuyên dùng khi nâng cấp tự động 100%)
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Quy trình Duyệt & Phát hành (Publish Governance)
+                  </label>
+                  <select
+                    value={ytConfig.approvalMode}
+                    onChange={(e) =>
+                      setYtConfig({
+                        ...ytConfig,
+                        approvalMode: e.target.value as YoutubePublishConfig['approvalMode'],
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="manual_approval">
+                      Người phụ trách duyệt thủ công trước khi Publish
+                    </option>
+                    <option value="delegated_reviewer">
+                      Ủy quyền duyệt cho Trưởng bộ môn / Giáo vụ chỉ định
+                    </option>
+                    <option value="ai_auto_agent">
+                      Ủy quyền AI Agent Chuyên biệt tự kiểm duyệt & Publish khi đạt ngưỡng điểm
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Tên người được ủy quyền duyệt
+                  </label>
+                  <input
+                    type="text"
+                    value={ytConfig.delegatedReviewerName}
+                    onChange={(e) =>
+                      setYtConfig({ ...ytConfig, delegatedReviewerName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Gmail người được ủy quyền duyệt
+                  </label>
+                  <input
+                    type="email"
+                    value={ytConfig.delegatedReviewerEmail}
+                    onChange={(e) =>
+                      setYtConfig({ ...ytConfig, delegatedReviewerEmail: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Email nhận Báo cáo tự động sau khi Upload YouTube (phân cách dấu phẩy)
+                  </label>
+                  <input
+                    type="text"
+                    value={ytEmailsInput}
+                    onChange={(e) => setYtEmailsInput(e.target.value)}
+                    placeholder="duyvothucduong@gmail.com, toankhaisang@gmail.com"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                    <Bot className="w-3.5 h-3.5 text-indigo-700" />
+                    Ngưỡng điểm tối thiểu để AI Agent tự duyệt (50–100)
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={100}
+                    value={ytConfig.aiMinPassScore}
+                    onChange={(e) =>
+                      setYtConfig({ ...ytConfig, aiMinPassScore: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
+                  />
+                </div>
+
+                <div className="flex flex-col justify-center gap-2 pt-3">
+                  <label className="flex items-center gap-2 text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={ytConfig.autoIncludeWebsiteBacklink}
+                      onChange={(e) =>
+                        setYtConfig({
+                          ...ytConfig,
+                          autoIncludeWebsiteBacklink: e.target.checked,
+                        })
+                      }
+                    />
+                    Tự động gắn Backlink tài liệu toankhaisang.app vào Mô tả YouTube (tối ưu SEO)
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={ytConfig.autoNotifyOnUpload}
+                      onChange={(e) =>
+                        setYtConfig({ ...ytConfig, autoNotifyOnUpload: e.target.checked })
+                      }
+                    />
+                    Tự động gửi email báo cáo cho Người phụ trách khi video mới lên YouTube
+                  </label>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={savingYtConfig}
+                  onClick={() => void handleSaveYoutubeConfig()}
+                  className="px-5 py-2.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:bg-slate-400 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {savingYtConfig ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  Lưu Cấu Hình Kênh YouTube & AI Duyệt
+                </button>
+              </div>
+            </section>
           )}
         </main>
       </div>

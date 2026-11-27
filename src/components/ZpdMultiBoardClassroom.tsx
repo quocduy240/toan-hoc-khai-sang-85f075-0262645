@@ -79,6 +79,8 @@ import { LiveMeetStage } from './LiveMeetStage';
 import { MultimodalQuestionHub } from './MultimodalQuestionHub';
 import { ParentObserverAndPrincipalPanel } from './ParentObserverAndPrincipalPanel';
 import { ClassroomSmartCultureDock } from './ClassroomSmartCultureDock';
+import { ClassroomEngagementAndAnalyticsBar } from './ClassroomEngagementAndAnalyticsBar';
+import type { ClassroomActivityLogEntry } from '../types/recordings';
 
 interface ZpdMultiBoardClassroomProps {
   lang: Lang;
@@ -89,6 +91,7 @@ interface ZpdMultiBoardClassroomProps {
   onBackToHome: () => void;
   onOpenScheduleHub?: () => void;
   onOpenLibrary?: () => void;
+  onOpenRecordingsArchive?: () => void;
 }
 
 interface ZpdAiMessage {
@@ -319,11 +322,75 @@ export function ZpdMultiBoardClassroom({
   onBackToHome,
   onOpenScheduleHub,
   onOpenLibrary,
+  onOpenRecordingsArchive,
 }: ZpdMultiBoardClassroomProps) {
-  // Ergonomic Universal Zoom, Full-Stage Expand & Teacher Calm Focus Mode
+  // Ergonomic Universal Zoom, Per-Board Individual Zoom, Full-Stage Expand & Teacher Calm Focus Mode
   const [stageZoom, setStageZoom] = useState<number>(100);
+  const [boardZooms, setBoardZooms] = useState<Record<string, number>>({});
   const [expandedStage, setExpandedStage] = useState<boolean>(false);
   const [teacherFocusMode, setTeacherFocusMode] = useState<boolean>(false);
+  const [activityLog, setActivityLog] = useState<ClassroomActivityLogEntry[]>(() => {
+    const now = Date.now();
+    const fmt = (ms: number) =>
+      new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    return [
+      {
+        id: 'log-seed-1',
+        timestampIso: new Date(now - 22 * 60000).toISOString(),
+        timeLabel: fmt(now - 22 * 60000),
+        category: 'problem',
+        actorName: 'ThS. Nguyễn Minh Khôi',
+        actorRole: 'teacher',
+        boardLabel: 'BẢNG 1–4',
+        summary:
+          'Mở buổi học đa trình độ ZPD: đồng bộ 4 bảng (Phân số lớp 5, Hàm số lớp 8, Đường tròn lớp 9, Đạo hàm lớp 11).',
+      },
+      {
+        id: 'log-seed-2',
+        timestampIso: new Date(now - 15 * 60000).toISOString(),
+        timeLabel: fmt(now - 15 * 60000),
+        category: 'student_activity',
+        actorName: 'Trần Minh Quân',
+        actorRole: 'student',
+        boardLabel: 'BẢNG 2',
+        summary: 'Gửi câu hỏi vướng bước đổi dấu hệ số góc âm ở phương trình đường thẳng y = -2x + 4.',
+      },
+      {
+        id: 'log-seed-3',
+        timestampIso: new Date(now - 10 * 60000).toISOString(),
+        timeLabel: fmt(now - 10 * 60000),
+        category: 'resolved',
+        actorName: 'ThS. Nguyễn Minh Khôi',
+        actorRole: 'teacher',
+        boardLabel: 'BẢNG 2',
+        summary:
+          'Phóng to Bảng 2 + dùng đồ thị tương tác Mafs giải thích trực quan độ dốc âm → Minh Quân bấm "Em đã hiểu!" và tự làm đúng câu tiếp theo.',
+      },
+      {
+        id: 'log-seed-4',
+        timestampIso: new Date(now - 4 * 60000).toISOString(),
+        timeLabel: fmt(now - 4 * 60000),
+        category: 'reaction',
+        actorName: 'Phạm Khánh Linh',
+        actorRole: 'student',
+        boardLabel: 'BẢNG 3',
+        summary: 'Phạm Khánh Linh gửi tới Thầy: 💡 Em đã hiểu! (Hoàn thành sớm Vùng ZPD, chuyển sang Vùng Bứt phá).',
+      },
+    ];
+  });
+  const appendActivityLog = useCallback(
+    (entry: Omit<ClassroomActivityLogEntry, 'id' | 'timestampIso' | 'timeLabel'>) => {
+      const now = new Date();
+      const next: ClassroomActivityLogEntry = {
+        ...entry,
+        id: `log-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        timestampIso: now.toISOString(),
+        timeLabel: now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+      };
+      setActivityLog((prev) => [next, ...prev].slice(0, 80));
+    },
+    []
+  );
   const [roleView, setRoleView] = useState<ClassroomRole>(initialRole || 'teacher');
   const [boards] = useState<ZpdBoardConfig[]>(INITIAL_ZPD_BOARDS);
 
@@ -1542,6 +1609,23 @@ export function ZpdMultiBoardClassroom({
         onOpenLibrary={() => onOpenLibrary?.()}
       />
 
+      {/* FACEBOOK-STYLE WARM REACTIONS, STRUCTURED SESSION LOG & AI TEACHER/STUDENT ANALYTICS */}
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
+        <ClassroomEngagementAndAnalyticsBar
+          roomId={roomId}
+          role={roleView}
+          teacherName="ThS. Nguyễn Minh Khôi"
+          activeTopic={
+            (boards.find((b) => b.id === focusedBoardId) || boards[0]).topicVi
+          }
+          students={students}
+          activeStudentName={activeStudent.name}
+          activityLog={activityLog}
+          onAppendLog={appendActivityLog}
+          onOpenRecordingsArchive={onOpenRecordingsArchive}
+        />
+      </div>
+
       {/* TEACHER REAL-TIME INCOMING STUDENT QUESTION ALERT BANNER (QUEUED CALMLY WHEN FOCUS MODE IS ON) */}
       {roleView === 'teacher' && !teacherFocusMode && (toastQuestion || unreadQuestions.length > 0) && (
         <div className="bg-[#C8102E] text-white border-b border-red-900/40">
@@ -1981,15 +2065,62 @@ export function ZpdMultiBoardClassroom({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {/* Per-Board Individual Zoom (80% - 150%) */}
+                          <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden h-8">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBoardZooms((prev) => ({
+                                  ...prev,
+                                  [board.id]: Math.max(80, (prev[board.id] || 100) - 10),
+                                }))
+                              }
+                              title="Thu nhỏ riêng bảng này"
+                              className="px-1.5 h-full text-xs font-bold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
+                            >
+                              −
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBoardZooms((prev) => ({ ...prev, [board.id]: 100 }))
+                              }
+                              title="Đưa tỷ lệ bảng này về 100%"
+                              className="px-1.5 h-full text-[10px] font-mono font-bold text-[#0F2D52] border-x border-slate-200 hover:bg-slate-100 tabular-nums cursor-pointer"
+                            >
+                              {boardZooms[board.id] || 100}%
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBoardZooms((prev) => ({
+                                  ...prev,
+                                  [board.id]: Math.min(150, (prev[board.id] || 100) + 10),
+                                }))
+                              }
+                              title="Phóng to riêng bảng này"
+                              className="px-1.5 h-full text-xs font-bold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
                               handleQuickDistributeBoardToZpd(
                                 board.id as DistributionTargetBoardId,
                                 `${board.boardNumber} (${board.gradeLabel})`,
                                 'stuck'
-                              )
-                            }
+                              );
+                              appendActivityLog({
+                                category: 'teacher_action',
+                                actorName: 'ThS. Nguyễn Minh Khôi',
+                                actorRole: 'teacher',
+                                boardLabel: board.boardNumber,
+                                summary: `Đồng bộ nhanh ${board.boardNumber} (${board.gradeLabel}) tới nhóm học sinh đang bế tắc.`,
+                              });
+                            }}
                             title="Đồng bộ nhanh góc nhìn bảng này tới nhóm HS Đang bế tắc"
                             className="h-8 px-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[10px] font-semibold text-[#C8102E] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                           >
@@ -2088,8 +2219,11 @@ export function ZpdMultiBoardClassroom({
                         )}
                       </div>
 
-                      {/* Board Problem + Interactive Mafs / Shared Whiteboard */}
-                      <div className="p-4 space-y-3 flex-1">
+                      {/* Board Problem + Interactive Mafs / Shared Whiteboard (Independently Zoomable) */}
+                      <div
+                        className="p-4 space-y-3 flex-1 overflow-auto"
+                        style={{ zoom: (boardZooms[board.id] || 100) / 100 }}
+                      >
                         <div className="p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1.5">
                           <p className="text-xs text-[#0F2D52] leading-relaxed font-medium">
                             {problem.promptVi}

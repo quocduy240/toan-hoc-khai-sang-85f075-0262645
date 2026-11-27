@@ -42,10 +42,11 @@ import { StudioCompanionDock } from './components/StudioCompanionDock';
 import { TuitionEstimator } from './components/TuitionEstimator';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
 import { OperationsPortal } from './components/OperationsPortal';
-import { BackendCmsPortal } from './components/BackendCmsPortal';
+import { BackendCmsPortal, type BackendTab } from './components/BackendCmsPortal';
 import { ZpdMultiBoardClassroom } from './components/ZpdMultiBoardClassroom';
 import { ClassScheduleHub } from './components/ClassScheduleHub';
 import { ResourceLibraryHub } from './components/ResourceLibraryHub';
+import { ClassRecordingsArchive } from './components/ClassRecordingsArchive';
 import { QuickJoinModal } from './components/QuickJoinModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
@@ -57,7 +58,14 @@ import {
   subscribeSiteCms,
 } from './services/operationsService';
 
-type ActiveView = 'public' | 'operations' | 'backend' | 'zpd' | 'schedule' | 'library';
+type ActiveView =
+  | 'public'
+  | 'operations'
+  | 'backend'
+  | 'zpd'
+  | 'schedule'
+  | 'library'
+  | 'recordings';
 
 function getInitialViewFromHash(): ActiveView {
   if (typeof window === 'undefined') return 'public';
@@ -66,6 +74,7 @@ function getInitialViewFromHash(): ActiveView {
   if (hash.startsWith('#zpd') || hash.startsWith('#classroom')) return 'zpd';
   if (hash.startsWith('#schedule') || hash.startsWith('#lich-hoc')) return 'schedule';
   if (hash.startsWith('#library') || hash.startsWith('#thu-vien')) return 'library';
+  if (hash.startsWith('#recordings') || hash.startsWith('#kho-video')) return 'recordings';
   if (hash.startsWith('#operations') || hash.startsWith('#ops')) return 'operations';
   return 'public';
 }
@@ -109,6 +118,7 @@ export default function App() {
   const [libraryDeepLinkItemId, setLibraryDeepLinkItemId] = useState<string | null>(
     getInitialLibraryItemIdFromHash
   );
+  const [backendInitialTab, setBackendInitialTab] = useState<BackendTab | undefined>(undefined);
 
   function navigateView(nextView: ActiveView) {
     setActiveView(nextView);
@@ -122,6 +132,8 @@ export default function App() {
           ? '#schedule'
           : nextView === 'library'
           ? '#library'
+          : nextView === 'recordings'
+          ? '#recordings'
           : nextView === 'operations'
           ? '#operations'
           : '';
@@ -134,6 +146,8 @@ export default function App() {
         window.location.hash.startsWith('#lich-hoc') ||
         window.location.hash.startsWith('#library') ||
         window.location.hash.startsWith('#thu-vien') ||
+        window.location.hash.startsWith('#recordings') ||
+        window.location.hash.startsWith('#kho-video') ||
         window.location.hash.startsWith('#operations')
       ) {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -425,10 +439,15 @@ export default function App() {
           lang={lang}
           cms={cms}
           onCmsUpdated={(next) => setCms(next)}
-          onBackToHome={() => navigateView('public')}
+          onBackToHome={() => {
+            setBackendInitialTab(undefined);
+            navigateView('public');
+          }}
           onOpenZpdClassroom={(roomId) => launchZpdClassroom(roomId, 'teacher')}
           onOpenOperationsPortal={() => navigateView('operations')}
           onOpenLibrary={() => navigateView('library')}
+          onOpenRecordingsArchive={() => navigateView('recordings')}
+          initialTab={backendInitialTab}
         />
         {quickJoinModalEl}
       </ErrorBoundary>
@@ -460,6 +479,29 @@ export default function App() {
           onBackToHome={() => navigateView('public')}
           onOpenZpdClassroom={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
           onOpenQuickJoin={() => setQuickJoinOpen(true)}
+          onOpenRecordingsArchive={() => navigateView('recordings')}
+        />
+        {quickJoinModalEl}
+      </ErrorBoundary>
+    );
+  }
+
+  if (activeView === 'recordings') {
+    return (
+      <ErrorBoundary>
+        <ClassRecordingsArchive
+          onBackHome={() => navigateView('public')}
+          onOpenLibraryItem={(resId) => {
+            setLibraryDeepLinkItemId(resId);
+            navigateView('library');
+          }}
+          onOpenCmsYoutubeConfig={() => {
+            setBackendInitialTab('youtube_archive');
+            navigateView('backend');
+          }}
+          onOpenQuickJoin={() => setQuickJoinOpen(true)}
+          currentUserEmail={auth.currentUser?.email || ''}
+          currentUserName={auth.currentUser?.displayName || ''}
         />
         {quickJoinModalEl}
       </ErrorBoundary>
@@ -478,6 +520,7 @@ export default function App() {
           onBackToHome={() => navigateView('public')}
           onOpenScheduleHub={() => navigateView('schedule')}
           onOpenLibrary={() => navigateView('library')}
+          onOpenRecordingsArchive={() => navigateView('recordings')}
         />
         {quickJoinModalEl}
       </ErrorBoundary>
@@ -503,18 +546,19 @@ export default function App() {
             aria-label={lang === 'vi' ? 'Điều hướng chính' : 'Primary navigation'}
             className="hidden md:flex items-center gap-6 text-sm font-medium text-[#1E4B85]"
           >
-            <a
-              href="#phuong-phap"
-              className="hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0"
-            >
-              {ui.nav.method}
-            </a>
             <button
               type="button"
               onClick={() => navigateView('library')}
               className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {lang === 'vi' ? 'Thư viện TKS' : 'Library'}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateView('recordings')}
+              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Kho Video' : 'Recordings'}
             </button>
             <button
               type="button"
@@ -604,6 +648,16 @@ export default function App() {
               className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
             >
               {lang === 'vi' ? 'Thư viện Cá nhân & Thư viện Chung TKS' : 'Personal & Center Library'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                navigateView('recordings');
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Kho Video Buổi Học & Tự động YouTube SEO' : 'Class Recordings Archive'}
             </button>
             <button
               type="button"

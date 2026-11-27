@@ -484,6 +484,65 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidClassRecording(data) {
+      return data.keys().hasAll([
+          'title', 'roomId', 'groupName', 'grade', 'teacherName', 'teacherEmail',
+          'participantEmails', 'recordedAtIso', 'durationMinutes', 'topic',
+          'youtubeUrl', 'youtubeTitle', 'youtubeDescription', 'youtubeTags',
+          'youtubeVisibility', 'publishStatus', 'moderationScore', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'roomId', 'groupName', 'grade', 'teacherName', 'teacherEmail',
+          'participantEmails', 'recordedAtIso', 'durationMinutes', 'topic',
+          'youtubeUrl', 'youtubeTitle', 'youtubeDescription', 'youtubeTags',
+          'youtubeVisibility', 'publishStatus', 'moderationScore', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.title, 2, 180) &&
+        isValidId(data.roomId) &&
+        data.roomId.size() >= 2 &&
+        data.roomId.size() <= 64 &&
+        isValidString(data.groupName, 2, 120) &&
+        isValidString(data.grade, 2, 40) &&
+        isValidString(data.teacherName, 2, 80) &&
+        isValidString(data.teacherEmail, 5, 160) &&
+        isBoundedStringList(data.participantEmails, 35) &&
+        isValidString(data.recordedAtIso, 10, 40) &&
+        data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 600 &&
+        isValidString(data.topic, 2, 140) &&
+        isValidString(data.youtubeUrl, 0, 400) &&
+        isValidString(data.youtubeTitle, 0, 120) &&
+        isValidString(data.youtubeDescription, 0, 5000) &&
+        isBoundedStringList(data.youtubeTags, 20) &&
+        data.youtubeVisibility in ['unlisted', 'private', 'public'] &&
+        data.publishStatus in ['draft', 'ai_ready', 'pending_review', 'approved', 'published_youtube'] &&
+        data.moderationScore is int && data.moderationScore >= 0 && data.moderationScore <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidYoutubePublishConfig(data) {
+      return data.keys().hasAll([
+          'channelName', 'channelUrl', 'studioUploadUrl', 'defaultVisibility',
+          'approvalMode', 'delegatedReviewerEmail', 'reportRecipientEmails',
+          'aiMinPassScore', 'uploadEngine', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'channelName', 'channelUrl', 'studioUploadUrl', 'defaultVisibility',
+          'approvalMode', 'delegatedReviewerEmail', 'reportRecipientEmails',
+          'aiMinPassScore', 'uploadEngine', 'updatedAt'
+        ]) &&
+        isValidString(data.channelName, 2, 120) &&
+        isValidString(data.channelUrl, 0, 300) &&
+        isValidString(data.studioUploadUrl, 0, 300) &&
+        data.defaultVisibility in ['unlisted', 'private', 'public'] &&
+        data.approvalMode in ['manual_approval', 'delegated_reviewer', 'ai_auto_agent'] &&
+        isValidString(data.delegatedReviewerEmail, 0, 160) &&
+        isBoundedStringList(data.reportRecipientEmails, 10) &&
+        data.aiMinPassScore is int && data.aiMinPassScore >= 50 && data.aiMinPassScore <= 100 &&
+        data.uploadEngine in ['browser_agent_playwright', 'youtube_data_api'] &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Startup Connection Check Document (Non-sensitive probe)
     match /test/{docId} {
       allow get: if isValidId(docId) && docId == 'connection';
@@ -988,6 +1047,56 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidId(folderId) && (
         existing().ownerUid == request.auth.uid || isAdmin()
       );
+    }
+
+    // 20. Class Session Recordings Archive (Restricted to Class Participants, Teacher, Principal & Admin)
+    match /class_recordings/{recordingId} {
+      allow get: if isVerifiedUser() && isValidId(recordingId) && (
+        existing().teacherEmail == request.auth.token.email ||
+        request.auth.token.email in existing().participantEmails ||
+        existing().youtubeVisibility == 'public' ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.teacherEmail == request.auth.token.email ||
+        request.auth.token.email in resource.data.participantEmails ||
+        resource.data.youtubeVisibility == 'public' ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(recordingId) &&
+        isValidClassRecording(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacherOrAdmin() && incoming().teacherEmail == request.auth.token.email));
+      allow update: if isVerifiedUser() &&
+        isValidId(recordingId) &&
+        isValidClassRecording(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().teacherEmail == request.auth.token.email &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'topic', 'youtubeUrl', 'youtubeTitle', 'youtubeDescription',
+              'youtubeTags', 'youtubeVisibility', 'publishStatus', 'moderationScore', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(recordingId) && isAdmin();
+    }
+
+    // 21. SuperAdmin YouTube Channel & AI Publishing Governance Config
+    match /youtube_publish_config/{configId} {
+      allow get: if isVerifiedUser() && isValidId(configId) && (isTeacherOrAdmin() || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isVerifiedUser() &&
+        isValidId(configId) &&
+        isValidYoutubePublishConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isSuperAdmin();
+      allow delete: if isValidId(configId) && isSuperAdmin();
     }
   }
 }
