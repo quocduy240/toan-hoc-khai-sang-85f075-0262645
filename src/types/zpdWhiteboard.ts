@@ -119,6 +119,16 @@ export interface TeacherLiveBroadcastState {
   pinnedBoardScope: 'private' | 'class' | 'bridge' | null;
 }
 
+export interface PeerQuestionHint {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'student' | 'teacher';
+  grade: string;
+  text: string;
+  createdAt: string;
+}
+
 export interface MediaQuestionItem {
   id: string;
   studentId: string;
@@ -127,12 +137,173 @@ export interface MediaQuestionItem {
   boardId: string;
   text: string;
   imageDataUrl?: string;
+  sketchSnapshotUrl?: string;
   audioDataUrl?: string;
+  sharedToClassBoard?: boolean;
+  upvoterIds?: string[];
+  peerHints?: PeerQuestionHint[];
   status: 'pending' | 'presenting_private' | 'presenting_class' | 'presenting_shared' | 'resolved';
   readByTeacher?: boolean;
   teacherFeedback?: string;
   createdAt: string;
   resolvedAt?: string;
+}
+
+export type SpotlightSectionKey = 'problem' | 'graph' | 'whiteboard' | 'scaffold' | 'bridge';
+
+export interface WorkspaceSpotlightState {
+  boardId: string;
+  section: SpotlightSectionKey;
+  label: string;
+  teacherName: string;
+  updatedAt: string;
+}
+
+export interface PrincipalWhisperMessage {
+  id: string;
+  fromName: string;
+  fromTitle: string;
+  text: string;
+  targetBoardId?: string;
+  createdAt: string;
+}
+
+export type TeacherLayoutPresetId = 'focus_single' | 'grid_4_zpd' | 'qa_grading';
+
+export interface TeacherWorkspaceLayout {
+  teacherKey: string;
+  preset: TeacherLayoutPresetId;
+  showVideoStage: boolean;
+  showQuestionQueue: boolean;
+  showDistributionMatrix: boolean;
+  showAiSidebar: boolean;
+  showWarmReport: boolean;
+  orderMode: 'boardFirst' | 'graphFirst';
+  componentZooms: Record<string, number>;
+  updatedAt: string;
+}
+
+export const DEFAULT_TEACHER_WORKSPACE_LAYOUT: TeacherWorkspaceLayout = {
+  teacherKey: 'default-teacher',
+  preset: 'grid_4_zpd',
+  showVideoStage: true,
+  showQuestionQueue: true,
+  showDistributionMatrix: true,
+  showAiSidebar: true,
+  showWarmReport: true,
+  orderMode: 'boardFirst',
+  componentZooms: {
+    problem: 100,
+    graph: 100,
+    whiteboard: 100,
+    scaffold: 100,
+    bridge: 100,
+  },
+  updatedAt: '2026-11-26T00:00:00.000Z',
+};
+
+export interface ParentNotificationPreference {
+  studentId: string;
+  studentName?: string;
+  parentName?: string;
+  zaloPhone: string;
+  email: string;
+  receiveSessionReport: boolean;
+  receiveTranscript: boolean;
+  receiveUrgentZpdAlert: boolean;
+  frequency: 'every_session' | 'weekly_digest';
+  isRegistered: boolean;
+  updatedAt: string;
+}
+
+export interface SessionMindmapNode {
+  id: string;
+  stage: 'start' | 'bottleneck' | 'breakthrough' | 'practice';
+  title: string;
+  detail: string;
+  formula?: string;
+}
+
+export interface SessionMultimediaDigest {
+  generatedAt: string;
+  studentName: string;
+  grade: string;
+  topicTitle: string;
+  teacherName: string;
+  youtubeUrl?: string;
+  youtubeTitle?: string;
+  multimediaSummary: string;
+  parentEncouragementTip: string;
+  coreConcepts: Array<{
+    title: string;
+    formulaLatex: string;
+    plainExplanation: string;
+    commonMistakeFixed: string;
+  }>;
+  mindmapNodes: SessionMindmapNode[];
+  socialCaptions: {
+    facebook: string;
+    zalo: string;
+    tiktok: string;
+    instagram: string;
+  };
+  aiSource: 'gemini-4-hydrogen' | 'structured-fallback';
+}
+
+export interface NewStudentAdaptationCard {
+  studentId: string;
+  studentName: string;
+  grade: string;
+  sessionNumber: number; // Buổi 1..4
+  adaptationLevel: 'good' | 'watching' | 'needs_care';
+  zpdState: StudentZpdState;
+  boardInteractions: number;
+  parentObserving: boolean;
+  note: string;
+}
+
+export interface PrincipalClassRadarItem {
+  id: string;
+  roomId: string;
+  classCode: string;
+  className: string;
+  gradeRange: string;
+  subjectTopic: string;
+  teacherName: string;
+  teacherEmail: string;
+  timeframe: 'live' | 'upcoming' | 'scheduled';
+  scheduleDateLabel: string;
+  timeWindowLabel: string;
+  startTimestampMs: number;
+  onlineStudents: number;
+  totalStudents: number;
+  parentObserversCount: number;
+  stuckCount: number;
+  pendingQuestionsCount: number;
+  newStudents: NewStudentAdaptationCard[];
+  hasYoutubeRecording: boolean;
+  youtubeUrl?: string;
+  isLiveRoomActive: boolean;
+}
+
+export interface PrincipalObservationRecord {
+  id: string;
+  roomId: string;
+  className: string;
+  teacherName: string;
+  observerName: string;
+  observerTitle: string;
+  mode: 'silent' | 'active';
+  scores: {
+    zpdDifferentiation: number; // 1..5
+    studentEngagement: number; // 1..5
+    scaffoldClarity: number; // 1..5
+    newStudentCare: number; // 1..5
+  };
+  strengths: string;
+  recommendations: string;
+  newStudentFollowUp: string;
+  createdAt: string;
 }
 
 export interface ClassEnrollmentRequest {
@@ -248,6 +419,7 @@ export interface SharedClassroomState {
   students: ZpdClassroomStudent[];
   liveBroadcast: TeacherLiveBroadcastState;
   micGovernance: MicGovernanceState;
+  spotlight: WorkspaceSpotlightState | null;
   mediaQuestions: MediaQuestionItem[];
   classRequests: ClassEnrollmentRequest[];
   parentReports: Record<string, StudentSessionReport>;
@@ -332,6 +504,19 @@ export const INITIAL_MEDIA_QUESTIONS: MediaQuestionItem[] = [
     grade: 'Lớp 8',
     boardId: 'board-2',
     text: 'Thầy ơi, em tính độ dốc đường thẳng đi qua A(1;1) và B(3;5) ra 1/2 nhưng máy báo chưa khớp. Em chụp phần nháp bị chia ngược Δx/Δy ạ.',
+    sharedToClassBoard: true,
+    upvoterIds: ['stu-4', 'stu-6'],
+    peerHints: [
+      {
+        id: 'ph-seed-1',
+        authorId: 'stu-4',
+        authorName: 'Lê Ngọc Anh',
+        authorRole: 'student',
+        grade: 'Lớp 8',
+        text: 'Quân nhớ câu thần chú của thầy: Tung trên — Hoành dưới (Δy chia Δx), nên (5-1)/(3-1) = 4/2 = 2 nhé!',
+        createdAt: '2026-11-24T12:12:00.000Z',
+      },
+    ],
     status: 'pending',
     createdAt: '2026-11-24T12:10:00.000Z',
   },
@@ -342,6 +527,9 @@ export const INITIAL_MEDIA_QUESTIONS: MediaQuestionItem[] = [
     grade: 'Lớp 11',
     boardId: 'board-4',
     text: 'Thầy giảng giúp em vì sao đạo hàm f\'(x₀) lại chính là hệ số góc tiếp tuyến? Em mới học thuộc công thức chứ chưa thấy hình ảnh trực quan.',
+    sharedToClassBoard: true,
+    upvoterIds: ['stu-8'],
+    peerHints: [],
     status: 'pending',
     createdAt: '2026-11-24T12:14:00.000Z',
   },
@@ -615,6 +803,37 @@ export type ClientWsEvent =
         grade: string;
         reason?: string;
       };
+    }
+  | {
+      type: 'question:upvote';
+      payload: {
+        questionId: string;
+        studentId: string;
+      };
+    }
+  | {
+      type: 'question:peer_hint';
+      payload: {
+        questionId: string;
+        authorId: string;
+        authorName: string;
+        grade: string;
+        text: string;
+      };
+    }
+  | {
+      type: 'workspace:spotlight';
+      payload: {
+        spotlight: Omit<WorkspaceSpotlightState, 'teacherName' | 'updatedAt'> | null;
+      };
+    }
+  | {
+      type: 'principal:whisper';
+      payload: {
+        fromTitle?: string;
+        text: string;
+        targetBoardId?: string;
+      };
     };
 
 export type ServerWsEvent =
@@ -754,6 +973,18 @@ export type ServerWsEvent =
         micGovernance: MicGovernanceState;
         updatedAt: string;
       };
+    }
+  | {
+      type: 'workspace:spotlight_updated';
+      payload: {
+        version: number;
+        spotlight: WorkspaceSpotlightState | null;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'principal:whisper_received';
+      payload: PrincipalWhisperMessage;
     }
   | {
       type: 'error';

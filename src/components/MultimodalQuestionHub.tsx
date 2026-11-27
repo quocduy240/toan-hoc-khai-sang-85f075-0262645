@@ -12,6 +12,14 @@ import {
   X,
   MessageSquarePlus,
   ExternalLink,
+  PenTool,
+  Eraser,
+  Undo2,
+  Trash2,
+  ThumbsUp,
+  Users,
+  MessageCircle,
+  Maximize2,
 } from 'lucide-react';
 import type { ZpdClassroomStudent } from '../data/zpdClassroomData';
 import type { ClassroomRole, MediaQuestionItem } from '../types/zpdWhiteboard';
@@ -24,7 +32,23 @@ interface MultimodalQuestionHubProps {
   onRouteQuestion: (questionId: string, mode: 'private' | 'class' | 'bridge') => void;
   onResolveQuestion: (questionId: string, teacherFeedback: string) => void;
   onOpenPopupForQuestion?: (question: MediaQuestionItem) => void;
+  onUpvoteQuestion?: (questionId: string, studentId: string) => void;
+  onAddPeerHint?: (payload: {
+    questionId: string;
+    authorId: string;
+    authorName: string;
+    grade: string;
+    text: string;
+  }) => void;
 }
+
+interface MiniStroke {
+  color: string;
+  width: number;
+  points: Array<{ x: number; y: number }>;
+}
+
+const MATH_QUICK_SYMBOLS = ['x²', '√()', 'Δy/Δx', '∠', '⊥', '∥', '⇒', '≠', '≤', '≥'];
 
 async function resizeQuestionImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -62,14 +86,35 @@ export function MultimodalQuestionHub({
   onRouteQuestion,
   onResolveQuestion,
   onOpenPopupForQuestion,
+  onUpvoteQuestion,
+  onAddPeerHint,
 }: MultimodalQuestionHubProps) {
+  // Student 2-tab mode: private scratchpad composer vs shared class discussion board
+  const [studentTab, setStudentTab] = useState<'compose' | 'class_board'>('compose');
+
   // Student Composer State
   const [text, setText] = useState('');
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(undefined);
   const [audioDataUrl, setAudioDataUrl] = useState<string | undefined>(undefined);
+  const [shareToClassBoard, setShareToClassBoard] = useState(true);
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [composerNote, setComposerNote] = useState<string | null>(null);
+
+  // Mini Scratchpad Canvas State
+  const [showScratchpad, setShowScratchpad] = useState(true);
+  const [penColor, setPenColor] = useState('#0F2D52');
+  const [isEraser, setIsEraser] = useState(false);
+  const [strokes, setStrokes] = useState<MiniStroke[]>([]);
+  const isDrawingRef = useRef(false);
+  const currentStrokeRef = useRef<MiniStroke | null>(null);
+  const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Peer hint inline drafts by questionId
+  const [peerHintDrafts, setPeerHintDrafts] = useState<Record<string, string>>({});
+
+  // Lightbox preview for zoomed sketch / photo
+  const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -89,10 +134,98 @@ export function MultimodalQuestionHub({
     };
   }, []);
 
+  useEffect(() => {
+    if (!zoomedImageUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoomedImageUrl(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomedImageUrl]);
+
+  // Redraw mini scratchpad canvas cleanly whenever strokes change
+  useEffect(() => {
+    const canvas = scratchCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle dot grid for neat math handwriting
+    ctx.fillStyle = '#CBD5E1';
+    for (let x = 20; x < W; x += 24) {
+      for (let y = 20; y < H; y += 24) {
+        ctx.fillRect(x, y, 1.5, 1.5);
+      }
+    }
+
+    for (const s of strokes) {
+      if (s.points.length < 2) continue;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(s.points[0].x, s.points[0].y);
+      for (let i = 1; i < s.points.length; i += 1) {
+        ctx.lineTo(s.points[i].x, s.points[i].y);
+      }
+      ctx.stroke();
+    }
+  }, [strokes, showScratchpad, studentTab]);
+
+  const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = scratchCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY,
+    };
+  };
+
+  const handleScratchPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    isDrawingRef.current = true;
+    const pt = getCanvasPoint(e);
+    const nextStroke: MiniStroke = {
+      color: isEraser ? '#FFFFFF' : penColor,
+      width: isEraser ? 16 : 2.5,
+      points: [pt],
+    };
+    currentStrokeRef.current = nextStroke;
+    setStrokes((prev) => [...prev, nextStroke]);
+  };
+
+  const handleScratchPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isDrawingRef.current || !currentStrokeRef.current) return;
+    const pt = getCanvasPoint(e);
+    currentStrokeRef.current = {
+      ...currentStrokeRef.current,
+      points: [...currentStrokeRef.current.points, pt],
+    };
+    const activeStroke = currentStrokeRef.current;
+    setStrokes((prev) => {
+      if (prev.length === 0) return [activeStroke];
+      return [...prev.slice(0, -1), activeStroke];
+    });
+  };
+
+  const handleScratchPointerUp = () => {
+    isDrawingRef.current = false;
+    currentStrokeRef.current = null;
+  };
+
   async function handleStartRecording() {
     setComposerNote(null);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setComposerNote('Trình duyệt không hỗ trợ ghi âm trực tiếp — con hãy nhập chữ hoặc chụp ảnh đề nhé.');
+      setComposerNote('Trình duyệt không hỗ trợ ghi âm trực tiếp — con hãy nhập chữ hoặc vẽ lên bảng nháp nhé.');
       return;
     }
     try {
@@ -132,7 +265,7 @@ export function MultimodalQuestionHub({
         });
       }, 1000);
     } catch {
-      setComposerNote('Chưa cấp quyền Micro. Con vẫn có thể gõ câu hỏi hoặc gửi ảnh bài làm cho Thầy!');
+      setComposerNote('Chưa cấp quyền Micro. Con vẫn có thể gõ câu hỏi, vẽ bảng nháp hoặc gửi ảnh cho Thầy!');
     }
   }
 
@@ -161,31 +294,77 @@ export function MultimodalQuestionHub({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!text.trim() && !imageDataUrl && !audioDataUrl) {
-      setComposerNote('Con hãy nhập câu hỏi, chụp ảnh phần đề đang vướng, hoặc ghi âm gửi Thầy nhé.');
+    const hasSketch = strokes.length > 0 && scratchCanvasRef.current;
+    if (!text.trim() && !imageDataUrl && !audioDataUrl && !hasSketch) {
+      setComposerNote('Con hãy nhập câu hỏi, vẽ bước đang vướng trên bảng nháp, chụp ảnh hoặc ghi âm gửi Thầy nhé.');
       return;
     }
+
+    let sketchSnapshotUrl: string | undefined;
+    if (hasSketch && scratchCanvasRef.current) {
+      try {
+        sketchSnapshotUrl = scratchCanvasRef.current.toDataURL('image/png');
+      } catch {
+        sketchSnapshotUrl = undefined;
+      }
+    }
+
     onSubmitQuestion({
       id: `mq-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       studentId: activeStudent.id,
       studentName: activeStudent.name,
       grade: activeStudent.grade,
       boardId: activeStudent.boardId,
-      text: text.trim() || '(Học sinh gửi ảnh/ghi âm nút thắt cần Thầy tháo gỡ)',
+      text: text.trim() || '(Học sinh gửi bản vẽ nháp / ảnh / ghi âm nút thắt cần Thầy tháo gỡ)',
       imageDataUrl,
+      sketchSnapshotUrl,
       audioDataUrl,
+      sharedToClassBoard: shareToClassBoard,
+      upvoterIds: [],
+      peerHints: [],
     });
+
     setText('');
     setImageDataUrl(undefined);
     setAudioDataUrl(undefined);
-    setComposerNote('Đã gửi nút thắt tới Thầy! Thầy sẽ nhận thông báo nổi và mở bảng hỗ trợ con ngay.');
+    setStrokes([]);
+    setComposerNote(
+      shareToClassBoard
+        ? 'Đã gửi câu hỏi kèm bản nháp tới Thầy và đưa lên Bảng thảo luận chung của lớp!'
+        : 'Đã gửi riêng tới Thầy! Thầy sẽ nhận thông báo nổi và hỗ trợ con ngay.'
+    );
   }
 
   const unreadCount = questions.filter((q) => q.status === 'pending' && !q.readByTeacher).length;
+  const classSharedQuestions = questions.filter(
+    (q) =>
+      q.sharedToClassBoard ||
+      q.status === 'presenting_class' ||
+      q.status === 'presenting_shared' ||
+      q.status === 'resolved' ||
+      q.studentId === activeStudent.id
+  );
+  const ownQuestions = questions.filter((q) => q.studentId === activeStudent.id);
+
   const visibleQuestions =
     roleView === 'student'
-      ? questions.filter((q) => q.studentId === activeStudent.id)
+      ? studentTab === 'class_board'
+        ? classSharedQuestions
+        : ownQuestions
       : questions;
+
+  const handleSendPeerHint = (questionId: string) => {
+    const draft = (peerHintDrafts[questionId] || '').trim();
+    if (!draft || !onAddPeerHint) return;
+    onAddPeerHint({
+      questionId,
+      authorId: roleView === 'teacher' ? 'teacher-main' : activeStudent.id,
+      authorName: roleView === 'teacher' ? 'Thầy giảng bài' : activeStudent.name,
+      grade: roleView === 'teacher' ? 'Giáo viên' : activeStudent.grade,
+      text: draft,
+    });
+    setPeerHintDrafts((prev) => ({ ...prev, [questionId]: '' }));
+  };
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -195,29 +374,161 @@ export function MultimodalQuestionHub({
             <MessageSquarePlus className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
             <span>
               {roleView === 'student'
-                ? 'Gửi Câu hỏi · Ảnh Đề bài · Ghi âm cho Thầy'
-                : 'Hàng đợi Câu hỏi Đa phương tiện Học sinh'}
+                ? 'Hỏi Thầy (Bảng Nháp Riêng) & Bảng Thảo Luận Chung Lớp'
+                : 'Hàng đợi Câu hỏi Đa phương tiện & Bảng Thảo luận Lớp'}
             </span>
           </p>
           <p className="text-[11px] text-slate-600 mt-0.5">
             {roleView === 'student'
-              ? 'Bất kỳ chỗ nào chưa hiểu, con cứ gửi chữ, chụp vở nháp hoặc ghi âm — Thầy sẽ kiên nhẫn tháo gỡ ngay.'
-              : `Tổng ${questions.length} câu hỏi · ${unreadCount} thông báo mới chưa mở xem.`}
+              ? 'Vẽ nháp bước đang vướng gửi Thầy hoặc xem gợi ý, lời giải của Thầy và các bạn cùng lớp.'
+              : `Tổng ${questions.length} câu hỏi · ${unreadCount} mới chưa mở · ${classSharedQuestions.length} câu trên bảng chung lớp.`}
           </p>
         </div>
+
+        {/* 2-Tab Switcher for Student */}
+        {roleView === 'student' && (
+          <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setStudentTab('compose')}
+              className={`h-7 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                studentTab === 'compose'
+                  ? 'bg-[#0F2D52] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Bảng nháp gửi Thầy ({ownQuestions.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudentTab('class_board')}
+              className={`h-7 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                studentTab === 'class_board'
+                  ? 'bg-[#C8102E] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Bảng chung của lớp ({classSharedQuestions.length})</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="p-4 space-y-4">
-        {/* Student Multimodal Composer */}
-        {roleView === 'student' && (
+        {/* Student Tab 1: Private Math Scratchpad & Question Composer */}
+        {roleView === 'student' && studentTab === 'compose' && (
           <form onSubmit={handleSubmit} className="space-y-3 pb-4 border-b border-slate-200">
-            <textarea
-              rows={2}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={`Thầy ơi, em (${activeStudent.name} · ${activeStudent.grade}) đang vướng bước này...`}
-              className="w-full p-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52] focus:outline-none focus:border-[#0F2D52]"
-            />
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  Mô tả câu hỏi / Công thức toán
+                </label>
+                <div className="flex flex-wrap items-center gap-1">
+                  {MATH_QUICK_SYMBOLS.map((sym) => (
+                    <button
+                      key={sym}
+                      type="button"
+                      onClick={() => setText((prev) => `${prev}${sym}`)}
+                      className="h-6 px-1.5 rounded border border-slate-300 bg-slate-50 hover:border-[#0F2D52] text-[11px] font-mono text-[#0F2D52] cursor-pointer"
+                    >
+                      {sym}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <textarea
+                rows={2}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder={`Thầy ơi, em (${activeStudent.name} · ${activeStudent.grade}) đang vướng bước biến đổi này...`}
+                className="w-full p-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52] focus:outline-none focus:border-[#0F2D52]"
+              />
+            </div>
+
+            {/* Built-in Private Math Scratchpad Canvas */}
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] overflow-hidden">
+              <div className="px-3 py-1.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowScratchpad((p) => !p)}
+                  className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <PenTool className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                  <span>Bảng nháp vẽ tay gửi kèm câu hỏi ({strokes.length} nét)</span>
+                </button>
+
+                {showScratchpad && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {['#0F2D52', '#C8102E', '#047857'].map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => {
+                          setPenColor(col);
+                          setIsEraser(false);
+                        }}
+                        aria-label={`Chọn màu mực ${col}`}
+                        className={`w-5 h-5 rounded-full border-2 cursor-pointer ${
+                          !isEraser && penColor === col ? 'border-amber-500 scale-110' : 'border-white'
+                        }`}
+                        style={{ backgroundColor: col }}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setIsEraser((p) => !p)}
+                      className={`h-6 px-2 rounded text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        isEraser
+                          ? 'bg-[#0F2D52] text-white'
+                          : 'border border-slate-300 bg-white text-slate-700'
+                      }`}
+                    >
+                      <Eraser className="w-3 h-3" aria-hidden="true" />
+                      <span>Tẩy</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStrokes((prev) => prev.slice(0, -1))}
+                      disabled={strokes.length === 0}
+                      className="h-6 px-2 rounded border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Undo2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Lùi</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStrokes([])}
+                      disabled={strokes.length === 0}
+                      className="h-6 px-2 rounded border border-red-200 bg-red-50 text-[11px] font-semibold text-[#C8102E] inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Xóa nháp</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {showScratchpad && (
+                <div className="p-2 bg-white">
+                  <canvas
+                    ref={scratchCanvasRef}
+                    width={640}
+                    height={190}
+                    onPointerDown={handleScratchPointerDown}
+                    onPointerMove={handleScratchPointerMove}
+                    onPointerUp={handleScratchPointerUp}
+                    onPointerCancel={handleScratchPointerUp}
+                    className="w-full h-[170px] rounded border border-slate-200 touch-none cursor-crosshair bg-white"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Vẽ nhanh hình tam giác, sơ đồ trục số hoặc biểu thức em đang làm dở — ảnh nháp sẽ tự đính kèm khi bấm Gửi.
+                  </p>
+                </div>
+              )}
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -234,7 +545,7 @@ export function MultimodalQuestionHub({
                   className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <ImagePlus className="w-3.5 h-3.5 text-[#0F2D52]" aria-hidden="true" />
-                  <span>Đính kèm Ảnh đề / Nháp</span>
+                  <span>Đính kèm Ảnh vở</span>
                 </button>
 
                 {!isRecording ? (
@@ -244,7 +555,7 @@ export function MultimodalQuestionHub({
                     className="h-8 px-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#C8102E] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Ghi âm câu hỏi (≤20s)</span>
+                    <span>Ghi âm (≤20s)</span>
                   </button>
                 ) : (
                   <button
@@ -253,14 +564,24 @@ export function MultimodalQuestionHub({
                     className="h-8 px-2.5 rounded-lg bg-[#C8102E] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Square className="w-3 h-3" aria-hidden="true" />
-                    <span className="font-mono tabular-nums">Dừng ghi ({recordSeconds}s)</span>
+                    <span className="font-mono tabular-nums">Dừng ({recordSeconds}s)</span>
                   </button>
                 )}
+
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer ml-1">
+                  <input
+                    type="checkbox"
+                    checked={shareToClassBoard}
+                    onChange={(e) => setShareToClassBoard(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0F2D52]"
+                  />
+                  <span>Chia sẻ lên Bảng chung của lớp</span>
+                </label>
               </div>
 
               <button
                 type="submit"
-                className="h-8 px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Gửi ngay cho Thầy</span>
@@ -307,19 +628,33 @@ export function MultimodalQuestionHub({
           </form>
         )}
 
-        {/* Questions Queue */}
-        <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+        {/* Class Discussion Board Info Banner for Students */}
+        {roleView === 'student' && studentTab === 'class_board' && (
+          <div className="p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 text-xs text-slate-700">
+            <strong className="text-[#0F2D52]">Bảng Thảo Luận Chung Của Lớp:</strong> Xem câu hỏi của các bạn, lời giải chi tiết của Thầy, bấm{' '}
+            <strong className="text-[#C8102E]">+1 Em cũng vướng ý này</strong> để Thầy ưu tiên giảng chung, hoặc góp ý gợi mở cho bạn mình nhé!
+          </div>
+        )}
+
+        {/* Questions List */}
+        <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
           {visibleQuestions.length === 0 ? (
             <p className="text-xs text-slate-500 text-center py-4">
-              Chưa có câu hỏi nào trong hàng đợi.
+              {roleView === 'student' && studentTab === 'class_board'
+                ? 'Chưa có câu hỏi nào được chia sẻ lên bảng chung của lớp.'
+                : 'Chưa có câu hỏi nào trong hàng đợi.'}
             </p>
           ) : (
             visibleQuestions.map((q) => {
               const isNew = q.status === 'pending' && !q.readByTeacher;
+              const upvoters = Array.isArray(q.upvoterIds) ? q.upvoterIds : [];
+              const hasUpvoted = upvoters.includes(activeStudent.id);
+              const peerHints = Array.isArray(q.peerHints) ? q.peerHints : [];
+
               return (
                 <div
                   key={q.id}
-                  className={`p-3 rounded-lg border text-xs space-y-2 ${
+                  className={`p-3 rounded-lg border text-xs space-y-2.5 ${
                     q.status === 'resolved'
                       ? 'bg-emerald-50/40 border-emerald-200'
                       : isNew && roleView === 'teacher'
@@ -334,6 +669,11 @@ export function MultimodalQuestionHub({
                       <span>{q.grade}</span>
                       <span className="text-slate-400 mx-1">·</span>
                       <span className="font-mono text-[11px] text-slate-600">{q.boardId}</span>
+                      {q.sharedToClassBoard && (
+                        <span className="ml-2 font-mono text-[10px] font-semibold text-blue-800">
+                          [Bảng chung lớp]
+                        </span>
+                      )}
                       {isNew && roleView === 'teacher' && (
                         <span className="ml-2 font-mono text-[10px] font-bold text-[#C8102E]">
                           [MỚI]
@@ -341,7 +681,7 @@ export function MultimodalQuestionHub({
                       )}
                     </div>
 
-                    <span className="font-mono text-[10px] font-semibold text-slate-600">
+                    <span className="font-mono text-[10px] font-semibold text-slate-600 tabular-nums">
                       {q.status === 'resolved'
                         ? 'Đã tháo gỡ'
                         : q.status === 'presenting_private'
@@ -356,12 +696,46 @@ export function MultimodalQuestionHub({
 
                   <p className="text-[#0F2D52] leading-relaxed">{q.text}</p>
 
-                  {q.imageDataUrl && (
-                    <img
-                      src={q.imageDataUrl}
-                      alt={`Ảnh đề bài của ${q.studentName}`}
-                      className="max-h-40 rounded-lg border border-slate-200 bg-white object-contain"
-                    />
+                  {/* Sketch Snapshot & Uploaded Photo with Click-to-Zoom */}
+                  {(q.sketchSnapshotUrl || q.imageDataUrl) && (
+                    <div className="flex flex-wrap items-start gap-2.5">
+                      {q.sketchSnapshotUrl && (
+                        <div className="relative group">
+                          <img
+                            src={q.sketchSnapshotUrl}
+                            alt={`Bảng nháp của ${q.studentName}`}
+                            onClick={() => setZoomedImageUrl(q.sketchSnapshotUrl!)}
+                            className="max-h-36 rounded-lg border border-slate-300 bg-white object-contain cursor-zoom-in"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setZoomedImageUrl(q.sketchSnapshotUrl!)}
+                            className="mt-1 text-[10px] font-semibold text-[#0F2D52] inline-flex items-center gap-1 hover:underline cursor-pointer"
+                          >
+                            <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                            <span>Phóng to bản nháp vẽ tay</span>
+                          </button>
+                        </div>
+                      )}
+                      {q.imageDataUrl && (
+                        <div className="relative group">
+                          <img
+                            src={q.imageDataUrl}
+                            alt={`Ảnh đề bài của ${q.studentName}`}
+                            onClick={() => setZoomedImageUrl(q.imageDataUrl!)}
+                            className="max-h-36 rounded-lg border border-slate-300 bg-white object-contain cursor-zoom-in"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setZoomedImageUrl(q.imageDataUrl!)}
+                            className="mt-1 text-[10px] font-semibold text-[#0F2D52] inline-flex items-center gap-1 hover:underline cursor-pointer"
+                          >
+                            <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                            <span>Phóng to ảnh đính kèm</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {q.audioDataUrl && (
@@ -371,11 +745,90 @@ export function MultimodalQuestionHub({
                   )}
 
                   {q.teacherFeedback && (
-                    <div className="p-2 rounded bg-white border border-emerald-200 text-emerald-900 flex items-start gap-1.5">
+                    <div className="p-2.5 rounded-lg bg-white border border-emerald-200 text-emerald-950 flex items-start gap-1.5">
                       <Heart className="w-3.5 h-3.5 text-[#C8102E] shrink-0 mt-0.5" aria-hidden="true" />
                       <span>
-                        <strong>Lời Thầy nhắn gửi:</strong> {q.teacherFeedback}
+                        <strong>Lời giải & Nhận xét của Thầy:</strong> {q.teacherFeedback}
                       </span>
+                    </div>
+                  )}
+
+                  {/* Upvote & Peer Discussion Row */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80">
+                    <div className="flex items-center gap-2">
+                      {onUpvoteQuestion && (roleView === 'student' || roleView === 'teacher') && (
+                        <button
+                          type="button"
+                          onClick={() => onUpvoteQuestion(q.id, activeStudent.id)}
+                          className={`h-7 px-2.5 rounded border text-[11px] font-semibold inline-flex items-center gap-1.5 tabular-nums cursor-pointer ${
+                            hasUpvoted
+                              ? 'bg-[#C8102E] border-[#C8102E] text-white'
+                              : 'bg-white border-slate-300 text-[#0F2D52] hover:border-[#0F2D52]'
+                          }`}
+                        >
+                          <ThumbsUp className="w-3 h-3" aria-hidden="true" />
+                          <span>
+                            +1 Em cũng vướng ý này ({upvoters.length})
+                          </span>
+                        </button>
+                      )}
+                      {!onUpvoteQuestion && upvoters.length > 0 && (
+                        <span className="text-[11px] font-semibold text-[#C8102E] tabular-nums">
+                          +{upvoters.length} bạn cùng vướng ý này
+                        </span>
+                      )}
+                      <span className="text-[11px] text-slate-500 inline-flex items-center gap-1 tabular-nums">
+                        <MessageCircle className="w-3 h-3" aria-hidden="true" />
+                        <span>{peerHints.length} ý kiến thảo luận</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Peer Hints Thread */}
+                  {(peerHints.length > 0 || (roleView === 'student' && studentTab === 'class_board')) && (
+                    <div className="space-y-1.5 pl-2.5 border-l-2 border-slate-300">
+                      {peerHints.map((hint) => (
+                        <div
+                          key={hint.id}
+                          className="p-2 rounded bg-white border border-slate-200 text-[11px] text-slate-800"
+                        >
+                          <span className="font-bold text-[#0F2D52]">{hint.authorName}</span>
+                          <span className="text-slate-400 mx-1">·</span>
+                          <span className="text-slate-500">{hint.grade}:</span>{' '}
+                          <span>{hint.text}</span>
+                        </div>
+                      ))}
+
+                      {onAddPeerHint && (roleView === 'student' || roleView === 'teacher') && (
+                        <div className="flex items-center gap-1.5 pt-1">
+                          <input
+                            type="text"
+                            value={peerHintDrafts[q.id] || ''}
+                            onChange={(e) =>
+                              setPeerHintDrafts((prev) => ({ ...prev, [q.id]: e.target.value }))
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSendPeerHint(q.id);
+                              }
+                            }}
+                            placeholder={
+                              roleView === 'teacher'
+                                ? 'Ghi chú nhanh gợi mở lên bảng thảo luận...'
+                                : 'Góp ý cách hiểu hoặc gợi mở giúp bạn mình...'
+                            }
+                            className="flex-1 h-7 px-2.5 rounded border border-slate-300 bg-white text-[11px] text-[#0F2D52] focus:outline-none focus:border-[#0F2D52]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSendPeerHint(q.id)}
+                            className="h-7 px-2.5 rounded bg-[#0F2D52] hover:bg-[#163B6B] text-white text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            Gửi ý kiến
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -462,6 +915,37 @@ export function MultimodalQuestionHub({
           )}
         </div>
       </div>
+
+      {/* Prominent Red Close Lightbox for Zooming Student Sketch / Photo */}
+      {zoomedImageUrl && (
+        <div
+          className="fixed inset-0 z-[98] bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Phóng to ảnh bài làm học sinh"
+        >
+          <div className="max-w-4xl w-full bg-white rounded-xl border border-slate-300 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="px-4 py-2.5 bg-[#0F2D52] text-white flex items-center justify-between gap-2">
+              <span className="text-sm font-bold">Xem chi tiết ảnh nháp / bài làm</span>
+              <button
+                type="button"
+                onClick={() => setZoomedImageUrl(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>Đóng (Esc)</span>
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-100 overflow-auto flex items-center justify-center">
+              <img
+                src={zoomedImageUrl}
+                alt="Bản phóng to bài làm học sinh"
+                className="max-w-full max-h-[78vh] rounded-lg border border-slate-300 bg-white object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -19,6 +19,7 @@ import {
   type ClassroomPeer,
   type ClassroomRole,
   type ClientWsEvent,
+  type PrincipalWhisperMessage,
   type ServerWsEvent,
   type SharedClassroomState,
   type ZpdDistributionMap,
@@ -58,6 +59,7 @@ export function createDefaultSharedClassroomState(roomId = 'tks-zpd-room-1'): Sh
       handRaiseQueue: [],
       emergencyCooldownUntilByStudent: {},
     },
+    spotlight: null,
     mediaQuestions: INITIAL_MEDIA_QUESTIONS.map((q) => ({ ...q })),
     classRequests: INITIAL_CLASS_REQUESTS.map((r) => ({ ...r })),
     parentReports: createInitialParentReports(initialStudents),
@@ -110,6 +112,14 @@ export function applyServerWsEvent(
         ...prev,
         version: event.payload.version,
         micGovernance: event.payload.micGovernance,
+        updatedAt: event.payload.updatedAt,
+      };
+
+    case 'workspace:spotlight_updated':
+      return {
+        ...prev,
+        version: event.payload.version,
+        spotlight: event.payload.spotlight,
         updatedAt: event.payload.updatedAt,
       };
 
@@ -236,6 +246,7 @@ export interface ZpdRealtimeCallbacks {
   onPeers: (peers: ClassroomPeer[], selfPeerId: string | null) => void;
   onSignal?: (signal: IncomingWebRtcSignal) => void;
   onCalcMirror?: (event: CalcMirrorKeystroke) => void;
+  onPrincipalWhisper?: (msg: PrincipalWhisperMessage) => void;
   onError: (msg: string) => void;
 }
 
@@ -321,6 +332,8 @@ export class ZpdRealtimeClient {
             this.callbacks.onSignal?.(parsed.payload);
           } else if (parsed.type === 'calc:keystroke') {
             this.callbacks.onCalcMirror?.(parsed.payload);
+          } else if (parsed.type === 'principal:whisper_received') {
+            this.callbacks.onPrincipalWhisper?.(parsed.payload);
           } else if (parsed.type === 'error') {
             this.callbacks.onError(parsed.payload.message);
           }

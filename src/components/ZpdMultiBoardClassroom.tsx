@@ -36,6 +36,11 @@ import {
   Monitor,
   Award,
   BookMarked,
+  LayoutGrid,
+  Save,
+  RotateCcw,
+  Lock,
+  Focus,
 } from 'lucide-react';
 import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
@@ -48,22 +53,28 @@ import {
   type ZpdBoardConfig,
   type ZpdZone,
 } from '../data/zpdClassroomData';
-import type {
-  BoardWhiteboardData,
-  CalcMirrorKeystroke,
-  ClassEnrollmentRequest,
-  ClassroomPeer,
-  ClassroomRole,
-  ClientWsEvent,
-  DistributionTargetBoardId,
-  MediaQuestionItem,
-  SharedClassroomState,
-  TeacherLiveBroadcastState,
-  WebRtcSignalPayload,
-  WhiteboardNote,
-  WhiteboardStroke,
-  ZpdDistributionMap,
-  ZpdDistributionRule,
+import {
+  DEFAULT_TEACHER_WORKSPACE_LAYOUT,
+  type BoardWhiteboardData,
+  type CalcMirrorKeystroke,
+  type ClassEnrollmentRequest,
+  type ClassroomPeer,
+  type ClassroomRole,
+  type ClientWsEvent,
+  type DistributionTargetBoardId,
+  type MediaQuestionItem,
+  type PrincipalClassRadarItem,
+  type PrincipalWhisperMessage,
+  type SharedClassroomState,
+  type SpotlightSectionKey,
+  type TeacherLayoutPresetId,
+  type TeacherLiveBroadcastState,
+  type TeacherWorkspaceLayout,
+  type WebRtcSignalPayload,
+  type WhiteboardNote,
+  type WhiteboardStroke,
+  type ZpdDistributionMap,
+  type ZpdDistributionRule,
 } from '../types/zpdWhiteboard';
 import {
   createInitialPlatformGovernanceConfig,
@@ -94,6 +105,8 @@ import { MoetCalculatorWidget } from './MoetCalculatorWidget';
 import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
 import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
 import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
+import { ZoomableClassroomBlock } from './ZoomableClassroomBlock';
+import { PrincipalLiveObservationBar } from './PrincipalLiveObservationBar';
 import type { ClassroomActivityLogEntry } from '../types/recordings';
 
 interface ZpdMultiBoardClassroomProps {
@@ -452,6 +465,76 @@ export function ZpdMultiBoardClassroom({
   const [toastQuestion, setToastQuestion] = useState<MediaQuestionItem | null>(null);
   const seenQuestionIdsRef = useRef<Set<string>>(new Set());
 
+  // =========================================================================
+  // 4-ROLE PERSONALIZATION STATE: Teacher Layout, Student Focus/Zoom,
+  // Private Principal Whispers & Principal Live Drop-In Observation
+  // =========================================================================
+  const teacherLayoutKey = useMemo(
+    () => (auth.currentUser?.email || 'default-teacher').trim().toLowerCase(),
+    []
+  );
+  const [teacherLayout, setTeacherLayout] = useState<TeacherWorkspaceLayout>(() => {
+    try {
+      const raw = localStorage.getItem('tks_teacher_layout_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<TeacherWorkspaceLayout>;
+        return {
+          ...DEFAULT_TEACHER_WORKSPACE_LAYOUT,
+          ...parsed,
+          componentZooms: {
+            ...DEFAULT_TEACHER_WORKSPACE_LAYOUT.componentZooms,
+            ...(parsed.componentZooms || {}),
+          },
+        };
+      }
+    } catch {
+      // Ignore storage failure
+    }
+    return { ...DEFAULT_TEACHER_WORKSPACE_LAYOUT };
+  });
+  const [showLayoutManager, setShowLayoutManager] = useState<boolean>(false);
+  const [layoutSaving, setLayoutSaving] = useState<boolean>(false);
+  const [layoutNotice, setLayoutNotice] = useState<string | null>(null);
+
+  const [studentFocusMode, setStudentFocusMode] = useState<boolean>(false);
+  const [studentComponentZooms, setStudentComponentZooms] = useState<Record<string, number>>({
+    problem: 100,
+    graph: 100,
+    whiteboard: 100,
+    scaffold: 100,
+    bridge: 100,
+  });
+
+  // Private whispers from Principal -> Teacher ONLY
+  const [incomingWhispers, setIncomingWhispers] = useState<PrincipalWhisperMessage[]>([]);
+
+  // Principal Live Drop-In Observation Mode
+  const [principalObservingClass, setPrincipalObservingClass] =
+    useState<PrincipalClassRadarItem | null>(null);
+  const [principalDropInMode, setPrincipalDropInMode] = useState<'silent' | 'active'>('silent');
+
+  // Hydrate Teacher personalized workspace layout from server on mount
+  useEffect(() => {
+    let active = true;
+    void fetch(`/api/workspace/teacher-layout?teacherKey=${encodeURIComponent(teacherLayoutKey)}`)
+      .then((r) => r.json())
+      .then((data: { layout?: TeacherWorkspaceLayout; isSaved?: boolean }) => {
+        if (!active || !data.layout || !data.isSaved) return;
+        setTeacherLayout(data.layout);
+        setShowDistributionPanel(Boolean(data.layout.showDistributionMatrix));
+        setAiOpen(Boolean(data.layout.showAiSidebar));
+        try {
+          localStorage.setItem('tks_teacher_layout_v1', JSON.stringify(data.layout));
+        } catch {
+          // Ignore
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [teacherLayoutKey]);
+
   // Sync external launch roomId/role when jumping from ClassScheduleHub or Admin
   useEffect(() => {
     if (initialRoomId && initialRoomId !== roomId) {
@@ -627,7 +710,9 @@ export function ZpdMultiBoardClassroom({
         studentId: roleView === 'student' || roleView === 'parent' ? activeStudent.id : undefined,
         zpdLevel: roleView === 'student' ? activeStudent.zpdState : undefined,
         mediaActive,
-        silentObserver: roleView === 'parent',
+        silentObserver:
+          roleView === 'parent' ||
+          (roleView === 'principal' && principalDropInMode === 'silent'),
       },
       {
         onStatus: setWsStatus,
@@ -643,6 +728,12 @@ export function ZpdMultiBoardClassroom({
         },
         onCalcMirror: (mirrorEvt) => {
           setCalcMirrorState(mirrorEvt);
+        },
+        onPrincipalWhisper: (whisper) => {
+          setIncomingWhispers((prev) => [whisper, ...prev.slice(0, 9)]);
+          if (roleView === 'teacher') {
+            playGentleReminderChime('question');
+          }
         },
         onError: (msg) => {
           setSyncNotice({ type: 'err', text: msg });
@@ -668,11 +759,24 @@ export function ZpdMultiBoardClassroom({
         displayName: currentDisplayName,
         studentId: roleView === 'student' || roleView === 'parent' ? activeStudent.id : undefined,
         zpdLevel: roleView === 'student' ? activeStudent.zpdState : undefined,
-        mediaActive: roleView === 'parent' ? false : mediaActive,
-        silentObserver: roleView === 'parent',
+        mediaActive:
+          roleView === 'parent' ||
+          (roleView === 'principal' && principalDropInMode === 'silent')
+            ? false
+            : mediaActive,
+        silentObserver:
+          roleView === 'parent' ||
+          (roleView === 'principal' && principalDropInMode === 'silent'),
       },
     });
-  }, [roleView, currentDisplayName, activeStudent.id, activeStudent.zpdState, mediaActive]);
+  }, [
+    roleView,
+    currentDisplayName,
+    activeStudent.id,
+    activeStudent.zpdState,
+    mediaActive,
+    principalDropInMode,
+  ]);
 
   // Helper: Optimistic + Server-Authoritative Classroom Patch
   const dispatchClassroomPatch = useCallback(
@@ -926,6 +1030,204 @@ export function ZpdMultiBoardClassroom({
       payload: { questionId: question.id },
     });
   }, []);
+
+  const handleUpvoteQuestion = useCallback((questionId: string, studentId: string) => {
+    setSharedState((prev) => ({
+      ...prev,
+      mediaQuestions: prev.mediaQuestions.map((q) => {
+        if (q.id !== questionId) return q;
+        const cur = Array.isArray(q.upvoterIds) ? q.upvoterIds : [];
+        const exists = cur.includes(studentId);
+        return {
+          ...q,
+          upvoterIds: exists ? cur.filter((id) => id !== studentId) : [...cur, studentId],
+        };
+      }),
+    }));
+    clientRef.current?.send({
+      type: 'question:upvote',
+      payload: { questionId, studentId },
+    });
+  }, []);
+
+  const handleAddPeerHint = useCallback(
+    (payload: {
+      questionId: string;
+      authorId: string;
+      authorName: string;
+      grade: string;
+      text: string;
+    }) => {
+      clientRef.current?.send({
+        type: 'question:peer_hint',
+        payload,
+      });
+    },
+    []
+  );
+
+  // Teacher Workspace Layout Presets, Save & Spotlight Sync Handlers
+  const setTeacherComponentZoom = useCallback((key: string, nextZoom: number) => {
+    setTeacherLayout((prev) => ({
+      ...prev,
+      componentZooms: { ...prev.componentZooms, [key]: nextZoom },
+    }));
+  }, []);
+
+  const applyTeacherLayoutPreset = useCallback(
+    (preset: TeacherLayoutPresetId) => {
+      if (preset === 'focus_single') {
+        setTeacherLayout((prev) => ({
+          ...prev,
+          preset,
+          showVideoStage: true,
+          showQuestionQueue: true,
+          showDistributionMatrix: false,
+          showWarmReport: false,
+          orderMode: 'boardFirst',
+        }));
+        setShowDistributionPanel(false);
+        if (!focusedBoardId) {
+          dispatchClassroomPatch({ focusedBoardId: 'board-2' });
+        }
+      } else if (preset === 'grid_4_zpd') {
+        setTeacherLayout((prev) => ({
+          ...prev,
+          preset,
+          showVideoStage: true,
+          showQuestionQueue: true,
+          showDistributionMatrix: true,
+          showWarmReport: true,
+        }));
+        setShowDistributionPanel(true);
+        dispatchClassroomPatch({ focusedBoardId: null });
+      } else {
+        setTeacherLayout((prev) => ({
+          ...prev,
+          preset: 'qa_grading',
+          showVideoStage: false,
+          showQuestionQueue: true,
+          showDistributionMatrix: false,
+          showWarmReport: true,
+        }));
+        setShowDistributionPanel(false);
+      }
+      setLayoutNotice(
+        `Đã chuyển bố cục "${
+          preset === 'focus_single'
+            ? 'Giảng 1 bảng lớn'
+            : preset === 'grid_4_zpd'
+              ? 'Song song 4 nhóm ZPD'
+              : 'Chấm bài & Hỏi đáp'
+        }". Bấm "Lưu cấu hình của tôi" để ghi nhớ cho lần vào lớp sau.`
+      );
+    },
+    [focusedBoardId, dispatchClassroomPatch]
+  );
+
+  const handleSaveTeacherLayout = useCallback(async () => {
+    setLayoutSaving(true);
+    setLayoutNotice(null);
+    const payload: TeacherWorkspaceLayout = {
+      ...teacherLayout,
+      teacherKey: teacherLayoutKey,
+      showDistributionMatrix: showDistributionPanel,
+      showAiSidebar: aiOpen,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      localStorage.setItem('tks_teacher_layout_v1', JSON.stringify(payload));
+    } catch {
+      // Ignore storage failure
+    }
+    try {
+      const resp = await fetch('/api/workspace/teacher-layout', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) throw new Error('Không thể đồng bộ cấu hình lên máy chủ.');
+      setTeacherLayout(payload);
+      setLayoutNotice('Đã lưu cấu hình giao diện cá nhân — lần sau thầy vào lớp sẽ tự giữ nguyên bố trí này!');
+    } catch (err) {
+      setLayoutNotice(
+        err instanceof Error
+          ? `${err.message} (Đã lưu tạm trên trình duyệt).`
+          : 'Đã lưu tạm bố cục trên trình duyệt.'
+      );
+    } finally {
+      setLayoutSaving(false);
+    }
+  }, [teacherLayout, teacherLayoutKey, showDistributionPanel, aiOpen]);
+
+  const handleResetTeacherLayout = useCallback(() => {
+    const resetVal: TeacherWorkspaceLayout = {
+      ...DEFAULT_TEACHER_WORKSPACE_LAYOUT,
+      teacherKey: teacherLayoutKey,
+      updatedAt: new Date().toISOString(),
+    };
+    setTeacherLayout(resetVal);
+    setShowDistributionPanel(false);
+    dispatchClassroomPatch({ focusedBoardId: null });
+    try {
+      localStorage.setItem('tks_teacher_layout_v1', JSON.stringify(resetVal));
+    } catch {
+      // Ignore
+    }
+    setLayoutNotice('Đã khôi phục bố cục chuẩn mặc định của phòng học.');
+  }, [teacherLayoutKey, dispatchClassroomPatch]);
+
+  const handleToggleSpotlight = useCallback(
+    (boardId: string, section: SpotlightSectionKey, label: string) => {
+      const isSame =
+        sharedState.spotlight?.boardId === boardId && sharedState.spotlight?.section === section;
+      clientRef.current?.send({
+        type: 'workspace:spotlight',
+        payload: {
+          spotlight: isSame ? null : { boardId, section, label },
+        },
+      });
+      setSyncNotice({
+        type: 'ok',
+        text: isSame
+          ? 'Đã tắt chế độ chiếu tâm điểm cho học sinh.'
+          : `Đang chiếu tâm điểm "${label}" tới màn hình học sinh!`,
+      });
+    },
+    [sharedState.spotlight]
+  );
+
+  // Principal Drop-In & Private Whisper Handlers
+  const handleEnterClassroomAsPrincipal = useCallback(
+    (targetRoomId: string, mode: 'silent' | 'active', classItem: PrincipalClassRadarItem) => {
+      setPrincipalObservingClass(classItem);
+      setPrincipalDropInMode(mode);
+      setRoomId(targetRoomId);
+      setRoomInput(targetRoomId);
+      setSyncNotice({
+        type: 'ok',
+        text:
+          mode === 'silent'
+            ? `Đang dự giờ im lặng phòng "${classItem.className}" (${targetRoomId}) — không ảnh hưởng nhịp dạy của thầy và trò.`
+            : `Đã tham gia phòng "${classItem.className}" (${targetRoomId}) ở chế độ Hỗ trợ trực tiếp.`,
+      });
+    },
+    []
+  );
+
+  const handleSendPrincipalWhisper = useCallback(
+    (text: string, targetBoardId?: string) => {
+      clientRef.current?.send({
+        type: 'principal:whisper',
+        payload: {
+          fromTitle: 'Hiệu trưởng / Cán bộ Quản lý Dự giờ',
+          text,
+          targetBoardId,
+        },
+      });
+    },
+    []
+  );
 
   const handleSubmitEnrollment = useCallback(
     (request: Omit<ClassEnrollmentRequest, 'id' | 'status' | 'principalNote' | 'createdAt'>) => {
@@ -1599,6 +1901,19 @@ export function ZpdMultiBoardClassroom({
 
                 <button
                   type="button"
+                  onClick={() => setShowLayoutManager((v) => !v)}
+                  className={`h-8 px-3 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    showLayoutManager
+                      ? 'bg-[#C8102E] text-white border-[#C8102E]'
+                      : 'bg-white text-[#0F2D52] border-slate-300 hover:border-[#0F2D52]'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Tùy chỉnh & Lưu bố cục</span>
+                </button>
+
+                <button
+                  type="button"
                   disabled={cloudBusy !== 'idle'}
                   onClick={() => void handleLoadCloudSnapshot()}
                   className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] disabled:opacity-50 text-[11px] font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
@@ -1608,8 +1923,144 @@ export function ZpdMultiBoardClassroom({
                 </button>
               </>
             )}
+
+            {roleView === 'student' && (
+              <button
+                type="button"
+                onClick={() => setStudentFocusMode((v) => !v)}
+                className={`h-8 px-3 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  studentFocusMode
+                    ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                    : 'bg-white text-[#0F2D52] border-slate-300 hover:border-[#0F2D52]'
+                }`}
+              >
+                <Focus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{studentFocusMode ? 'Tắt Chế độ Tập trung' : 'Chế độ Học Tập trung'}</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {/* TEACHER PERSONALIZED WORKSPACE LAYOUT MANAGER BAR */}
+        {roleView === 'teacher' && showLayoutManager && (
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pb-3">
+            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-slate-300 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-[#0F2D52]">Mẫu bố trí nhanh cho Thầy:</span>
+                  {(
+                    [
+                      ['focus_single', '1. Giảng 1 bảng lớn'],
+                      ['grid_4_zpd', '2. Song song 4 nhóm ZPD'],
+                      ['qa_grading', '3. Chấm bài & Hỏi đáp'],
+                    ] as const
+                  ).map(([presetId, label]) => (
+                    <button
+                      key={presetId}
+                      type="button"
+                      onClick={() => applyTeacherLayoutPreset(presetId)}
+                      className={`h-7 px-2.5 rounded-lg font-semibold cursor-pointer ${
+                        teacherLayout.preset === presetId
+                          ? 'bg-[#0F2D52] text-white'
+                          : 'bg-white border border-slate-300 text-[#0F2D52] hover:border-[#0F2D52]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetTeacherLayout}
+                    className="h-7 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span>Khôi phục mặc định</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={layoutSaving}
+                    onClick={() => void handleSaveTeacherLayout()}
+                    className="h-7 px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{layoutSaving ? 'Đang lưu...' : 'Lưu cấu hình của tôi'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-slate-200">
+                <span className="font-semibold text-slate-600">Ẩn/Hiện khu vực làm việc:</span>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={teacherLayout.showVideoStage}
+                    onChange={(e) =>
+                      setTeacherLayout((p) => ({ ...p, showVideoStage: e.target.checked }))
+                    }
+                  />
+                  <span>Khung Video & Mic</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={teacherLayout.showQuestionQueue}
+                    onChange={(e) =>
+                      setTeacherLayout((p) => ({ ...p, showQuestionQueue: e.target.checked }))
+                    }
+                  />
+                  <span>Hàng đợi Câu hỏi HS</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showDistributionPanel}
+                    onChange={(e) => {
+                      setShowDistributionPanel(e.target.checked);
+                      setTeacherLayout((p) => ({ ...p, showDistributionMatrix: e.target.checked }));
+                    }}
+                  />
+                  <span>Ma trận Phân phối ZPD</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={teacherLayout.showWarmReport}
+                    onChange={(e) =>
+                      setTeacherLayout((p) => ({ ...p, showWarmReport: e.target.checked }))
+                    }
+                  />
+                  <span>Khung Báo cáo Phụ huynh</span>
+                </label>
+
+                <span className="text-slate-300">|</span>
+
+                <label className="inline-flex items-center gap-1.5">
+                  <span className="font-semibold text-slate-600">Thứ tự chia đôi:</span>
+                  <select
+                    value={teacherLayout.orderMode}
+                    onChange={(e) =>
+                      setTeacherLayout((p) => ({
+                        ...p,
+                        orderMode: e.target.value as 'boardFirst' | 'graphFirst',
+                      }))
+                    }
+                    className="h-7 px-2 rounded border border-slate-300 bg-white text-[11px] font-semibold text-[#0F2D52]"
+                  >
+                    <option value="boardFirst">Bảng vẽ bên trái · Đồ thị bên phải</option>
+                    <option value="graphFirst">Đồ thị bên trái · Bảng vẽ bên phải</option>
+                  </select>
+                </label>
+              </div>
+
+              {layoutNotice && (
+                <p className="text-emerald-800 font-semibold">{layoutNotice}</p>
+              )}
+            </div>
+          </div>
+        )}
 
         {syncNotice && (
           <div
@@ -1700,52 +2151,80 @@ export function ZpdMultiBoardClassroom({
       />
 
       {/* ANTI-ACCOUNT-SHARING STUDENT SECURITY (1/1) & PARENT OBSERVER CONCURRENCY (MAX 2: CHA & MẸ) */}
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
-        <ClassroomSecurityBar
-          roomId={roomId}
-          role={
-            roleView === 'parent'
-              ? 'parent'
-              : roleView === 'student'
-              ? 'student'
-              : 'teacher'
-          }
-          accountEmail={
-            roleView === 'student'
-              ? `${activeStudent.id}@toankhaisang.app`
-              : roleView === 'parent'
-              ? `phuhuynh.${activeStudent.id}@toankhaisang.app`
-              : 'toankhaisang@gmail.com'
-          }
-          displayName={
-            roleView === 'student'
-              ? activeStudent.name
-              : roleView === 'parent'
-              ? `Phụ huynh em ${activeStudent.name}`
-              : currentDisplayName
-          }
-          targetStudentEmail={`${activeStudent.id}@toankhaisang.app`}
-          targetStudentName={activeStudent.name}
-          isTeacherOrAdmin={roleView === 'teacher' || roleView === 'principal'}
-        />
-      </div>
+      {!(roleView === 'student' && studentFocusMode) && (
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
+          <ClassroomSecurityBar
+            roomId={roomId}
+            role={
+              roleView === 'parent'
+                ? 'parent'
+                : roleView === 'student'
+                ? 'student'
+                : 'teacher'
+            }
+            accountEmail={
+              roleView === 'student'
+                ? `${activeStudent.id}@toankhaisang.app`
+                : roleView === 'parent'
+                ? `phuhuynh.${activeStudent.id}@toankhaisang.app`
+                : 'toankhaisang@gmail.com'
+            }
+            displayName={
+              roleView === 'student'
+                ? activeStudent.name
+                : roleView === 'parent'
+                ? `Phụ huynh em ${activeStudent.name}`
+                : currentDisplayName
+            }
+            targetStudentEmail={`${activeStudent.id}@toankhaisang.app`}
+            targetStudentName={activeStudent.name}
+            isTeacherOrAdmin={roleView === 'teacher' || roleView === 'principal'}
+          />
+        </div>
+      )}
 
       {/* FACEBOOK-STYLE WARM REACTIONS, STRUCTURED SESSION LOG & AI TEACHER/STUDENT ANALYTICS */}
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
-        <ClassroomEngagementAndAnalyticsBar
-          roomId={roomId}
-          role={roleView}
-          teacherName="ThS. Nguyễn Minh Khôi"
-          activeTopic={
-            (boards.find((b) => b.id === focusedBoardId) || boards[0]).topicVi
-          }
-          students={students}
-          activeStudentName={activeStudent.name}
-          activityLog={activityLog}
-          onAppendLog={appendActivityLog}
-          onOpenRecordingsArchive={onOpenRecordingsArchive}
-        />
-      </div>
+      {!(roleView === 'student' && studentFocusMode) && (
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
+          <ClassroomEngagementAndAnalyticsBar
+            roomId={roomId}
+            role={roleView}
+            teacherName="ThS. Nguyễn Minh Khôi"
+            activeTopic={
+              (boards.find((b) => b.id === focusedBoardId) || boards[0]).topicVi
+            }
+            students={students}
+            activeStudentName={activeStudent.name}
+            activityLog={activityLog}
+            onAppendLog={appendActivityLog}
+            onOpenRecordingsArchive={onOpenRecordingsArchive}
+          />
+        </div>
+      )}
+
+      {/* PRIVATE PRINCIPAL WHISPER BANNER (STRICTLY VISIBLE TO TEACHER ONLY — NEVER STUDENTS/PARENTS) */}
+      {roleView === 'teacher' && incomingWhispers.length > 0 && (
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Lock className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-bold text-[#0F2D52]">
+                  Góp ý kín từ {incomingWhispers[0].fromTitle} ({incomingWhispers[0].fromName}) — Chỉ riêng Thầy nhìn thấy:
+                </p>
+                <p className="text-amber-950 mt-0.5 leading-relaxed">{incomingWhispers[0].text}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIncomingWhispers((prev) => prev.slice(1))}
+              className="h-7 px-2.5 rounded-lg border border-amber-400 bg-white hover:bg-amber-100 text-[#0F2D52] text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Đã nhận góp ý
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* TEACHER REAL-TIME INCOMING STUDENT QUESTION ALERT BANNER (QUEUED CALMLY WHEN FOCUS MODE IS ON) */}
       {roleView === 'teacher' && !teacherFocusMode && (toastQuestion || unreadQuestions.length > 0) && (
@@ -1815,26 +2294,44 @@ export function ZpdMultiBoardClassroom({
         style={{ zoom: stageZoom / 100 }}
       >
         <div className={aiOpen && !expandedStage ? 'xl:col-span-8 space-y-5' : 'xl:col-span-12 space-y-5'}>
-          {/* LIVE ZOOM / MEET WEBRTC VIDEO STAGE (SHARED ACROSS ALL 4 ROLES) */}
-          <LiveMeetStage
-            roleView={roleView}
-            displayName={currentDisplayName}
-            peers={peers}
-            selfPeerId={selfPeerId}
-            students={students}
-            liveBroadcast={liveBroadcast}
-            micGovernance={sharedState.micGovernance}
-            activeStudentId={activeStudent.id}
-            activeStudentGrade={activeStudent.grade}
-            activeStudentBoardId={studentResolvedBoard.id}
-            incomingSignal={incomingSignal}
-            onUpdateBroadcast={handleUpdateBroadcast}
-            onMicCommand={(ev: ClientWsEvent) => {
-              clientRef.current?.send(ev);
-            }}
-            onSendSignal={handleSendWebRtcSignal}
-            onMediaStatusChange={setMediaActive}
-          />
+          {/* PRINCIPAL LIVE SILENT DROP-IN OBSERVATION BAR (WHEN OBSERVING A LIVE CLASSROOM) */}
+          {roleView === 'principal' && principalObservingClass && (
+            <PrincipalLiveObservationBar
+              roomId={roomId}
+              classItem={principalObservingClass}
+              teacherName={principalObservingClass.teacherName || sharedState.teacherName}
+              students={students}
+              dropInMode={principalDropInMode}
+              onChangeDropInMode={setPrincipalDropInMode}
+              onSendWhisper={handleSendPrincipalWhisper}
+              onExitObservation={() => setPrincipalObservingClass(null)}
+            />
+          )}
+
+          {/* LIVE ZOOM / MEET WEBRTC VIDEO STAGE (HONORS TEACHER PERSONALIZED LAYOUT & STUDENT FOCUS MODE) */}
+          {!(roleView === 'teacher' && !teacherLayout.showVideoStage) &&
+            !(roleView === 'student' && studentFocusMode) &&
+            !(roleView === 'principal' && !principalObservingClass) && (
+              <LiveMeetStage
+                roleView={roleView}
+                displayName={currentDisplayName}
+                peers={peers}
+                selfPeerId={selfPeerId}
+                students={students}
+                liveBroadcast={liveBroadcast}
+                micGovernance={sharedState.micGovernance}
+                activeStudentId={activeStudent.id}
+                activeStudentGrade={activeStudent.grade}
+                activeStudentBoardId={studentResolvedBoard.id}
+                incomingSignal={incomingSignal}
+                onUpdateBroadcast={handleUpdateBroadcast}
+                onMicCommand={(ev: ClientWsEvent) => {
+                  clientRef.current?.send(ev);
+                }}
+                onSendSignal={handleSendWebRtcSignal}
+                onMediaStatusChange={setMediaActive}
+              />
+            )}
 
           {/* PINNED STUDENT QUESTION SPOTLIGHT (WHEN TEACHER ROUTES A QUESTION TO CLASS / BRIDGE / 1-1) */}
           {pinnedQuestion && (
@@ -1891,16 +2388,20 @@ export function ZpdMultiBoardClassroom({
           {/* ================================================================= */}
           {roleView === 'teacher' && (
             <>
-              {/* Multimodal Question Triage Queue (with 1-Click Popup Board Trigger) */}
-              <MultimodalQuestionHub
-                roleView="teacher"
-                activeStudent={activeStudent}
-                questions={mediaQuestions}
-                onSubmitQuestion={handleSubmitMediaQuestion}
-                onRouteQuestion={handleRouteMediaQuestion}
-                onResolveQuestion={handleResolveMediaQuestion}
-                onOpenPopupForQuestion={handleOpenQuestionPopup}
-              />
+              {/* Multimodal Question Triage Queue (with 1-Click Popup Board Trigger + Peer Discussion) */}
+              {teacherLayout.showQuestionQueue && (
+                <MultimodalQuestionHub
+                  roleView="teacher"
+                  activeStudent={activeStudent}
+                  questions={mediaQuestions}
+                  onSubmitQuestion={handleSubmitMediaQuestion}
+                  onRouteQuestion={handleRouteMediaQuestion}
+                  onResolveQuestion={handleResolveMediaQuestion}
+                  onOpenPopupForQuestion={handleOpenQuestionPopup}
+                  onUpvoteQuestion={handleUpvoteQuestion}
+                  onAddPeerHint={handleAddPeerHint}
+                />
+              )}
 
               {/* ZPD-Level Shared Whiteboard Distribution Matrix */}
               {showDistributionPanel && (
@@ -2357,29 +2858,48 @@ export function ZpdMultiBoardClassroom({
                         )}
                       </div>
 
-                      {/* Board Problem + Interactive Mafs / Shared Whiteboard (Independently Zoomable) */}
+                      {/* Board Problem + Interactive Mafs / Shared Whiteboard (Independently Zoomable Per Sub-Component!) */}
                       <div
                         className="p-4 space-y-3 flex-1 overflow-auto"
                         style={{ zoom: (boardZooms[board.id] || 100) / 100 }}
                       >
-                        <div className="p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1.5">
-                          <p className="text-xs text-[#0F2D52] leading-relaxed font-medium">
-                            {problem.promptVi}
-                          </p>
-                          <MathFormula latex={problem.formulaLatex} block />
-                          {problem.intermediateStepsVi && (
-                            <div className="pt-2 border-t border-slate-200 space-y-1">
-                              <p className="text-[11px] font-semibold text-[#C8102E]">
-                                Phân rã bước trung gian (ZPD Decomposer):
-                              </p>
-                              {problem.intermediateStepsVi.map((step, i) => (
-                                <p key={i} className="text-[11px] text-slate-600">
-                                  {i + 1}. {step}
+                        <ZoomableClassroomBlock
+                          title={`Đề bài & Công thức (${board.boardNumber})`}
+                          subtitle={problem.labelVi}
+                          zoomPercent={teacherLayout.componentZooms[`${board.id}-problem`] || 100}
+                          onZoomChange={(z) => setTeacherComponentZoom(`${board.id}-problem`, z)}
+                          canSpotlight={true}
+                          isSpotlighted={
+                            sharedState.spotlight?.boardId === board.id &&
+                            sharedState.spotlight?.section === 'problem'
+                          }
+                          onToggleSpotlight={() =>
+                            handleToggleSpotlight(
+                              board.id,
+                              'problem',
+                              `Đề bài ${board.boardNumber} (${board.gradeLabel})`
+                            )
+                          }
+                        >
+                          <div className="p-3 bg-[#F8FAFC] space-y-1.5">
+                            <p className="text-xs text-[#0F2D52] leading-relaxed font-medium">
+                              {problem.promptVi}
+                            </p>
+                            <MathFormula latex={problem.formulaLatex} block />
+                            {problem.intermediateStepsVi && (
+                              <div className="pt-2 border-t border-slate-200 space-y-1">
+                                <p className="text-[11px] font-semibold text-[#C8102E]">
+                                  Phân rã bước trung gian (ZPD Decomposer):
                                 </p>
-                              ))}
-                            </div>
-                          )}
-                        </div>
+                                {problem.intermediateStepsVi.map((step, i) => (
+                                  <p key={i} className="text-[11px] text-slate-600">
+                                    {i + 1}. {step}
+                                  </p>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </ZoomableClassroomBlock>
 
                         <div
                           className={
@@ -2388,49 +2908,103 @@ export function ZpdMultiBoardClassroom({
                               : 'space-y-3'
                           }
                         >
-                          {(surfaceMode === 'mafs' || surfaceMode === 'split') && (
-                            <InteractiveBoardMafs
-                              kind={board.graphKind}
-                              height={isFocused ? 230 : 165}
-                              interactive={isFocused}
-                              slopeParam={slopeParam}
-                              interceptParam={interceptParam}
-                              tangentX={tangentX}
-                              onTangentXChange={(nextX) =>
-                                dispatchClassroomPatch({ tangentX: nextX })
-                              }
-                            />
-                          )}
+                          {(() => {
+                            const graphBlock =
+                              surfaceMode === 'mafs' || surfaceMode === 'split' ? (
+                                <ZoomableClassroomBlock
+                                  key="graph"
+                                  title={`Biểu đồ Mafs (${board.boardNumber})`}
+                                  zoomPercent={teacherLayout.componentZooms[`${board.id}-graph`] || 100}
+                                  onZoomChange={(z) => setTeacherComponentZoom(`${board.id}-graph`, z)}
+                                  canSpotlight={true}
+                                  isSpotlighted={
+                                    sharedState.spotlight?.boardId === board.id &&
+                                    sharedState.spotlight?.section === 'graph'
+                                  }
+                                  onToggleSpotlight={() =>
+                                    handleToggleSpotlight(
+                                      board.id,
+                                      'graph',
+                                      `Biểu đồ trực quan ${board.boardNumber}`
+                                    )
+                                  }
+                                >
+                                  <div className="p-2">
+                                    <InteractiveBoardMafs
+                                      kind={board.graphKind}
+                                      height={isFocused ? 230 : 165}
+                                      interactive={isFocused}
+                                      slopeParam={slopeParam}
+                                      interceptParam={interceptParam}
+                                      tangentX={tangentX}
+                                      onTangentXChange={(nextX) =>
+                                        dispatchClassroomPatch({ tangentX: nextX })
+                                      }
+                                    />
+                                  </div>
+                                </ZoomableClassroomBlock>
+                              ) : null;
 
-                          {(surfaceMode === 'whiteboard' || surfaceMode === 'split') && (
-                            <SharedWhiteboardCanvas
-                              boardId={board.id}
-                              boardLabel={`${board.boardNumber} · ${board.gradeLabel}`}
-                              data={wbData}
-                              canDraw={true}
-                              canClear={true}
-                              authorRole="teacher"
-                              authorName={currentDisplayName}
-                              height={isFocused ? 280 : 210}
-                              compact={!isFocused}
-                              defaultToolMode={
-                                governanceConfig.classroomControlPolicy.defaultWhiteboardMode
-                              }
-                              allowPersonalGoogleDrive={
-                                governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
-                              }
-                              allowAiHandwritingToLatex={
-                                governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
-                              }
-                              onOpenCalculator={handleOpenCalculatorFromBoard}
-                              onAddStroke={handleAddWhiteboardStroke}
-                              onAddNote={handleAddWhiteboardNote}
-                              onUndo={handleUndoWhiteboard}
-                              onClear={handleClearWhiteboard}
-                              onReplaceBoard={handleReplaceWhiteboard}
-                              onExportSnapshotToReport={handleExportBoardSnapshotToReport}
-                            />
-                          )}
+                            const wbBlock =
+                              surfaceMode === 'whiteboard' || surfaceMode === 'split' ? (
+                                <ZoomableClassroomBlock
+                                  key="whiteboard"
+                                  title={`Bảng vẽ CAD (${board.boardNumber})`}
+                                  zoomPercent={
+                                    teacherLayout.componentZooms[`${board.id}-whiteboard`] || 100
+                                  }
+                                  onZoomChange={(z) =>
+                                    setTeacherComponentZoom(`${board.id}-whiteboard`, z)
+                                  }
+                                  canSpotlight={true}
+                                  isSpotlighted={
+                                    sharedState.spotlight?.boardId === board.id &&
+                                    sharedState.spotlight?.section === 'whiteboard'
+                                  }
+                                  onToggleSpotlight={() =>
+                                    handleToggleSpotlight(
+                                      board.id,
+                                      'whiteboard',
+                                      `Bảng giảng CAD ${board.boardNumber}`
+                                    )
+                                  }
+                                >
+                                  <div className="p-1.5">
+                                    <SharedWhiteboardCanvas
+                                      boardId={board.id}
+                                      boardLabel={`${board.boardNumber} · ${board.gradeLabel}`}
+                                      data={wbData}
+                                      canDraw={true}
+                                      canClear={true}
+                                      authorRole="teacher"
+                                      authorName={currentDisplayName}
+                                      height={isFocused ? 280 : 210}
+                                      compact={!isFocused}
+                                      defaultToolMode={
+                                        governanceConfig.classroomControlPolicy.defaultWhiteboardMode
+                                      }
+                                      allowPersonalGoogleDrive={
+                                        governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
+                                      }
+                                      allowAiHandwritingToLatex={
+                                        governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
+                                      }
+                                      onOpenCalculator={handleOpenCalculatorFromBoard}
+                                      onAddStroke={handleAddWhiteboardStroke}
+                                      onAddNote={handleAddWhiteboardNote}
+                                      onUndo={handleUndoWhiteboard}
+                                      onClear={handleClearWhiteboard}
+                                      onReplaceBoard={handleReplaceWhiteboard}
+                                      onExportSnapshotToReport={handleExportBoardSnapshotToReport}
+                                    />
+                                  </div>
+                                </ZoomableClassroomBlock>
+                              ) : null;
+
+                            return teacherLayout.orderMode === 'graphFirst'
+                              ? [graphBlock, wbBlock]
+                              : [wbBlock, graphBlock];
+                          })()}
                         </div>
 
                         {isFocused && (
@@ -2573,19 +3147,21 @@ export function ZpdMultiBoardClassroom({
               </div>
 
               {/* Teacher Warm Parent Report Composer */}
-              <ParentObserverAndPrincipalPanel
-                roleView="teacher"
-                boards={boards}
-                students={students}
-                activeStudent={activeStudent}
-                questions={mediaQuestions}
-                classRequests={classRequests}
-                parentReports={parentReports}
-                onSelectStudentId={setActiveStudentId}
-                onSubmitEnrollment={handleSubmitEnrollment}
-                onApproveEnrollment={handleApproveEnrollment}
-                onUpdateParentReport={handleUpdateParentReport}
-              />
+              {teacherLayout.showWarmReport && (
+                <ParentObserverAndPrincipalPanel
+                  roleView="teacher"
+                  boards={boards}
+                  students={students}
+                  activeStudent={activeStudent}
+                  questions={mediaQuestions}
+                  classRequests={classRequests}
+                  parentReports={parentReports}
+                  onSelectStudentId={setActiveStudentId}
+                  onSubmitEnrollment={handleSubmitEnrollment}
+                  onApproveEnrollment={handleApproveEnrollment}
+                  onUpdateParentReport={handleUpdateParentReport}
+                />
+              )}
             </>
           )}
 
@@ -2681,36 +3257,65 @@ export function ZpdMultiBoardClassroom({
                       </button>
                     </div>
 
+                    {/* Teacher Spotlight Notification Banner for Student */}
+                    {sharedState.spotlight && (
+                      <div className="p-3 rounded-lg bg-red-50 border border-[#C8102E] flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-[#C8102E] inline-flex items-center gap-1.5">
+                          <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            Thầy {sharedState.spotlight.teacherName} đang chiếu tâm điểm:{' '}
+                            {sharedState.spotlight.label} — Em hãy bấm Phóng to khối đang viền đỏ để xem rõ nhất nhé!
+                          </span>
+                        </span>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                       <div className="lg:col-span-6 space-y-4">
-                        {studentShowingBridge ? (
-                          <div className="p-4 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-2">
-                            <p className="text-xs font-semibold text-slate-600">
-                              {activeBridge.summaryVi}
-                            </p>
-                            <MathFormula latex={activeBridge.coreInvariantLatex} block />
-                            <div className="space-y-1.5 pt-2 border-t border-slate-200">
-                              {activeBridge.layers.map((layer) => (
-                                <div
-                                  key={layer.grade}
-                                  className="flex items-center justify-between text-xs gap-2"
-                                >
-                                  <span className="font-semibold text-[#0F2D52]">
-                                    {layer.grade}: {layer.conceptVi}
-                                  </span>
-                                  <MathFormula latex={layer.formulaLatex} className="text-xs" />
-                                </div>
-                              ))}
+                        <ZoomableClassroomBlock
+                          title={
+                            studentShowingBridge
+                              ? 'Bảng Liên Thông Xuyên Cấp'
+                              : `Đề bài & Công thức (${studentResolvedBoard.boardNumber})`
+                          }
+                          zoomPercent={studentComponentZooms.problem || 100}
+                          onZoomChange={(z) =>
+                            setStudentComponentZooms((p) => ({ ...p, problem: z }))
+                          }
+                          isSpotlighted={
+                            sharedState.spotlight?.section === 'problem' ||
+                            sharedState.spotlight?.section === 'bridge'
+                          }
+                        >
+                          {studentShowingBridge ? (
+                            <div className="p-4 bg-[#F8FAFC] space-y-2">
+                              <p className="text-xs font-semibold text-slate-600">
+                                {activeBridge.summaryVi}
+                              </p>
+                              <MathFormula latex={activeBridge.coreInvariantLatex} block />
+                              <div className="space-y-1.5 pt-2 border-t border-slate-200">
+                                {activeBridge.layers.map((layer) => (
+                                  <div
+                                    key={layer.grade}
+                                    className="flex items-center justify-between text-xs gap-2"
+                                  >
+                                    <span className="font-semibold text-[#0F2D52]">
+                                      {layer.grade}: {layer.conceptVi}
+                                    </span>
+                                    <MathFormula latex={layer.formulaLatex} className="text-xs" />
+                                  </div>
+                                ))}
+                              </div>
                             </div>
-                          </div>
-                        ) : (
-                          <div className="p-4 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-2">
-                            <p className="text-sm text-[#0F2D52] font-medium leading-relaxed">
-                              {prob.promptVi}
-                            </p>
-                            <MathFormula latex={prob.formulaLatex} block />
-                          </div>
-                        )}
+                          ) : (
+                            <div className="p-4 bg-[#F8FAFC] space-y-2">
+                              <p className="text-sm text-[#0F2D52] font-medium leading-relaxed">
+                                {prob.promptVi}
+                              </p>
+                              <MathFormula latex={prob.formulaLatex} block />
+                            </div>
+                          )}
+                        </ZoomableClassroomBlock>
 
                         {/* Algebraic Verification Form powered by @cortex-js/compute-engine */}
                         <form onSubmit={handleStudentVerify} className="space-y-3">
@@ -2765,103 +3370,131 @@ export function ZpdMultiBoardClassroom({
                           )}
                         </form>
 
-                        {/* 3-Tier ZPD Scaffolding Ladder */}
-                        <div className="p-4 rounded-lg bg-amber-50/60 border border-amber-200 space-y-2.5 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="font-bold text-amber-950">
-                              Giàn giáo Nhận thức (Scaffolding {studentEffectiveScaffold}/3)
-                            </p>
+                        {/* 3-Tier ZPD Scaffolding Ladder (Independently Zoomable) */}
+                        <ZoomableClassroomBlock
+                          title={`Giàn giáo Nhận thức ZPD (${studentEffectiveScaffold}/3)`}
+                          zoomPercent={studentComponentZooms.scaffold || 100}
+                          onZoomChange={(z) =>
+                            setStudentComponentZooms((p) => ({ ...p, scaffold: z }))
+                          }
+                          headerActions={
                             <button
                               type="button"
                               disabled={studentEffectiveScaffold >= 3}
                               onClick={() => handlePushScaffoldToStudent(activeStudent.id)}
-                              className="h-7 px-2.5 rounded bg-amber-700 hover:bg-amber-800 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
+                              className="h-6 px-2 rounded bg-amber-700 hover:bg-amber-800 disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
                             >
-                              Mở thêm 1 nấc gợi ý
+                              +1 Nấc gợi ý
                             </button>
+                          }
+                        >
+                          <div className="p-4 bg-amber-50/60 space-y-2 text-xs">
+                            {studentEffectiveScaffold === 0 ? (
+                              <p className="text-amber-900">
+                                Hãy tự suy nghĩ 30 giây trước. Nếu cần điểm tựa, bấm &ldquo;+1 Nấc
+                                gợi ý&rdquo;.
+                              </p>
+                            ) : (
+                              (studentShowingBridge
+                                ? activeBridge.sharedScaffoldsVi
+                                : prob.scaffoldsVi
+                              )
+                                .slice(0, studentEffectiveScaffold)
+                                .map((sc, idx) => (
+                                  <p key={idx} className="text-amber-950 leading-relaxed">
+                                    • {sc}
+                                  </p>
+                                ))
+                            )}
                           </div>
-                          {studentEffectiveScaffold === 0 ? (
-                            <p className="text-amber-900">
-                              Hãy tự suy nghĩ 30 giây trước. Nếu cần điểm tựa, bấm &ldquo;Mở thêm 1
-                              nấc gợi ý&rdquo;.
-                            </p>
-                          ) : (
-                            (studentShowingBridge
-                              ? activeBridge.sharedScaffoldsVi
-                              : prob.scaffoldsVi
-                            )
-                              .slice(0, studentEffectiveScaffold)
-                              .map((sc, idx) => (
-                                <p key={idx} className="text-amber-950 leading-relaxed">
-                                  • {sc}
-                                </p>
-                              ))
-                          )}
-                        </div>
+                        </ZoomableClassroomBlock>
                       </div>
 
-                      {/* Right: Synchronized Mafs Graph + Real-Time Shared Whiteboard */}
+                      {/* Right: Independently Zoomable Mafs Graph + Real-Time Shared Whiteboard */}
                       <div className="lg:col-span-6 space-y-4">
-                        <div className="space-y-2">
-                          <p className="text-xs font-semibold text-[#0F2D52]">
-                            Mô phỏng Đồ thị 2D (Mafs){' '}
-                            {activeStudentRule.syncMode === 'follow-teacher'
-                              ? '— Đang khóa đồng bộ theo tham số Giáo viên:'
-                              : '— Chế độ tự khám phá độc lập:'}
-                          </p>
-                          <InteractiveBoardMafs
-                            kind={
-                              studentShowingBridge ? 'bridge' : studentResolvedBoard.graphKind
-                            }
-                            height={220}
-                            interactive={activeStudentRule.syncMode === 'independent'}
-                            slopeParam={slopeParam}
-                            interceptParam={interceptParam}
-                            tangentX={tangentX}
-                            onTangentXChange={
-                              activeStudentRule.syncMode === 'independent'
-                                ? (nextX) => dispatchClassroomPatch({ tangentX: nextX })
-                                : undefined
-                            }
-                          />
-                        </div>
+                        <ZoomableClassroomBlock
+                          title="Biểu đồ trực quan 2D (Mafs)"
+                          subtitle={
+                            activeStudentRule.syncMode === 'follow-teacher'
+                              ? 'Đồng bộ theo Giáo viên'
+                              : 'Tự kéo khám phá'
+                          }
+                          zoomPercent={studentComponentZooms.graph || 100}
+                          onZoomChange={(z) =>
+                            setStudentComponentZooms((p) => ({ ...p, graph: z }))
+                          }
+                          isSpotlighted={sharedState.spotlight?.section === 'graph'}
+                        >
+                          <div className="p-2">
+                            <InteractiveBoardMafs
+                              kind={
+                                studentShowingBridge ? 'bridge' : studentResolvedBoard.graphKind
+                              }
+                              height={220}
+                              interactive={activeStudentRule.syncMode === 'independent'}
+                              slopeParam={slopeParam}
+                              interceptParam={interceptParam}
+                              tangentX={tangentX}
+                              onTangentXChange={
+                                activeStudentRule.syncMode === 'independent'
+                                  ? (nextX) => dispatchClassroomPatch({ tangentX: nextX })
+                                  : undefined
+                              }
+                            />
+                          </div>
+                        </ZoomableClassroomBlock>
 
-                        <SharedWhiteboardCanvas
-                          boardId={studentWhiteboardId}
-                          boardLabel={
+                        <ZoomableClassroomBlock
+                          title={
                             studentShowingBridge
-                              ? 'Bảng Liên Thông Xuyên Cấp'
-                              : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel}`
+                              ? 'Bảng viết Liên Thông Xuyên Cấp'
+                              : `Bảng viết & Vẽ CAD (${studentResolvedBoard.boardNumber})`
                           }
-                          data={wbData}
-                          canDraw={activeStudentRule.allowStudentDraw}
-                          canClear={false}
-                          authorRole="student"
-                          authorName={activeStudent.name}
-                          height={250}
-                          defaultToolMode={
-                            governanceConfig.classroomControlPolicy.defaultWhiteboardMode
+                          zoomPercent={studentComponentZooms.whiteboard || 100}
+                          onZoomChange={(z) =>
+                            setStudentComponentZooms((p) => ({ ...p, whiteboard: z }))
                           }
-                          allowPersonalGoogleDrive={
-                            governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
-                          }
-                          allowAiHandwritingToLatex={
-                            governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
-                          }
-                          onOpenCalculator={handleOpenCalculatorFromBoard}
-                          onAddStroke={handleAddWhiteboardStroke}
-                          onAddNote={handleAddWhiteboardNote}
-                          onUndo={handleUndoWhiteboard}
-                          onClear={handleClearWhiteboard}
-                          onReplaceBoard={handleReplaceWhiteboard}
-                        />
+                          isSpotlighted={sharedState.spotlight?.section === 'whiteboard'}
+                        >
+                          <div className="p-1.5">
+                            <SharedWhiteboardCanvas
+                              boardId={studentWhiteboardId}
+                              boardLabel={
+                                studentShowingBridge
+                                  ? 'Bảng Liên Thông Xuyên Cấp'
+                                  : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel}`
+                              }
+                              data={wbData}
+                              canDraw={activeStudentRule.allowStudentDraw}
+                              canClear={false}
+                              authorRole="student"
+                              authorName={activeStudent.name}
+                              height={250}
+                              defaultToolMode={
+                                governanceConfig.classroomControlPolicy.defaultWhiteboardMode
+                              }
+                              allowPersonalGoogleDrive={
+                                governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
+                              }
+                              allowAiHandwritingToLatex={
+                                governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
+                              }
+                              onOpenCalculator={handleOpenCalculatorFromBoard}
+                              onAddStroke={handleAddWhiteboardStroke}
+                              onAddNote={handleAddWhiteboardNote}
+                              onUndo={handleUndoWhiteboard}
+                              onClear={handleClearWhiteboard}
+                              onReplaceBoard={handleReplaceWhiteboard}
+                            />
+                          </div>
+                        </ZoomableClassroomBlock>
                       </div>
                     </div>
                   </div>
                 );
               })()}
 
-              {/* Student Multimodal Question Composer (Text + Photo + Voice Recording) */}
+              {/* Student 2-Tab Question Hub (Private Math Scratchpad + Shared Class Discussion Board) */}
               <MultimodalQuestionHub
                 roleView="student"
                 activeStudent={activeStudent}
@@ -2869,6 +3502,8 @@ export function ZpdMultiBoardClassroom({
                 onSubmitQuestion={handleSubmitMediaQuestion}
                 onRouteQuestion={handleRouteMediaQuestion}
                 onResolveQuestion={handleResolveMediaQuestion}
+                onUpvoteQuestion={handleUpvoteQuestion}
+                onAddPeerHint={handleAddPeerHint}
               />
             </section>
           )}
@@ -2890,6 +3525,7 @@ export function ZpdMultiBoardClassroom({
                 onSubmitEnrollment={handleSubmitEnrollment}
                 onApproveEnrollment={handleApproveEnrollment}
                 onUpdateParentReport={handleUpdateParentReport}
+                onOpenShareKit={(payload) => setSocialSharePayload(payload)}
               />
 
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
@@ -2919,9 +3555,9 @@ export function ZpdMultiBoardClassroom({
           )}
 
           {/* ================================================================= */}
-          {/* MODE 4: PRINCIPAL / ACADEMIC DIRECTOR CLASS ROUTING & ENROLLMENT  */}
+          {/* MODE 4: PRINCIPAL OPERATIONS RADAR OR LIVE DROP-IN OBSERVATION    */}
           {/* ================================================================= */}
-          {roleView === 'principal' && (
+          {roleView === 'principal' && !principalObservingClass && (
             <ParentObserverAndPrincipalPanel
               roleView="principal"
               boards={boards}
@@ -2934,7 +3570,73 @@ export function ZpdMultiBoardClassroom({
               onSubmitEnrollment={handleSubmitEnrollment}
               onApproveEnrollment={handleApproveEnrollment}
               onUpdateParentReport={handleUpdateParentReport}
+              onEnterClassroomAsPrincipal={handleEnterClassroomAsPrincipal}
             />
+          )}
+
+          {roleView === 'principal' && principalObservingClass && (
+            <div className="space-y-5">
+              {/* Live 4-Board Read-Only Observation Wall for Principal Drop-In */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {boards.map((board) => {
+                  const activeTier = boardTiers[board.id] || 'zpd';
+                  const problem = board.tiers[activeTier];
+                  const wbData = boardWhiteboards[board.id] || EMPTY_WHITEBOARD;
+                  const boardStudents = students.filter((s) => s.boardId === board.id);
+                  return (
+                    <div
+                      key={board.id}
+                      className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
+                    >
+                      <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#0F2D52] truncate">
+                            {board.boardNumber} · {board.gradeLabel} — {board.topicVi}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {boardStudents.length} HS · {boardStudents.filter((s) => s.zpdState === 'stuck').length} HS bế tắc
+                          </p>
+                        </div>
+                        <span className="font-mono text-[10px] font-bold text-[#C8102E] shrink-0">
+                          {principalDropInMode === 'silent' ? 'DỰ GIỜ IM LẶNG' : 'HỖ TRỢ TRỰC TIẾP'}
+                        </span>
+                      </div>
+                      <div className="p-3 space-y-2.5">
+                        <div className="p-2.5 rounded-lg bg-[#F8FAFC] border border-slate-200 text-xs text-[#0F2D52]">
+                          <p className="font-medium">{problem.promptVi}</p>
+                          <MathFormula latex={problem.formulaLatex} block />
+                        </div>
+                        <SharedWhiteboardCanvas
+                          boardId={board.id}
+                          boardLabel={`${board.boardNumber} · Dự giờ`}
+                          data={wbData}
+                          canDraw={false}
+                          canClear={false}
+                          authorRole="teacher"
+                          authorName={currentDisplayName}
+                          height={200}
+                          compact={true}
+                          onAddStroke={handleAddWhiteboardStroke}
+                          onAddNote={handleAddWhiteboardNote}
+                          onUndo={handleUndoWhiteboard}
+                          onClear={handleClearWhiteboard}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Principal also observes live student Q&A stream */}
+              <MultimodalQuestionHub
+                roleView="principal"
+                activeStudent={activeStudent}
+                questions={mediaQuestions}
+                onSubmitQuestion={handleSubmitMediaQuestion}
+                onRouteQuestion={handleRouteMediaQuestion}
+                onResolveQuestion={handleResolveMediaQuestion}
+              />
+            </div>
           )}
         </div>
 

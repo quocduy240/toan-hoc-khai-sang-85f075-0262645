@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
   Heart,
@@ -13,15 +13,35 @@ import {
   Sparkles,
   Image as ImageIcon,
   MessageSquare,
+  Bell,
+  Pencil,
+  Save,
+  Share2,
+  Youtube,
+  BookOpen,
+  GitBranch,
+  Video,
+  CalendarClock,
+  Radio,
+  Search,
+  AlertTriangle,
+  Users,
+  RefreshCw,
 } from 'lucide-react';
 import type { ZpdBoardConfig, ZpdClassroomStudent, StudentZpdState } from '../data/zpdClassroomData';
 import type {
   ClassEnrollmentRequest,
   ClassroomRole,
   MediaQuestionItem,
+  ParentNotificationPreference,
+  PrincipalClassRadarItem,
+  PrincipalObservationRecord,
+  SessionMultimediaDigest,
   StudentSessionReport,
 } from '../types/zpdWhiteboard';
 import { isValidGmailAddress, normalizeEmail } from '../services/academyService';
+import { MathFormula } from './MathFormula';
+import type { SocialSharePayload } from './SocialShareKitModal';
 
 interface ParentObserverAndPrincipalPanelProps {
   roleView: ClassroomRole;
@@ -48,6 +68,12 @@ interface ParentObserverAndPrincipalPanelProps {
     boardSnapshotUrl?: string;
     boardSnapshotTitle?: string;
   }) => void;
+  onOpenShareKit?: (payload: SocialSharePayload) => void;
+  onEnterClassroomAsPrincipal?: (
+    roomId: string,
+    mode: 'silent' | 'active',
+    classItem: PrincipalClassRadarItem
+  ) => void;
 }
 
 const ZPD_LABEL_VI: Record<StudentZpdState, string> = {
@@ -63,6 +89,19 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function maskPhone(phone: string): string {
+  const clean = phone.replace(/\s+/g, '');
+  if (clean.length < 7) return clean;
+  return `${clean.slice(0, 3)}***${clean.slice(-3)}`;
+}
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!domain) return email;
+  if (local.length <= 2) return `${local[0] || '*'}***@${domain}`;
+  return `${local.slice(0, 2)}***@${domain}`;
 }
 
 function downloadStudentReportHtml(
@@ -186,6 +225,8 @@ export function ParentObserverAndPrincipalPanel({
   onSubmitEnrollment,
   onApproveEnrollment,
   onUpdateParentReport,
+  onOpenShareKit,
+  onEnterClassroomAsPrincipal,
 }: ParentObserverAndPrincipalPanelProps) {
   // Teacher report editor draft
   const [editingStudentId, setEditingStudentId] = useState<string>(activeStudent.id);
@@ -218,6 +259,254 @@ export function ParentObserverAndPrincipalPanel({
     setWarmNoteDraft(activeReport.teacherWarmNote);
     setPracticeDraft(activeReport.nextPracticeSuggestion);
   }, [activeReport.studentId, activeReport.teacherWarmNote, activeReport.nextPracticeSuggestion]);
+
+  // =========================================================================
+  // PARENT SMART ZALO & EMAIL REGISTRATION STATE (Auto-hide when saved + Edit)
+  // =========================================================================
+  const [notifPref, setNotifPref] = useState<ParentNotificationPreference | null>(null);
+  const [isEditingNotif, setIsEditingNotif] = useState(false);
+  const [zaloDraft, setZaloDraft] = useState('');
+  const [emailDraft, setEmailDraft] = useState('');
+  const [recvReport, setRecvReport] = useState(true);
+  const [recvTranscript, setRecvTranscript] = useState(true);
+  const [recvUrgent, setRecvUrgent] = useState(true);
+  const [freqDraft, setFreqDraft] = useState<'every_session' | 'weekly_digest'>('every_session');
+  const [notifSaving, setNotifSaving] = useState(false);
+  const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+  const [notifError, setNotifError] = useState<string | null>(null);
+
+  // Parent 3-Format Session Digest State
+  const [digest, setDigest] = useState<SessionMultimediaDigest | null>(null);
+  const [digestTab, setDigestTab] = useState<'multimedia' | 'concepts' | 'mindmap'>('multimedia');
+  const [digestLoading, setDigestLoading] = useState(false);
+  const [digestWarning, setDigestWarning] = useState<string | null>(null);
+  const mindmapSvgRef = useRef<SVGSVGElement | null>(null);
+
+  // Fetch Parent Notification Preferences whenever activeStudent changes in Parent View
+  useEffect(() => {
+    if (roleView !== 'parent') return;
+    let mounted = true;
+    setNotifError(null);
+    setNotifFeedback(null);
+
+    void fetch(`/api/parent/notifications?studentId=${encodeURIComponent(activeStudent.id)}`)
+      .then((r) => r.json())
+      .then((data: { preference?: ParentNotificationPreference }) => {
+        if (!mounted || !data.preference) return;
+        const p = data.preference;
+        setNotifPref(p);
+        setZaloDraft(p.zaloPhone || '');
+        setEmailDraft(p.email || '');
+        setRecvReport(p.receiveSessionReport !== false);
+        setRecvTranscript(p.receiveTranscript !== false);
+        setRecvUrgent(p.receiveUrgentZpdAlert !== false);
+        setFreqDraft(p.frequency === 'weekly_digest' ? 'weekly_digest' : 'every_session');
+        setIsEditingNotif(!p.isRegistered);
+      })
+      .catch(() => {
+        if (mounted) setIsEditingNotif(true);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [roleView, activeStudent.id]);
+
+  // Generate 3-Format Session Digest helper
+  const handleGenerateSessionDigest = async () => {
+    setDigestLoading(true);
+    setDigestWarning(null);
+    try {
+      const resp = await fetch('/api/parent/session-digest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentName: activeReport.studentName,
+          grade: activeReport.grade,
+          teacherName: 'ThS. Nguyễn Minh Khôi',
+          topicTitle: 'Độ dốc, Hàm số bậc nhất & Cầu nối Đạo hàm ZPD',
+          teacherWarmNote: activeReport.teacherWarmNote,
+          nextPracticeSuggestion: activeReport.nextPracticeSuggestion,
+          currentZpd: activeReport.currentZpd,
+          questionsResolved: activeReport.questionsResolved,
+        }),
+      });
+      const data = (await resp.json()) as {
+        digest?: SessionMultimediaDigest;
+        aiWarning?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.digest) {
+        throw new Error(data.error || 'Không thể tạo báo cáo 3 định dạng.');
+      }
+      setDigest(data.digest);
+      if (data.aiWarning) setDigestWarning(data.aiWarning);
+    } catch (err) {
+      setDigestWarning(err instanceof Error ? err.message : 'Lỗi kết nối máy chủ tạo báo cáo.');
+    } finally {
+      setDigestLoading(false);
+    }
+  };
+
+  // Auto-load initial 3-format report when opening parent view or switching child
+  useEffect(() => {
+    if (roleView !== 'parent') return;
+    void handleGenerateSessionDigest();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roleView, activeStudent.id]);
+
+  const handleSaveParentNotifications = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotifError(null);
+    setNotifFeedback(null);
+    setNotifSaving(true);
+    try {
+      const resp = await fetch('/api/parent/notifications', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: activeStudent.id,
+          studentName: activeStudent.name,
+          zaloPhone: zaloDraft.trim(),
+          email: emailDraft.trim(),
+          receiveSessionReport: recvReport,
+          receiveTranscript: recvTranscript,
+          receiveUrgentZpdAlert: recvUrgent,
+          frequency: freqDraft,
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        preference?: ParentNotificationPreference;
+        error?: string;
+      };
+      if (!resp.ok || !data.preference) {
+        throw new Error(data.error || 'Không thể lưu đăng ký nhận thông báo.');
+      }
+      setNotifPref(data.preference);
+      setIsEditingNotif(false);
+      setNotifFeedback('Đã lưu kênh nhận Học bạ, Bảng điểm & Báo cáo buổi học qua Zalo / Email!');
+    } catch (err) {
+      setNotifError(err instanceof Error ? err.message : 'Lỗi lưu thông tin.');
+    } finally {
+      setNotifSaving(false);
+    }
+  };
+
+  const handleDownloadMindmapPng = () => {
+    const svgEl = mindmapSvgRef.current;
+    if (!svgEl) return;
+    const svgData = new XMLSerializer().serializeToString(svgEl);
+    const img = new Image();
+    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200;
+      canvas.height = 460;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pngUrl = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = pngUrl;
+        a.download = `mindmap-buoi-hoc-${activeStudent.id}.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  };
+
+  // =========================================================================
+  // PRINCIPAL OPERATIONS CENTER: LIVE / UPCOMING / SCHEDULED RADAR STATE
+  // =========================================================================
+  const [principalTab, setPrincipalTab] = useState<'radar' | 'enrollments'>('radar');
+  const [radarTimeframe, setRadarTimeframe] = useState<'live' | 'upcoming' | 'scheduled'>('live');
+  const [radarClasses, setRadarClasses] = useState<PrincipalClassRadarItem[]>([]);
+  const [radarObservations, setRadarObservations] = useState<PrincipalObservationRecord[]>([]);
+  const [radarLoading, setRadarLoading] = useState(false);
+  const [radarSearch, setRadarSearch] = useState('');
+  const [radarTeacherFilter, setRadarTeacherFilter] = useState('all');
+  const [radarOnlyNewStudents, setRadarOnlyNewStudents] = useState(false);
+  const [radarOnlyZpdAlerts, setRadarOnlyZpdAlerts] = useState(false);
+  const [radarSort, setRadarSort] = useState<
+    'priority_new' | 'priority_stuck' | 'time_asc' | 'teacher' | 'room_code'
+  >('priority_new');
+
+  const fetchPrincipalRadar = async () => {
+    setRadarLoading(true);
+    try {
+      const [radarResp, obsResp] = await Promise.all([
+        fetch('/api/principal/classes-radar'),
+        fetch('/api/principal/observations'),
+      ]);
+      const radarData = (await radarResp.json()) as { classes?: PrincipalClassRadarItem[] };
+      const obsData = (await obsResp.json()) as { observations?: PrincipalObservationRecord[] };
+      if (Array.isArray(radarData.classes)) setRadarClasses(radarData.classes);
+      if (Array.isArray(obsData.observations)) setRadarObservations(obsData.observations);
+    } catch {
+      // Keep last known state
+    } finally {
+      setRadarLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (roleView !== 'principal') return;
+    void fetchPrincipalRadar();
+  }, [roleView]);
+
+  const teacherOptions = useMemo(() => {
+    const names = Array.from(new Set(radarClasses.map((c) => c.teacherName)));
+    return names.sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [radarClasses]);
+
+  const filteredRadarClasses = useMemo(() => {
+    const q = radarSearch.trim().toLowerCase();
+    const list = radarClasses.filter((item) => {
+      if (item.timeframe !== radarTimeframe) return false;
+      if (radarTeacherFilter !== 'all' && item.teacherName !== radarTeacherFilter) return false;
+      if (radarOnlyNewStudents && item.newStudents.length === 0) return false;
+      if (radarOnlyZpdAlerts && item.stuckCount === 0) return false;
+      if (q) {
+        const hay =
+          `${item.classCode} ${item.roomId} ${item.className} ${item.teacherName} ${item.subjectTopic} ${item.gradeRange}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (radarSort === 'priority_new') {
+        const diff = b.newStudents.length - a.newStudents.length;
+        return diff !== 0 ? diff : b.stuckCount - a.stuckCount;
+      }
+      if (radarSort === 'priority_stuck') {
+        const diff = b.stuckCount - a.stuckCount;
+        return diff !== 0 ? diff : b.pendingQuestionsCount - a.pendingQuestionsCount;
+      }
+      if (radarSort === 'teacher') {
+        return a.teacherName.localeCompare(b.teacherName, 'vi');
+      }
+      if (radarSort === 'room_code') {
+        return a.classCode.localeCompare(b.classCode);
+      }
+      return a.startTimestampMs - b.startTimestampMs;
+    });
+  }, [
+    radarClasses,
+    radarTimeframe,
+    radarTeacherFilter,
+    radarOnlyNewStudents,
+    radarOnlyZpdAlerts,
+    radarSearch,
+    radarSort,
+  ]);
 
   // Student / Principal enrollment form state
   const [reqName, setReqName] = useState('');
@@ -281,24 +570,46 @@ export function ParentObserverAndPrincipalPanel({
   }
 
   // =========================================================================
-  // VIEW 1: PARENT SILENT OBSERVER & LIVE PER-STUDENT REPORT
+  // VIEW 1: PARENT SILENT OBSERVER, SMART ZALO/EMAIL & 3-FORMAT REPORT + 4-CHANNEL SHARE
   // =========================================================================
   if (roleView === 'parent') {
+    const launchParentShareKit = () => {
+      if (!onOpenShareKit) return;
+      onOpenShareKit({
+        kind: 'achievement',
+        title: `Tiến bộ Tư duy ZPD · ${activeReport.studentName} (${activeReport.grade})`,
+        subtitle: digest?.multimediaSummary || activeReport.teacherWarmNote,
+        highlightStat: `Vùng ZPD: ${ZPD_LABEL_VI[activeReport.currentZpd]} · Đã tháo gỡ ${activeReport.questionsResolved} nút thắt`,
+        studentOrAuthorName: activeReport.studentName,
+        gradeLabel: `${activeReport.grade} · GV ${digest?.teacherName || 'ThS. Nguyễn Minh Khôi'}`,
+        refCode: `tks-ph-${activeReport.studentId}`,
+        youtubeUrl: digest?.youtubeUrl,
+        youtubeTitle: digest?.youtubeTitle,
+        mindmapNodes: digest?.mindmapNodes,
+        platformCaptions: digest?.socialCaptions,
+        praiseBadges: [
+          'Học Toán Từ Bản Chất',
+          'Đồng Hành ZPD',
+          digest?.youtubeUrl ? 'Kèm Video YouTube Trung Tâm' : 'Lược Đồ Mindmap Tư Duy',
+        ],
+      });
+    };
+
     return (
       <section className="space-y-5">
+        {/* Top Banner */}
         <div className="bg-[#0F2D52] text-white rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <p className="font-mono text-[11px] font-semibold text-amber-300 inline-flex items-center gap-1.5">
               <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>CHẾ ĐỘ PHỤ HUYNH DỰ THÍNH IM LẶNG · TỰ ĐỘNG TẮT MIC & CAMERA</span>
+              <span>CHẾ ĐỘ PHỤ HUYNH DỰ THÍNH IM LẶNG · TỐI ĐA 2 SUẤT CHA – MẸ</span>
             </p>
             <h2 className="font-display text-lg font-bold text-white">
-              Theo dõi trực tiếp tiến bộ ZPD của con & Nhận báo cáo từ Thầy/Cô
+              Theo dõi tiến bộ ZPD của con · Nhận Học bạ Zalo/Email & Chia sẻ Buổi học
             </h2>
             <p className="text-xs text-slate-200 leading-relaxed max-w-2xl">
-              Ba mẹ có thể quan sát buổi học trực tuyến cùng bảng vẽ thực tế mà không làm ảnh hưởng
-              tâm lý tự tin của con. Mọi nhận xét ân cần và ảnh chụp bảng giảng của Thầy sẽ cập nhật
-              tức thì tại đây.
+              Ba mẹ quan sát trực tiếp buổi học mà không làm ảnh hưởng tâm lý tự tin của con. Sau buổi học,
+              nhận trọn bộ báo cáo 3 định dạng kèm Video YouTube chính thống của Trung tâm để lưu giữ hoặc lan tỏa.
             </p>
           </div>
 
@@ -316,21 +627,180 @@ export function ParentObserverAndPrincipalPanel({
               ))}
             </select>
 
+            {onOpenShareKit && (
+              <button
+                type="button"
+                onClick={launchParentShareKit}
+                className="h-9 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#0F2D52] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Chia sẻ buổi học (FB·Zalo·TikTok·IG)</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() =>
-                downloadStudentReportHtml(
-                  activeReport,
-                  studentQuestions,
-                  'ThS. Nguyễn Minh Khôi'
-                )
+                downloadStudentReportHtml(activeReport, studentQuestions, 'ThS. Nguyễn Minh Khôi')
               }
               className="h-9 px-3.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Tải Phiếu Báo cáo HTML</span>
+              <span>Tải Phiếu HTML</span>
             </button>
           </div>
+        </div>
+
+        {/* SMART ZALO & EMAIL REGISTRATION CARD (Auto-hidden when registered + Edit button right next to it) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          {notifPref?.isRegistered && !isEditingNotif ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#0F2D52]">
+                    Đã đăng ký nhận Thông báo, Học bạ & Bảng điểm định kỳ cho con {activeStudent.name}
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono">
+                    {notifPref.zaloPhone && (
+                      <span>
+                        Zalo: <strong className="text-[#0F2D52]">{maskPhone(notifPref.zaloPhone)}</strong>
+                      </span>
+                    )}
+                    {notifPref.email && (
+                      <span>
+                        Email: <strong className="text-[#0F2D52]">{maskEmail(notifPref.email)}</strong>
+                      </span>
+                    )}
+                    <span className="font-sans text-[11px] text-emerald-800">
+                      · Tần suất:{' '}
+                      {notifPref.frequency === 'weekly_digest' ? 'Tổng hợp cuối tuần' : 'Sau mỗi buổi học'}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditingNotif(true);
+                  setNotifFeedback(null);
+                }}
+                className="h-8 px-3 rounded-lg border border-slate-300 bg-[#F8FAFC] hover:border-[#0F2D52] text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Chỉnh sửa (Edit)</span>
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleSaveParentNotifications(e)} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
+                    <Bell className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                    <span>Đăng ký nhận Thông báo · Học bạ · Bảng điểm 2 chiều qua Zalo & Email</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Sau khi bấm Lưu, thông tin liên hệ của gia đình sẽ tự động thu gọn bảo mật và có nút Edit bên cạnh khi cần cập nhật.
+                  </p>
+                </div>
+                {notifPref?.isRegistered && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingNotif(false)}
+                    className="text-xs font-semibold text-slate-600 hover:text-[#0F2D52] underline cursor-pointer"
+                  >
+                    Thu gọn lại
+                  </button>
+                )}
+              </div>
+
+              {notifError && (
+                <p className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-[#C8102E]">
+                  {notifError}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <label className="space-y-1 block">
+                  <span className="font-semibold text-[#0F2D52]">Số điện thoại Zalo Phụ huynh</span>
+                  <input
+                    type="tel"
+                    value={zaloDraft}
+                    onChange={(e) => setZaloDraft(e.target.value)}
+                    placeholder="VD: 0908123456"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-[#0F2D52]"
+                  />
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="font-semibold text-[#0F2D52]">Email nhận Học bạ & Bảng điểm</span>
+                  <input
+                    type="email"
+                    value={emailDraft}
+                    onChange={(e) => setEmailDraft(e.target.value)}
+                    placeholder="phuhuynh@gmail.com"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-[#0F2D52]"
+                  />
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="font-semibold text-[#0F2D52]">Tần suất nhận báo cáo</span>
+                  <select
+                    value={freqDraft}
+                    onChange={(e) =>
+                      setFreqDraft(e.target.value as 'every_session' | 'weekly_digest')
+                    }
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
+                  >
+                    <option value="every_session">Ngay sau mỗi buổi học</option>
+                    <option value="weekly_digest">Tổng hợp định kỳ cuối tuần</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recvReport}
+                      onChange={(e) => setRecvReport(e.target.checked)}
+                    />
+                    <span>Báo cáo tình hình buổi học</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recvTranscript}
+                      onChange={(e) => setRecvTranscript(e.target.checked)}
+                    />
+                    <span>Học bạ & Bảng điểm định kỳ</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recvUrgent}
+                      onChange={(e) => setRecvUrgent(e.target.checked)}
+                    />
+                    <span>Thông báo nhanh khi con cần hỗ trợ ZPD</span>
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={notifSaving}
+                  className="h-9 px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{notifSaving ? 'Đang lưu...' : 'Lưu đăng ký (Save)'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+          {notifFeedback && (
+            <p className="text-xs font-semibold text-emerald-800 mt-2">{notifFeedback}</p>
+          )}
         </div>
 
         {/* Metrics Strip */}
@@ -358,6 +828,288 @@ export function ParentObserverAndPrincipalPanel({
             <p className="font-mono text-lg font-bold text-[#C8102E] tabular-nums mt-0.5">
               {activeReport.scaffoldUsed} / 3
             </p>
+          </div>
+        </div>
+
+        {/* 3-FORMAT POST-SESSION MULTIMEDIA REPORT + YOUTUBE EMBED + MINDMAP */}
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-base font-bold text-[#0F2D52] inline-flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                <span>Báo Cáo Buổi Học 3 Định Dạng · Đa phương tiện · Kiến thức chính · Mindmap</span>
+              </h3>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Tự động tích hợp Link Video bài giảng trên kênh YouTube chính thống của Trung tâm khi đã xuất bản.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleGenerateSessionDigest()}
+                disabled={digestLoading}
+                className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${digestLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{digestLoading ? 'Đang tổng hợp...' : 'Cập nhật báo cáo AI'}</span>
+              </button>
+
+              {onOpenShareKit && (
+                <button
+                  type="button"
+                  onClick={launchParentShareKit}
+                  className="h-8 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Đóng gói chia sẻ MXH</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 3-Format Tabs */}
+          <div className="px-5 pt-3 border-b border-slate-200 flex flex-wrap items-center gap-2 bg-white">
+            {(
+              [
+                ['multimedia', '1. Tóm tắt Đa phương tiện & YouTube', Video],
+                ['concepts', '2. Kiến thức cốt lõi (Công thức)', BookOpen],
+                ['mindmap', '3. Lược đồ Mindmap tiến trình', GitBranch],
+              ] as const
+            ).map(([tabKey, label, Icon]) => (
+              <button
+                key={tabKey}
+                type="button"
+                onClick={() => setDigestTab(tabKey)}
+                className={`pb-2.5 px-3 text-xs font-bold border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  digestTab === tabKey
+                    ? 'border-[#C8102E] text-[#0F2D52]'
+                    : 'border-transparent text-slate-500 hover:text-[#0F2D52]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="p-5 space-y-4">
+            {digestWarning && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                {digestWarning}
+              </p>
+            )}
+
+            {digestTab === 'multimedia' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-7 space-y-3">
+                  <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 space-y-2">
+                    <p className="text-xs font-bold text-[#0F2D52]">
+                      Tóm tắt hành trình buổi học: {digest?.topicTitle || 'Chuyên đề Toán học Khai Sáng'}
+                    </p>
+                    <p className="text-sm text-slate-700 leading-relaxed">
+                      {digest?.multimediaSummary || activeReport.teacherWarmNote}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+                    <p className="text-xs font-bold text-emerald-900">
+                      Gợi ý 2 phút đồng hành ấm áp của Ba Mẹ tối nay:
+                    </p>
+                    <p className="text-xs text-emerald-950 leading-relaxed">
+                      {digest?.parentEncouragementTip || activeReport.nextPracticeSuggestion}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 space-y-3">
+                  <div className="p-4 rounded-xl bg-red-50/60 border border-red-200 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#C8102E]">
+                      <Youtube className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Video Bài Giảng Chính Thống (Kênh YouTube TKS)</span>
+                    </div>
+                    {digest?.youtubeUrl ? (
+                      <>
+                        <p className="text-xs font-semibold text-[#0F2D52]">
+                          {digest.youtubeTitle || 'Video ôn tập buổi học Toán Học Khai Sáng'}
+                        </p>
+                        <p className="text-[11px] text-slate-600 break-all font-mono">
+                          {digest.youtubeUrl}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <a
+                            href={digest.youtubeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="h-8 px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Xem trên YouTube</span>
+                          </a>
+                          {onOpenShareKit && (
+                            <button
+                              type="button"
+                              onClick={launchParentShareKit}
+                              className="h-8 px-3 rounded-lg border border-red-300 bg-white text-[#C8102E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Chia sẻ kèm link YouTube</span>
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-xs text-slate-600">
+                        Video buổi học đang được xử lý hậu kỳ. Ngay khi xuất bản lên kênh YouTube chính thống của Trung tâm, link sẽ tự động gắn vào đây và vào bài chia sẻ mạng xã hội.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {digestTab === 'concepts' && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                {(digest?.coreConcepts || []).map((c, idx) => (
+                  <div
+                    key={idx}
+                    className="p-4 rounded-xl border border-slate-200 bg-[#F8FAFC] space-y-2.5"
+                  >
+                    <p className="text-xs font-bold text-[#0F2D52]">
+                      {idx + 1}. {c.title}
+                    </p>
+                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-center">
+                      <MathFormula latex={c.formulaLatex} block />
+                    </div>
+                    <p className="text-xs text-slate-700 leading-relaxed">{c.plainExplanation}</p>
+                    <p className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded p-2">
+                      <strong>Lỗi thường gặp đã gỡ:</strong> {c.commonMistakeFixed}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {digestTab === 'mindmap' && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-slate-600">
+                    Lược đồ tiến trình nhận thức 4 chặng của con {activeReport.studentName} trong buổi học:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleDownloadMindmapPng}
+                    className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Tải ảnh Mindmap PNG</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-3">
+                  <svg
+                    ref={mindmapSvgRef}
+                    viewBox="0 0 1120 320"
+                    className="w-full min-w-[760px] h-auto"
+                    role="img"
+                    aria-label="Lược đồ Mindmap tiến trình buổi học"
+                  >
+                    <rect x="0" y="0" width="1120" height="320" fill="#FFFFFF" rx="12" />
+                    <text
+                      x="24"
+                      y="34"
+                      fill="#0F2D52"
+                      fontSize="16"
+                      fontWeight="700"
+                      fontFamily="sans-serif"
+                    >
+                      LƯỢC ĐỒ MINDMAP TIẾN TRÌNH BUỔI HỌC · {activeReport.studentName.toUpperCase()} ({activeReport.grade})
+                    </text>
+
+                    {/* Connecting Path */}
+                    <line
+                      x1="150"
+                      y1="170"
+                      x2="970"
+                      y2="170"
+                      stroke="#CBD5E1"
+                      strokeWidth="4"
+                      strokeDasharray="8 6"
+                    />
+
+                    {(digest?.mindmapNodes || []).slice(0, 4).map((node, i) => {
+                      const x = 30 + i * 270;
+                      const colors = ['#0F2D52', '#C8102E', '#047857', '#B45309'];
+                      const bgColors = ['#EFF6FF', '#FEF2F2', '#ECFDF5', '#FFFBEB'];
+                      const accent = colors[i % colors.length];
+                      const bg = bgColors[i % bgColors.length];
+                      return (
+                        <g key={node.id} transform={`translate(${x}, 70)`}>
+                          <rect
+                            x="0"
+                            y="0"
+                            width="245"
+                            height="210"
+                            rx="14"
+                            fill={bg}
+                            stroke={accent}
+                            strokeWidth="2"
+                          />
+                          <rect x="0" y="0" width="245" height="36" rx="14" fill={accent} />
+                          <rect x="0" y="20" width="245" height="16" fill={accent} />
+                          <text
+                            x="14"
+                            y="24"
+                            fill="#FFFFFF"
+                            fontSize="13"
+                            fontWeight="700"
+                            fontFamily="sans-serif"
+                          >
+                            {node.title.slice(0, 28)}
+                          </text>
+                          <foreignObject x="14" y="48" width="217" height="115">
+                            <div
+                              style={{
+                                fontSize: '12px',
+                                lineHeight: 1.45,
+                                color: '#1E293B',
+                                fontFamily: 'sans-serif',
+                              }}
+                            >
+                              {node.detail}
+                            </div>
+                          </foreignObject>
+                          {node.formula && (
+                            <g transform="translate(14, 168)">
+                              <rect
+                                x="0"
+                                y="0"
+                                width="217"
+                                height="28"
+                                rx="6"
+                                fill="#FFFFFF"
+                                stroke="#CBD5E1"
+                              />
+                              <text
+                                x="108"
+                                y="18"
+                                textAnchor="middle"
+                                fill="#0F2D52"
+                                fontSize="12"
+                                fontWeight="700"
+                                fontFamily="monospace"
+                              >
+                                {node.formula.slice(0, 26)}
+                              </text>
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -405,6 +1157,13 @@ export function ParentObserverAndPrincipalPanel({
                     className="p-3 rounded-lg border border-slate-200 bg-[#F8FAFC] space-y-1.5 text-xs"
                   >
                     <p className="font-medium text-[#0F2D52]">{q.text}</p>
+                    {q.sketchSnapshotUrl && (
+                      <img
+                        src={q.sketchSnapshotUrl}
+                        alt="Ảnh nháp câu hỏi của học sinh"
+                        className="max-h-36 rounded border border-slate-200 bg-white"
+                      />
+                    )}
                     {q.imageDataUrl && (
                       <img
                         src={q.imageDataUrl}
@@ -460,316 +1219,693 @@ export function ParentObserverAndPrincipalPanel({
   }
 
   // =========================================================================
-  // VIEW 2: PRINCIPAL / ACADEMIC DIRECTOR CLASS ROUTING & GMAIL ENROLLMENT
+  // VIEW 2: PRINCIPAL / ACADEMIC MANAGERS OPERATIONS RADAR & ENROLLMENT ROUTING
   // =========================================================================
   if (roleView === 'principal') {
     const pendingCount = classRequests.filter((r) => r.status === 'pending').length;
+    const liveCount = radarClasses.filter((c) => c.timeframe === 'live').length;
+    const upcomingCount = radarClasses.filter((c) => c.timeframe === 'upcoming').length;
+    const scheduledCount = radarClasses.filter((c) => c.timeframe === 'scheduled').length;
+    const totalNewStudents = radarClasses.reduce((acc, c) => acc + c.newStudents.length, 0);
 
     return (
       <section className="space-y-5">
-        <div className="bg-[#0F2D52] text-white rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+        {/* Principal Role Identity Banner */}
+        <div className="bg-[#0F2D52] text-white rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <p className="font-mono text-[11px] font-semibold text-amber-300 inline-flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>BAN ĐIỀU HÀNH / HIỆU TRƯỞNG · KẾT NỐI THẦY – TRÒ THEO PHƯƠNG PHÁP ZPD</span>
+              <span>BAN GIÁM HIỆU & CÁN BỘ QUẢN LÝ GIÁO DỤC PHÂN QUYỀN · GIÁM SÁT CHẤT LƯỢNG ZPD</span>
             </p>
             <h2 className="font-display text-lg font-bold text-white">
-              Duyệt đăng ký lớp đa cấp & Ghép học sinh vào đúng Bảng 1–4
+              Bảng Điều Hành Lớp Học Trực Tuyến · Dự Giờ Ngẫu Nhiên & Chăm Sóc Học Sinh Mới
             </h2>
+            <p className="text-xs text-slate-200 max-w-3xl leading-relaxed">
+              Quan sát tức thời toàn bộ các lớp đang diễn ra, sắp mở ca và lịch học thời gian tới. Bấm vào bất kỳ phòng học nào để dự giờ im lặng, gửi góp ý kín cho giáo viên và theo sát khả năng thích nghi của học sinh mới (Buổi 1–4).
+            </p>
           </div>
-          <div className="font-mono text-xs bg-white/10 px-3.5 py-2 rounded-lg tabular-nums">
-            Chờ duyệt: <strong className="text-amber-300">{pendingCount}</strong> · Tổng đơn:{' '}
-            <strong>{classRequests.length}</strong>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex rounded-lg bg-white/10 p-1 border border-white/15">
+              <button
+                type="button"
+                onClick={() => setPrincipalTab('radar')}
+                className={`h-8 px-3 rounded-md text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  principalTab === 'radar'
+                    ? 'bg-white text-[#0F2D52]'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                <span>Radar Lớp học ({liveCount} live)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrincipalTab('enrollments')}
+                className={`h-8 px-3 rounded-md text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  principalTab === 'enrollments'
+                    ? 'bg-white text-[#0F2D52]'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5 text-[#0F2D52]" aria-hidden="true" />
+                <span>Duyệt xếp lớp ({pendingCount} chờ)</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left: Incoming Requests Queue for Principal Approval */}
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-              <h3 className="font-display text-base font-bold text-[#0F2D52] inline-flex items-center gap-2">
-                <ClipboardList className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
-                <span>Danh sách Học sinh đăng ký & đề xuất Giáo viên</span>
-              </h3>
+        {principalTab === 'radar' ? (
+          <div className="space-y-5">
+            {/* Executive Summary KPIs */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="bg-white border border-slate-200 rounded-xl p-4">
+                <p className="text-[11px] text-slate-500">Lớp đang diễn ra trực tiếp</p>
+                <p className="font-mono text-2xl font-bold text-[#C8102E] tabular-nums mt-0.5">
+                  {liveCount}
+                </p>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4">
+                <p className="text-[11px] text-slate-500">Lớp sắp bắt đầu hôm nay</p>
+                <p className="font-mono text-2xl font-bold text-[#0F2D52] tabular-nums mt-0.5">
+                  {upcomingCount}
+                </p>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4">
+                <p className="text-[11px] text-slate-500">Học sinh mới cần theo sát (Buổi 1–4)</p>
+                <p className="font-mono text-2xl font-bold text-amber-700 tabular-nums mt-0.5">
+                  {totalNewStudents}
+                </p>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4">
+                <p className="text-[11px] text-slate-500">Phiếu dự giờ đã lưu gần đây</p>
+                <p className="font-mono text-2xl font-bold text-emerald-800 tabular-nums mt-0.5">
+                  {radarObservations.length}
+                </p>
+              </div>
             </div>
 
-            <div className="space-y-3">
-              {classRequests.map((req) => {
-                const chosenBoard = principalBoards[req.id] || req.assignedBoardId;
-                const noteVal = principalNotes[req.id] ?? req.principalNote ?? '';
-                const isDone = req.status !== 'pending';
-
-                return (
-                  <div
-                    key={req.id}
-                    className={`p-4 rounded-xl border space-y-3 ${
-                      isDone
-                        ? 'border-emerald-200 bg-emerald-50/30'
-                        : 'border-slate-200 bg-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-bold text-[#0F2D52]">
-                          {req.studentName}{' '}
-                          <span className="font-mono text-xs text-[#C8102E]">({req.grade})</span>
-                        </p>
-                        <p className="text-[11px] text-slate-600 mt-0.5">
-                          Đề xuất GV: <strong>{req.preferredTeacher}</strong> · Khung giờ:{' '}
-                          {req.requestedSlot}
-                          {req.studentEmail ? ` · Gmail: ${req.studentEmail}` : ''}
-                        </p>
-                      </div>
-                      <span
-                        className={`px-2 py-1 rounded text-[11px] font-semibold ${
-                          isDone
-                            ? 'bg-emerald-100 text-emerald-900'
-                            : 'bg-amber-100 text-amber-900'
-                        }`}
-                      >
-                        {req.status === 'assigned_room'
-                          ? 'Đã vào phòng học live'
-                          : req.status === 'approved'
-                            ? 'Đã duyệt xếp lớp'
-                            : 'Chờ Hiệu trưởng duyệt'}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-[#0F2D52] bg-white border border-slate-200 rounded-lg p-2.5">
-                      <strong>Điểm cần tháo gỡ:</strong> {req.topicStuck}
-                    </p>
-
-                    {!isDone ? (
-                      <div className="space-y-2.5">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <select
-                            aria-label={`Chọn bảng xếp lớp cho ${req.studentName}`}
-                            value={chosenBoard}
-                            onChange={(e) =>
-                              setPrincipalBoards((prev) => ({
-                                ...prev,
-                                [req.id]: e.target.value as
-                                  | 'board-1'
-                                  | 'board-2'
-                                  | 'board-3'
-                                  | 'board-4',
-                              }))
-                            }
-                            className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#0F2D52]"
-                          >
-                            {boards.map((b) => (
-                              <option key={b.id} value={b.id}>
-                                {b.boardNumber} · {b.gradeLabel} ({b.topicVi})
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            value={noteVal}
-                            onChange={(e) =>
-                              setPrincipalNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
-                            }
-                            placeholder="Ghi chú Hiệu trưởng gửi GV phụ trách..."
-                            className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onApproveEnrollment({
-                                requestId: req.id,
-                                assignedBoardId: chosenBoard,
-                                principalNote:
-                                  noteVal.trim() ||
-                                  `Hiệu trưởng duyệt ghép ca ZPD trực tiếp tại ${chosenBoard}.`,
-                                addToLiveRoom: true,
-                              })
-                            }
-                            className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Duyệt & Ghép ngay vào phòng live</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onApproveEnrollment({
-                                requestId: req.id,
-                                assignedBoardId: chosenBoard,
-                                principalNote:
-                                  noteVal.trim() || 'Hiệu trưởng duyệt lịch xếp lớp kỳ tới.',
-                                addToLiveRoom: false,
-                              })
-                            }
-                            className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[#0F2D52] text-xs font-semibold cursor-pointer"
-                          >
-                            Chỉ duyệt hồ sơ
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      req.principalNote && (
-                        <p className="text-[11px] text-emerald-900">
-                          <strong>Ghi chú Hiệu trưởng:</strong> {req.principalNote}
-                        </p>
-                      )
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Right: New Student Registration with Gmail Policy */}
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="pb-3 border-b border-slate-200">
-              <h3 className="font-display text-base font-bold text-[#0F2D52] inline-flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
-                <span>Đăng ký vào ca ZPD & Đề xuất Giáo viên</span>
-              </h3>
-              <p className="text-xs text-slate-600 mt-1">
-                Học sinh cần có Gmail (hoặc Gmail phụ huynh với Lớp 4–6) để nhận nhắc lịch trước 10
-                phút và đăng nhập lớp học.
-              </p>
-            </div>
-
-            <form onSubmit={handleEnrollmentSubmit} className="space-y-3 text-xs">
-              {reqError && (
-                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-[#C8102E]">
-                  {reqError}
+            {/* 3-Timeframe Classrooms Radar Table */}
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              {/* Timeframe Tabs + Refresh */}
+              <div className="px-4 py-3 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ['live', `Đang diễn ra (${liveCount})`, Radio],
+                      ['upcoming', `Sắp bắt đầu (${upcomingCount})`, CalendarClock],
+                      ['scheduled', `Lịch học thời gian tới (${scheduledCount})`, ClipboardList],
+                    ] as const
+                  ).map(([tf, label, Icon]) => (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => setRadarTimeframe(tf)}
+                      className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                        radarTimeframe === tf
+                          ? tf === 'live'
+                            ? 'bg-[#C8102E] text-white'
+                            : 'bg-[#0F2D52] text-white'
+                          : 'bg-white border border-slate-300 text-slate-700 hover:border-[#0F2D52]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
                 </div>
-              )}
-              {reqSuccess && (
-                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
-                  {reqSuccess}
-                </div>
-              )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label className="space-y-1 block">
-                  <span className="font-semibold text-[#0F2D52]">Họ tên học sinh *</span>
+                <button
+                  type="button"
+                  onClick={() => void fetchPrincipalRadar()}
+                  disabled={radarLoading}
+                  className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${radarLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Làm mới dữ liệu</span>
+                </button>
+              </div>
+
+              {/* Filter & Multi-Sort Toolbar */}
+              <div className="px-4 py-3 border-b border-slate-200 bg-white flex flex-wrap items-center gap-2.5 text-xs">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                   <input
                     type="text"
-                    value={reqName}
-                    onChange={(e) => setReqName(e.target.value)}
-                    placeholder="VD: Nguyễn Gia Bảo"
+                    value={radarSearch}
+                    onChange={(e) => setRadarSearch(e.target.value)}
+                    placeholder="Tìm mã phòng, tên lớp, giáo viên, chủ đề..."
+                    className="w-full h-8 pl-8 pr-3 rounded-lg border border-slate-300 bg-[#F8FAFC] text-xs text-[#0F2D52] focus:outline-none focus:border-[#0F2D52]"
+                  />
+                </div>
+
+                <select
+                  aria-label="Lọc theo giáo viên"
+                  value={radarTeacherFilter}
+                  onChange={(e) => setRadarTeacherFilter(e.target.value)}
+                  className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#0F2D52]"
+                >
+                  <option value="all">Tất cả Giáo viên</option>
+                  {teacherOptions.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Sắp xếp danh sách lớp"
+                  value={radarSort}
+                  onChange={(e) =>
+                    setRadarSort(
+                      e.target.value as
+                        | 'priority_new'
+                        | 'priority_stuck'
+                        | 'time_asc'
+                        | 'teacher'
+                        | 'room_code'
+                    )
+                  }
+                  className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#0F2D52]"
+                >
+                  <option value="priority_new">Sắp xếp: Ưu tiên lớp có HS mới</option>
+                  <option value="priority_stuck">Sắp xếp: Ưu tiên cảnh báo ZPD</option>
+                  <option value="time_asc">Sắp xếp: Thời gian sớm nhất</option>
+                  <option value="teacher">Sắp xếp: Tên Giáo viên (A–Z)</option>
+                  <option value="room_code">Sắp xếp: Mã phòng</option>
+                </select>
+
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={radarOnlyNewStudents}
+                    onChange={(e) => setRadarOnlyNewStudents(e.target.checked)}
+                  />
+                  <span>Chỉ lớp có HS mới</span>
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#C8102E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={radarOnlyZpdAlerts}
+                    onChange={(e) => setRadarOnlyZpdAlerts(e.target.checked)}
+                  />
+                  <span>Có cảnh báo ZPD</span>
+                </label>
+              </div>
+
+              {/* Tabular Classrooms Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#F8FAFC] border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-600">
+                      <th className="py-2.5 px-4 font-bold">Thời gian</th>
+                      <th className="py-2.5 px-4 font-bold">Mã phòng & Thông tin lớp</th>
+                      <th className="py-2.5 px-4 font-bold">Giáo viên phụ trách</th>
+                      <th className="py-2.5 px-4 font-bold">Sĩ số & Trạng thái ZPD</th>
+                      <th className="py-2.5 px-4 font-bold">Học sinh mới (Buổi 1–4)</th>
+                      <th className="py-2.5 px-4 font-bold text-right">Tham dự / Dự giờ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {filteredRadarClasses.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-500">
+                          Không có lớp học nào khớp bộ lọc hiện tại.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRadarClasses.map((item) => (
+                        <tr key={item.id} className="hover:bg-slate-50/80 align-top">
+                          <td className="py-3 px-4 whitespace-nowrap tabular-nums">
+                            <p className="font-bold text-[#0F2D52]">{item.timeWindowLabel}</p>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {item.scheduleDateLabel}
+                            </p>
+                          </td>
+
+                          <td className="py-3 px-4 min-w-[230px]">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-[11px] font-bold text-[#C8102E]">
+                                {item.classCode}
+                              </span>
+                              <span className="text-slate-400">·</span>
+                              <span className="text-[11px] font-semibold text-slate-600">
+                                {item.gradeRange}
+                              </span>
+                            </div>
+                            <p className="font-bold text-[#0F2D52] mt-0.5">{item.className}</p>
+                            <p className="text-[11px] text-slate-600 mt-0.5">{item.subjectTopic}</p>
+                          </td>
+
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <p className="font-bold text-[#0F2D52]">{item.teacherName}</p>
+                            <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                              {item.teacherEmail}
+                            </p>
+                          </td>
+
+                          <td className="py-3 px-4 whitespace-nowrap tabular-nums space-y-1">
+                            <p className="font-semibold text-[#0F2D52] inline-flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                              <span>
+                                {item.timeframe === 'live'
+                                  ? `${item.onlineStudents}/${item.totalStudents} HS trực tuyến`
+                                  : `${item.totalStudents} HS ghi danh`}
+                              </span>
+                            </p>
+                            {item.parentObserversCount > 0 && (
+                              <p className="text-[11px] text-slate-600">
+                                PH dự thính: <strong>{item.parentObserversCount}</strong>
+                              </p>
+                            )}
+                            {item.stuckCount > 0 ? (
+                              <p className="text-[11px] font-bold text-[#C8102E] inline-flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                                <span>
+                                  {item.stuckCount} HS đang vướng ZPD · {item.pendingQuestionsCount} câu hỏi
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="text-[11px] text-emerald-800 font-medium">
+                                Nhịp học ổn định
+                              </p>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-4 min-w-[210px]">
+                            {item.newStudents.length === 0 ? (
+                              <span className="text-[11px] text-slate-400">Không có HS mới</span>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {item.newStudents.map((ns) => (
+                                  <div
+                                    key={ns.studentId}
+                                    className="p-2 rounded bg-amber-50/70 border border-amber-200 text-[11px]"
+                                  >
+                                    <p className="font-bold text-[#0F2D52]">
+                                      {ns.studentName} · Buổi {ns.sessionNumber}{' '}
+                                      <span
+                                        className={
+                                          ns.adaptationLevel === 'needs_care'
+                                            ? 'text-[#C8102E]'
+                                            : 'text-emerald-800'
+                                        }
+                                      >
+                                        (
+                                        {ns.adaptationLevel === 'needs_care'
+                                          ? 'Cần hỗ trợ'
+                                          : ns.adaptationLevel === 'watching'
+                                            ? 'Theo dõi'
+                                            : 'Tốt'}
+                                        )
+                                      </span>
+                                    </p>
+                                    <p className="text-slate-600 leading-snug mt-0.5">{ns.note}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="flex flex-col items-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onEnterClassroomAsPrincipal?.(item.roomId, 'silent', item)
+                                }
+                                className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>
+                                  {item.timeframe === 'live'
+                                    ? 'Dự giờ im lặng ngay'
+                                    : 'Vào kiểm tra phòng'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onEnterClassroomAsPrincipal?.(item.roomId, 'active', item)
+                                }
+                                className="h-7 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#C8102E] text-[#0F2D52] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <span>Vào hỗ trợ trực tiếp</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Recent Principal Observation Records Log */}
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+              <h3 className="font-display text-sm font-bold text-[#0F2D52] inline-flex items-center gap-2">
+                <ClipboardList className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                <span>Nhật ký Phiếu Dự giờ & Kiến nghị Chuyên môn gần đây ({radarObservations.length})</span>
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {radarObservations.slice(0, 6).map((obs) => {
+                  const avg = (
+                    (obs.scores.zpdDifferentiation +
+                      obs.scores.studentEngagement +
+                      obs.scores.scaffoldClarity +
+                      obs.scores.newStudentCare) /
+                    4
+                  ).toFixed(1);
+                  return (
+                    <div
+                      key={obs.id}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-[#0F2D52] truncate">{obs.className}</p>
+                        <span className="font-mono font-bold text-emerald-800 tabular-nums shrink-0">
+                          {avg}/5.0
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        GV: <strong>{obs.teacherName}</strong> · Dự giờ:{' '}
+                        {obs.mode === 'silent' ? 'Im lặng' : 'Hỗ trợ trực tiếp'} ·{' '}
+                        {new Date(obs.createdAt).toLocaleString('vi-VN')}
+                      </p>
+                      <p className="text-slate-700">
+                        <strong>Điểm mạnh:</strong> {obs.strengths}
+                      </p>
+                      {obs.recommendations && (
+                        <p className="text-[#0F2D52]">
+                          <strong>Kiến nghị:</strong> {obs.recommendations}
+                        </p>
+                      )}
+                      {obs.newStudentFollowUp && (
+                        <p className="text-amber-900">
+                          <strong>Theo sát HS mới:</strong> {obs.newStudentFollowUp}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* TAB 2: ENROLLMENT APPROVAL QUEUE & GMAIL REGISTRATION */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left: Incoming Requests Queue for Principal Approval */}
+            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                <h3 className="font-display text-base font-bold text-[#0F2D52] inline-flex items-center gap-2">
+                  <ClipboardList className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                  <span>Danh sách Học sinh đăng ký & đề xuất Giáo viên</span>
+                </h3>
+                <span className="font-mono text-xs text-slate-600 tabular-nums">
+                  {pendingCount} chờ duyệt / {classRequests.length} tổng
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {classRequests.map((req) => {
+                  const chosenBoard = principalBoards[req.id] || req.assignedBoardId;
+                  const noteVal = principalNotes[req.id] ?? req.principalNote ?? '';
+                  const isDone = req.status !== 'pending';
+
+                  return (
+                    <div
+                      key={req.id}
+                      className={`p-4 rounded-xl border space-y-3 ${
+                        isDone
+                          ? 'border-emerald-200 bg-emerald-50/30'
+                          : 'border-slate-200 bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-[#0F2D52]">
+                            {req.studentName}{' '}
+                            <span className="font-mono text-xs text-[#C8102E]">({req.grade})</span>
+                          </p>
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            Đề xuất GV: <strong>{req.preferredTeacher}</strong> · Khung giờ:{' '}
+                            {req.requestedSlot}
+                            {req.studentEmail ? ` · Gmail: ${req.studentEmail}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-1 rounded text-[11px] font-semibold ${
+                            isDone
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {req.status === 'assigned_room'
+                            ? 'Đã vào phòng học live'
+                            : req.status === 'approved'
+                              ? 'Đã duyệt xếp lớp'
+                              : 'Chờ Hiệu trưởng duyệt'}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[#0F2D52] bg-white border border-slate-200 rounded-lg p-2.5">
+                        <strong>Điểm cần tháo gỡ:</strong> {req.topicStuck}
+                      </p>
+
+                      {!isDone ? (
+                        <div className="space-y-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              aria-label={`Chọn bảng xếp lớp cho ${req.studentName}`}
+                              value={chosenBoard}
+                              onChange={(e) =>
+                                setPrincipalBoards((prev) => ({
+                                  ...prev,
+                                  [req.id]: e.target.value as
+                                    | 'board-1'
+                                    | 'board-2'
+                                    | 'board-3'
+                                    | 'board-4',
+                                }))
+                              }
+                              className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#0F2D52]"
+                            >
+                              {boards.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.boardNumber} · {b.gradeLabel} ({b.topicVi})
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={noteVal}
+                              onChange={(e) =>
+                                setPrincipalNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                              }
+                              placeholder="Ghi chú Hiệu trưởng gửi GV phụ trách..."
+                              className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onApproveEnrollment({
+                                  requestId: req.id,
+                                  assignedBoardId: chosenBoard,
+                                  principalNote:
+                                    noteVal.trim() ||
+                                    `Hiệu trưởng duyệt ghép ca ZPD trực tiếp tại ${chosenBoard}.`,
+                                  addToLiveRoom: true,
+                                })
+                              }
+                              className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Duyệt & Ghép ngay vào phòng live</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onApproveEnrollment({
+                                  requestId: req.id,
+                                  assignedBoardId: chosenBoard,
+                                  principalNote:
+                                    noteVal.trim() || 'Hiệu trưởng duyệt lịch xếp lớp kỳ tới.',
+                                  addToLiveRoom: false,
+                                })
+                              }
+                              className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[#0F2D52] text-xs font-semibold cursor-pointer"
+                            >
+                              Chỉ duyệt hồ sơ
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        req.principalNote && (
+                          <p className="text-[11px] text-emerald-900">
+                            <strong>Ghi chú Hiệu trưởng:</strong> {req.principalNote}
+                          </p>
+                        )
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right: New Student Registration with Gmail Policy */}
+            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="pb-3 border-b border-slate-200">
+                <h3 className="font-display text-base font-bold text-[#0F2D52] inline-flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                  <span>Đăng ký vào ca ZPD & Đề xuất Giáo viên</span>
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Học sinh cần có Gmail (hoặc Gmail phụ huynh với Lớp 4–6) để nhận nhắc lịch trước 10
+                  phút và đăng nhập lớp học.
+                </p>
+              </div>
+
+              <form onSubmit={handleEnrollmentSubmit} className="space-y-3 text-xs">
+                {reqError && (
+                  <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-[#C8102E]">
+                    {reqError}
+                  </div>
+                )}
+                {reqSuccess && (
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
+                    {reqSuccess}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#0F2D52]">Họ tên học sinh *</span>
+                    <input
+                      type="text"
+                      value={reqName}
+                      onChange={(e) => setReqName(e.target.value)}
+                      placeholder="VD: Nguyễn Gia Bảo"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
+                    />
+                  </label>
+
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#0F2D52]">Khối lớp *</span>
+                    <select
+                      value={reqGrade}
+                      onChange={(e) => setReqGrade(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
+                    >
+                      {['Lớp 4', 'Lớp 5', 'Lớp 6', 'Lớp 7', 'Lớp 8', 'Lớp 9', 'Lớp 10', 'Lớp 11', 'Lớp 12'].map(
+                        (g) => (
+                          <option key={g} value={g}>
+                            {g}
+                          </option>
+                        )
+                      )}
+                    </select>
+                  </label>
+                </div>
+
+                <label className="space-y-1 block">
+                  <span className="font-semibold text-[#0F2D52] inline-flex items-center gap-1">
+                    <Mail className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                    <span>Tài khoản Gmail đăng nhập lớp *</span>
+                  </span>
+                  <input
+                    type="email"
+                    value={reqEmail}
+                    onChange={(e) => setReqEmail(e.target.value)}
+                    placeholder="hocsinh@gmail.com (hoặc Gmail phụ huynh)"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-[#0F2D52]"
+                  />
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+                    <span>Chưa có Gmail riêng?</span>
+                    <a
+                      href="https://accounts.google.com/signup"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#C8102E] font-semibold hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>Tạo Gmail miễn phí tại Google</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  </div>
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#0F2D52]">Đề xuất Giáo viên</span>
+                    <select
+                      value={reqTeacher}
+                      onChange={(e) => setReqTeacher(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
+                    >
+                      <option value="ThS. Nguyễn Minh Khôi">ThS. Nguyễn Minh Khôi (Đa cấp ZPD)</option>
+                      <option value="Cô Trần Phương Lan">Cô Trần Phương Lan (Tiểu học 4–6)</option>
+                      <option value="Thầy Hoàng Anh Đức">Thầy Hoàng Anh Đức (THPT 10–12)</option>
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#0F2D52]">Bảng ZPD mong muốn</span>
+                    <select
+                      value={reqBoard}
+                      onChange={(e) =>
+                        setReqBoard(
+                          e.target.value as 'board-1' | 'board-2' | 'board-3' | 'board-4'
+                        )
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
+                    >
+                      {boards.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.boardNumber} · {b.gradeLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <label className="space-y-1 block">
+                  <span className="font-semibold text-[#0F2D52]">Khung giờ mong muốn</span>
+                  <input
+                    type="text"
+                    value={reqSlot}
+                    onChange={(e) => setReqSlot(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
                   />
                 </label>
 
                 <label className="space-y-1 block">
-                  <span className="font-semibold text-[#0F2D52]">Khối lớp *</span>
-                  <select
-                    value={reqGrade}
-                    onChange={(e) => setReqGrade(e.target.value)}
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
-                  >
-                    {['Lớp 4', 'Lớp 5', 'Lớp 6', 'Lớp 7', 'Lớp 8', 'Lớp 9', 'Lớp 10', 'Lớp 11', 'Lớp 12'].map(
-                      (g) => (
-                        <option key={g} value={g}>
-                          {g}
-                        </option>
-                      )
-                    )}
-                  </select>
-                </label>
-              </div>
-
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#0F2D52] inline-flex items-center gap-1">
-                  <Mail className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
-                  <span>Tài khoản Gmail đăng nhập lớp *</span>
-                </span>
-                <input
-                  type="email"
-                  value={reqEmail}
-                  onChange={(e) => setReqEmail(e.target.value)}
-                  placeholder="hocsinh@gmail.com (hoặc Gmail phụ huynh)"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-[#0F2D52]"
-                />
-                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
-                  <span>Chưa có Gmail riêng?</span>
-                  <a
-                    href="https://accounts.google.com/signup"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[#C8102E] font-semibold hover:underline inline-flex items-center gap-1"
-                  >
-                    <span>Tạo Gmail miễn phí tại Google</span>
-                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                  </a>
-                </div>
-              </label>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label className="space-y-1 block">
-                  <span className="font-semibold text-[#0F2D52]">Đề xuất Giáo viên</span>
-                  <select
-                    value={reqTeacher}
-                    onChange={(e) => setReqTeacher(e.target.value)}
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
-                  >
-                    <option value="ThS. Nguyễn Minh Khôi">ThS. Nguyễn Minh Khôi (Đa cấp ZPD)</option>
-                    <option value="Cô Trần Phương Lan">Cô Trần Phương Lan (Tiểu học 4–6)</option>
-                    <option value="Thầy Hoàng Anh Đức">Thầy Hoàng Anh Đức (THPT 10–12)</option>
-                  </select>
+                  <span className="font-semibold text-[#0F2D52]">
+                    Phần kiến thức con đang bế tắc / mong muốn gỡ *
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={reqTopic}
+                    onChange={(e) => setReqTopic(e.target.value)}
+                    placeholder="VD: Con chưa hiểu bản chất đồ thị hàm bậc nhất và hay nhầm dấu khi giải phương trình..."
+                    className="w-full p-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52] resize-none"
+                  />
                 </label>
 
-                <label className="space-y-1 block">
-                  <span className="font-semibold text-[#0F2D52]">Bảng ZPD mong muốn</span>
-                  <select
-                    value={reqBoard}
-                    onChange={(e) =>
-                      setReqBoard(
-                        e.target.value as 'board-1' | 'board-2' | 'board-3' | 'board-4'
-                      )
-                    }
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
-                  >
-                    {boards.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.boardNumber} · {b.gradeLabel}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#0F2D52]">Khung giờ mong muốn</span>
-                <input
-                  type="text"
-                  value={reqSlot}
-                  onChange={(e) => setReqSlot(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-[#0F2D52]"
-                />
-              </label>
-
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#0F2D52]">
-                  Phần kiến thức con đang bế tắc / mong muốn gỡ *
-                </span>
-                <textarea
-                  rows={3}
-                  value={reqTopic}
-                  onChange={(e) => setReqTopic(e.target.value)}
-                  placeholder="VD: Con chưa hiểu bản chất đồ thị hàm bậc nhất và hay nhầm dấu khi giải phương trình..."
-                  className="w-full p-2.5 rounded-lg border border-slate-300 bg-white text-[#0F2D52] resize-none"
-                />
-              </label>
-
-              <button
-                type="submit"
-                className="w-full h-10 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Gửi đăng ký tới Hiệu trưởng điều phối</span>
-              </button>
-            </form>
+                <button
+                  type="submit"
+                  className="w-full h-10 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Gửi đăng ký tới Hiệu trưởng điều phối</span>
+                </button>
+              </form>
+            </div>
           </div>
-        </div>
+        )}
       </section>
     );
   }

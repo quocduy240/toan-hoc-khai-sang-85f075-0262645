@@ -1,0 +1,20 @@
+{
+  "toankhaisang@gmail.com": {
+    "teacherKey": "toankhaisang@gmail.com",
+    "preset": "grid_4_zpd",
+    "showVideoStage": true,
+    "showQuestionQueue": true,
+    "showDistributionMatrix": true,
+    "showAiSidebar": true,
+    "showWarmReport": true,
+    "orderMode": "boardFirst",
+    "componentZooms": {
+      "problem": 100,
+      "graph": 100,
+      "whiteboard": 100,
+      "scaffold": 100,
+      "bridge": 100
+    },
+    "updatedAt": "2026-11-27T07:16:26.309Z"
+  }
+}

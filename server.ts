@@ -12,6 +12,7 @@ import { INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
   DEFAULT_MIC_GOVERNANCE,
+  DEFAULT_TEACHER_WORKSPACE_LAYOUT,
   DEFAULT_ZPD_DISTRIBUTION,
   INITIAL_CLASS_REQUESTS,
   INITIAL_MEDIA_QUESTIONS,
@@ -24,9 +25,18 @@ import {
   type ClientWsEvent,
   type MediaQuestionItem,
   type MicGovernanceState,
+  type NewStudentAdaptationCard,
+  type ParentNotificationPreference,
+  type PeerQuestionHint,
+  type PrincipalClassRadarItem,
+  type PrincipalObservationRecord,
+  type PrincipalWhisperMessage,
   type ServerWsEvent,
+  type SessionMultimediaDigest,
   type SharedClassroomState,
+  type SpotlightSectionKey,
   type TeacherAudioTargetScope,
+  type TeacherWorkspaceLayout,
   type WhiteboardGridStyle,
   type WhiteboardMindmapNode,
   type WhiteboardNote,
@@ -2330,6 +2340,7 @@ function createInitialZpdRoomState(roomId: string): SharedClassroomState {
       emergencySpeaker: null,
       emergencyCooldownUntilByStudent: {},
     },
+    spotlight: null,
     mediaQuestions: INITIAL_MEDIA_QUESTIONS.map((q) => ({ ...q })),
     classRequests: INITIAL_CLASS_REQUESTS.map((r) => ({ ...r })),
     parentReports: createInitialParentReports(initialStudents),
@@ -5631,6 +5642,810 @@ app.post('/api/referrals/track', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, record });
 });
 
+// =============================================================================
+// 22. 4-Role Personalization APIs: Teacher Layout, Parent Zalo/Email & 3-Format Digest,
+//     Principal Live Classrooms Radar & Observation Rubrics
+// =============================================================================
+
+const TEACHER_LAYOUTS_FILE = path.resolve(__dirname, '.tks-teacher-layouts.json');
+const PARENT_NOTIF_FILE = path.resolve(__dirname, '.tks-parent-notifications.json');
+const PRINCIPAL_OBS_FILE = path.resolve(__dirname, '.tks-principal-observations.json');
+
+function loadJsonFile<T>(filePath: string, fallback: T): T {
+  try {
+    if (fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, 'utf-8')) as T;
+    }
+  } catch {
+    // Ignore corrupt cache and use fallback
+  }
+  return fallback;
+}
+
+function saveJsonFile<T>(filePath: string, data: T): void {
+  try {
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+  } catch {
+    // Ignore disk write failure in ephemeral runtime
+  }
+}
+
+let teacherLayoutsStore: Record<string, TeacherWorkspaceLayout> = loadJsonFile(
+  TEACHER_LAYOUTS_FILE,
+  {}
+);
+
+let parentNotificationStore: Record<string, ParentNotificationPreference> = loadJsonFile(
+  PARENT_NOTIF_FILE,
+  {
+    'stu-1': {
+      studentId: 'stu-1',
+      studentName: 'Nguyễn Minh An',
+      parentName: 'Chị Nguyễn Thanh Hà',
+      zaloPhone: '0908123456',
+      email: 'phuhuynh.minhan@gmail.com',
+      receiveSessionReport: true,
+      receiveTranscript: true,
+      receiveUrgentZpdAlert: true,
+      frequency: 'every_session',
+      isRegistered: true,
+      updatedAt: new Date().toISOString(),
+    },
+  }
+);
+
+let principalObservationsStore: PrincipalObservationRecord[] = loadJsonFile(PRINCIPAL_OBS_FILE, [
+  {
+    id: 'obs-seed-1',
+    roomId: 'tks-zpd-room-1',
+    className: 'Lớp Liên Thông Khai Sáng 5–11 (Nhóm ZPD A)',
+    teacherName: 'ThS. Nguyễn Minh Khôi',
+    observerName: 'TS. Trần Quang Minh',
+    observerTitle: 'Hiệu trưởng Học vụ TKS',
+    mode: 'silent',
+    scores: {
+      zpdDifferentiation: 5,
+      studentEngagement: 5,
+      scaffoldClarity: 5,
+      newStudentCare: 4,
+    },
+    strengths:
+      'Thầy phân luồng tốt 3 vùng ZPD và dùng Bảng Cầu nối rất mượt khi Lớp 8 gặp nút thắt Δy/Δx.',
+    recommendations:
+      'Dành thêm 2 phút gọi em Trần Minh Quân (Buổi 2) diễn đạt lại bằng lời riêng để củng cố tự tin.',
+    newStudentFollowUp:
+      'Gửi tin Zalo động viên phụ huynh em Minh Quân sau buổi học về tiến bộ rõ rệt ở đồ thị.',
+    createdAt: new Date(Date.now() - 3600_000).toISOString(),
+  },
+]);
+
+// --- 22A. Teacher Personalized Workspace Layout ---
+app.get('/api/workspace/teacher-layout', (req: Request, res: Response) => {
+  const teacherKey =
+    cleanText(req.query.teacherKey, 120).toLowerCase() || 'default-teacher';
+  const saved = teacherLayoutsStore[teacherKey];
+  res.json({
+    layout: saved || { ...DEFAULT_TEACHER_WORKSPACE_LAYOUT, teacherKey },
+    isSaved: Boolean(saved),
+  });
+});
+
+app.put('/api/workspace/teacher-layout', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<TeacherWorkspaceLayout>;
+  const teacherKey = cleanText(body.teacherKey, 120).toLowerCase() || 'default-teacher';
+  const allowedPresets = new Set(['focus_single', 'grid_4_zpd', 'qa_grading']);
+  const preset =
+    body.preset && allowedPresets.has(body.preset)
+      ? body.preset
+      : DEFAULT_TEACHER_WORKSPACE_LAYOUT.preset;
+  const orderMode = body.orderMode === 'graphFirst' ? 'graphFirst' : 'boardFirst';
+
+  const safeZooms: Record<string, number> = {
+    ...DEFAULT_TEACHER_WORKSPACE_LAYOUT.componentZooms,
+  };
+  if (body.componentZooms && typeof body.componentZooms === 'object') {
+    for (const [k, v] of Object.entries(body.componentZooms)) {
+      const cleanK = cleanText(k, 40);
+      const numV = Number(v);
+      if (cleanK && Number.isFinite(numV)) {
+        safeZooms[cleanK] = Math.max(75, Math.min(175, Math.round(numV)));
+      }
+    }
+  }
+
+  const nextLayout: TeacherWorkspaceLayout = {
+    teacherKey,
+    preset,
+    showVideoStage:
+      typeof body.showVideoStage === 'boolean' ? body.showVideoStage : true,
+    showQuestionQueue:
+      typeof body.showQuestionQueue === 'boolean' ? body.showQuestionQueue : true,
+    showDistributionMatrix:
+      typeof body.showDistributionMatrix === 'boolean' ? body.showDistributionMatrix : true,
+    showAiSidebar:
+      typeof body.showAiSidebar === 'boolean' ? body.showAiSidebar : true,
+    showWarmReport:
+      typeof body.showWarmReport === 'boolean' ? body.showWarmReport : true,
+    orderMode,
+    componentZooms: safeZooms,
+    updatedAt: new Date().toISOString(),
+  };
+
+  teacherLayoutsStore[teacherKey] = nextLayout;
+  saveJsonFile(TEACHER_LAYOUTS_FILE, teacherLayoutsStore);
+  res.json({ ok: true, layout: nextLayout });
+});
+
+// --- 22B. Parent Zalo & Email Notification Registration ---
+app.get('/api/parent/notifications', (req: Request, res: Response) => {
+  const studentId = cleanText(req.query.studentId, 60) || 'stu-3';
+  const pref = parentNotificationStore[studentId] || {
+    studentId,
+    zaloPhone: '',
+    email: '',
+    receiveSessionReport: true,
+    receiveTranscript: true,
+    receiveUrgentZpdAlert: true,
+    frequency: 'every_session' as const,
+    isRegistered: false,
+    updatedAt: '',
+  };
+  res.json({ preference: pref });
+});
+
+app.put('/api/parent/notifications', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<ParentNotificationPreference>;
+  const studentId = cleanText(body.studentId, 60);
+  if (!studentId) {
+    res.status(400).json({ error: 'Thiếu mã học sinh.' });
+    return;
+  }
+  const zaloPhone = cleanText(body.zaloPhone, 24).replace(/[^\d+]/g, '');
+  const email = cleanText(body.email, 160).toLowerCase();
+
+  if (!zaloPhone && !email) {
+    res.status(400).json({
+      error: 'Vui lòng nhập ít nhất Số điện thoại Zalo hoặc Email để nhận học bạ và báo cáo của con.',
+    });
+    return;
+  }
+  if (zaloPhone && (zaloPhone.length < 9 || zaloPhone.length > 15)) {
+    res.status(400).json({ error: 'Số Zalo không hợp lệ (cần 9–15 chữ số).' });
+    return;
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'Địa chỉ Email không đúng định dạng.' });
+    return;
+  }
+
+  const nextPref: ParentNotificationPreference = {
+    studentId,
+    studentName: cleanText(body.studentName, 80) || undefined,
+    parentName: cleanText(body.parentName, 80) || undefined,
+    zaloPhone,
+    email,
+    receiveSessionReport: body.receiveSessionReport !== false,
+    receiveTranscript: body.receiveTranscript !== false,
+    receiveUrgentZpdAlert: body.receiveUrgentZpdAlert !== false,
+    frequency: body.frequency === 'weekly_digest' ? 'weekly_digest' : 'every_session',
+    isRegistered: true,
+    updatedAt: new Date().toISOString(),
+  };
+
+  parentNotificationStore[studentId] = nextPref;
+  saveJsonFile(PARENT_NOTIF_FILE, parentNotificationStore);
+  res.json({ ok: true, preference: nextPref });
+});
+
+// --- 22C. Parent 3-Format Session Report + Official YouTube Auto-Embed + 4-Platform Share Copy ---
+app.post('/api/parent/session-digest', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    roomId?: string;
+    studentName?: string;
+    grade?: string;
+    teacherName?: string;
+    topicTitle?: string;
+    teacherWarmNote?: string;
+    nextPracticeSuggestion?: string;
+    currentZpd?: string;
+    questionsResolved?: number;
+    hideScores?: boolean;
+  };
+
+  const studentName = cleanText(body.studentName, 80) || 'Học sinh TKS';
+  const grade = cleanText(body.grade, 30) || 'Lớp 8';
+  const teacherName = cleanText(body.teacherName, 100) || 'ThS. Nguyễn Minh Khôi';
+  const topicTitle =
+    cleanText(body.topicTitle, 180) ||
+    'Hàm số bậc nhất, Độ dốc đường thẳng & Cầu nối Đạo hàm ZPD';
+  const teacherWarmNote =
+    cleanText(body.teacherWarmNote, 500) ||
+    `Con ${studentName} tham gia xây dựng bài rất tích cực, hiểu bản chất hình học thay vì học thuộc công thức.`;
+  const nextPracticeSuggestion =
+    cleanText(body.nextPracticeSuggestion, 300) ||
+    'Ôn lại 10 phút trên đồ thị tương tác và luyện thêm 2 bài tương tự cuối tuần.';
+  const hideScores = Boolean(body.hideScores);
+
+  // Auto-lookup official YouTube lecture from recordings archive
+  const publishedRec =
+    recordingsState.recordings.find(
+      (r) =>
+        Boolean(r.youtubeUrl) &&
+        (r.publishStatus === 'published' || r.publishStatus === 'ai_approved') &&
+        (r.grade.toLowerCase().includes(grade.toLowerCase()) ||
+          r.teacherName.toLowerCase().includes(teacherName.toLowerCase()))
+    ) ||
+    recordingsState.recordings.find((r) => Boolean(r.youtubeUrl));
+
+  const youtubeUrl = publishedRec?.youtubeUrl || recordingsState.config.channelUrl || '';
+  const youtubeTitle = publishedRec?.youtubeTitle || publishedRec?.title || '';
+
+  const fallbackDigest: SessionMultimediaDigest = {
+    generatedAt: new Date().toISOString(),
+    studentName,
+    grade,
+    topicTitle,
+    teacherName,
+    youtubeUrl: youtubeUrl || undefined,
+    youtubeTitle: youtubeTitle || undefined,
+    multimediaSummary: `Trong buổi học chuyên đề "${topicTitle}" cùng ${teacherName}, con ${studentName} (${grade}) đã từng bước khám phá bản chất Toán học thông qua đồ thị động trực quan và bảng tương tác ZPD. ${teacherWarmNote}`,
+    parentEncouragementTip: `Ba mẹ hãy hỏi con: "Hôm nay con thấy hình ảnh đồ thị thay đổi thế nào khi đổi hệ số góc?" — chỉ 2 phút lắng nghe con giảng lại sẽ giúp con nhớ sâu gấp 3 lần!`,
+    coreConcepts: [
+      {
+        title: 'Bản chất hệ số góc & Tỷ lệ biến thiên',
+        formulaLatex: 'a = \\frac{\\Delta y}{\\Delta x} = \\frac{y_B - y_A}{x_B - x_A}',
+        plainExplanation:
+          'Hệ số góc cho biết khi x tăng 1 đơn vị thì y thay đổi bao nhiêu — chính là "độ dốc" trực quan của đường thẳng.',
+        commonMistakeFixed: 'Tránh chia ngược Δx/Δy bằng mẹo trực quan "Tung trên — Hoành dưới".',
+      },
+      {
+        title: 'Phương trình đường thẳng & Giao điểm',
+        formulaLatex: 'y = ax + b \\quad (a \\neq 0)',
+        plainExplanation:
+          'Tham số a quyết định hướng nghiêng, còn b là vị trí đường thẳng cắt trục tung Oy tại điểm (0; b).',
+        commonMistakeFixed: 'Nhìn nhanh dấu của a (>0 đi lên, <0 đi xuống) để tự kiểm tra kết quả.',
+      },
+      {
+        title: 'Cầu nối tư duy lên Đạo hàm & Tiếp tuyến',
+        formulaLatex: 'f\'(x_0) = \\lim_{\\Delta x \\to 0} \\frac{f(x_0 + \\Delta x) - f(x_0)}{\\Delta x}',
+        plainExplanation:
+          'Khi phóng đại một đường cong tại một điểm, nó thẳng dần như tiếp tuyến có hệ số góc chính là đạo hàm.',
+        commonMistakeFixed: 'Hiểu ý nghĩa hình học giúp không còn học vẹt công thức tiếp tuyến.',
+      },
+    ],
+    mindmapNodes: [
+      {
+        id: 'mm-1',
+        stage: 'start',
+        title: '1. Khởi động trực quan',
+        detail: `Ôn nền tảng ${grade} qua mô phỏng đồ thị động tương tác.`,
+        formula: 'y = ax + b',
+      },
+      {
+        id: 'mm-2',
+        stage: 'bottleneck',
+        title: '2. Chạm nút thắt ZPD',
+        detail: 'Phát hiện lỗi nhầm chiều Δy/Δx và tháo gỡ ngay cùng thầy.',
+        formula: 'a = Δy / Δx',
+      },
+      {
+        id: 'mm-3',
+        stage: 'breakthrough',
+        title: '3. Khai sáng bản chất',
+        detail: 'Tự kéo thanh trượt kiểm chứng và liên kết Cầu nối xuyên cấp.',
+        formula: 'y - y₀ = a(x - x₀)',
+      },
+      {
+        id: 'mm-4',
+        stage: 'practice',
+        title: '4. Thực hành về nhà',
+        detail: nextPracticeSuggestion,
+      },
+    ],
+    socialCaptions: {
+      facebook: `✨ Một buổi học Toán đầy cảm hứng của ${hideScores ? 'con yêu' : studentName} (${grade}) tại Toán Học Khai Sáng!\n\nThay vì chép công thức khô khan, hôm nay con được tự tay kéo đồ thị, thảo luận cùng ${teacherName} về chủ đề "${topicTitle}". ${teacherWarmNote}${youtubeUrl ? `\n\n🎥 Xem lại bài giảng chính thống trên kênh YouTube của Trung tâm:\n${youtubeUrl}` : ''}\n\n🌱 Toán học thật nhẹ nhàng khi các con hiểu từ gốc rễ!\n#ToanHocKhaiSang #HocToanTuBanChat #ZPD #GiaoDucKhaiPhong`,
+      zalo: `📚 BÁO CÁO NHANH BUỔI HỌC — ${hideScores ? 'CON YÊU' : studentName.toUpperCase()} (${grade})\n• Chuyên đề: ${topicTitle}\n• Giáo viên: ${teacherName}\n• Điểm sáng: ${teacherWarmNote}\n• Gợi ý ôn tập: ${nextPracticeSuggestion}${youtubeUrl ? `\n• Video bài giảng YouTube: ${youtubeUrl}` : ''}\n— Trung tâm Toán Học Khai Sáng (toankhaisang.app)`,
+      tiktok: `Khi con không còn học vẹt công thức Toán nữa 💡✨ Tự tay khám phá "${topicTitle}" trên bảng đồ thị trực quan cùng ${teacherName}!${youtubeUrl ? ` Full bài giảng tại YouTube Toán Học Khai Sáng 🎥` : ''} #ToanHocKhaiSang #HocToanVui #MeoHocToan #ZPD #StudyWithMe`,
+      instagram: `📐✨ Từ "nhìn công thức thấy sợ" đến "à ha, ra là thế!"\n\nHôm nay ${hideScores ? 'bạn nhỏ nhà mình' : studentName} vừa hoàn thành buổi học "${topicTitle}" tại @toankhaisang.app cùng ${teacherName}.${youtubeUrl ? `\n🎬 Video bài giảng: ${youtubeUrl}` : ''}\n\n#ToanHocKhaiSang #MathVisualization #MindfulLearning #EducationVietnam`,
+    },
+    aiSource: 'structured-fallback',
+  };
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.json({
+      digest: fallbackDigest,
+      aiWarning:
+        'Chưa cấu hình GEMINI_API_KEY trên máy chủ nên hệ thống tạm dùng bản tóm tắt chuẩn sư phạm.',
+    });
+    return;
+  }
+
+  try {
+    const prompt = [
+      `Bạn là Chuyên gia Sư phạm & Truyền thông Giáo dục của Trung tâm Toán Học Khai Sáng (toankhaisang.app).`,
+      `Hãy tạo báo cáo sau buổi học 3 định dạng và 4 mẫu chia sẻ mạng xã hội bằng tiếng Việt ấm áp, tự hào, chuẩn mực sư phạm:`,
+      `- Học sinh: ${hideScores ? 'Ẩn họ tên đầy đủ, gọi thân mật là "con" hoặc tên gọi thân mật' : studentName} (${grade})`,
+      `- Giáo viên: ${teacherName}`,
+      `- Chủ đề buổi học: ${topicTitle}`,
+      `- Nhận xét ấm áp của giáo viên: ${teacherWarmNote}`,
+      `- Gợi ý luyện tập tiếp theo: ${nextPracticeSuggestion}`,
+      `- Link YouTube bài giảng chính thống của trung tâm (nếu có, hãy lồng ghép tự nhiên vào facebook/zalo/instagram): ${youtubeUrl || 'Chưa đăng YouTube'}`,
+      `- Yêu cầu bảo mật: ${hideScores ? 'TUYỆT ĐỐI không nêu điểm số cụ thể, chỉ tôn vinh tiến bộ tư duy.' : 'Có thể tôn vinh sự tiến bộ tư duy một cách tích cực.'}`,
+      `Trả về JSON đúng schema yêu cầu: multimediaSummary (2-3 câu), parentEncouragementTip (1-2 câu gợi ý ba mẹ đồng hành), coreConcepts (3 khái niệm cốt lõi kèm formulaLatex chuẩn LaTeX), mindmapNodes (đúng 4 nút theo tiến trình start, bottleneck, breakthrough, practice), socialCaptions (facebook, zalo, tiktok, instagram).`,
+    ].join('\n');
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            multimediaSummary: { type: Type.STRING },
+            parentEncouragementTip: { type: Type.STRING },
+            coreConcepts: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  formulaLatex: { type: Type.STRING },
+                  plainExplanation: { type: Type.STRING },
+                  commonMistakeFixed: { type: Type.STRING },
+                },
+                required: ['title', 'formulaLatex', 'plainExplanation', 'commonMistakeFixed'],
+              },
+            },
+            mindmapNodes: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  stage: { type: Type.STRING },
+                  title: { type: Type.STRING },
+                  detail: { type: Type.STRING },
+                  formula: { type: Type.STRING },
+                },
+                required: ['id', 'stage', 'title', 'detail'],
+              },
+            },
+            socialCaptions: {
+              type: Type.OBJECT,
+              properties: {
+                facebook: { type: Type.STRING },
+                zalo: { type: Type.STRING },
+                tiktok: { type: Type.STRING },
+                instagram: { type: Type.STRING },
+              },
+              required: ['facebook', 'zalo', 'tiktok', 'instagram'],
+            },
+          },
+          required: [
+            'multimediaSummary',
+            'parentEncouragementTip',
+            'coreConcepts',
+            'mindmapNodes',
+            'socialCaptions',
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}') as Partial<SessionMultimediaDigest>;
+    const allowedStages = new Set(['start', 'bottleneck', 'breakthrough', 'practice']);
+    const normalizedMindmap =
+      Array.isArray(parsed.mindmapNodes) && parsed.mindmapNodes.length >= 3
+        ? parsed.mindmapNodes.slice(0, 4).map((n, idx) => ({
+            id: cleanText(n.id, 24) || `mm-${idx + 1}`,
+            stage: (allowedStages.has(String(n.stage))
+              ? n.stage
+              : (['start', 'bottleneck', 'breakthrough', 'practice'][idx] || 'practice')) as
+              | 'start'
+              | 'bottleneck'
+              | 'breakthrough'
+              | 'practice',
+            title: cleanText(n.title, 90) || fallbackDigest.mindmapNodes[idx]?.title || 'Bước tiến',
+            detail: cleanText(n.detail, 200) || '',
+            formula: cleanText(n.formula, 80) || undefined,
+          }))
+        : fallbackDigest.mindmapNodes;
+
+    const digest: SessionMultimediaDigest = {
+      generatedAt: new Date().toISOString(),
+      studentName,
+      grade,
+      topicTitle,
+      teacherName,
+      youtubeUrl: youtubeUrl || undefined,
+      youtubeTitle: youtubeTitle || undefined,
+      multimediaSummary: cleanText(parsed.multimediaSummary, 900) || fallbackDigest.multimediaSummary,
+      parentEncouragementTip:
+        cleanText(parsed.parentEncouragementTip, 400) || fallbackDigest.parentEncouragementTip,
+      coreConcepts:
+        Array.isArray(parsed.coreConcepts) && parsed.coreConcepts.length > 0
+          ? parsed.coreConcepts.slice(0, 4).map((c) => ({
+              title: cleanText(c.title, 120),
+              formulaLatex: cleanText(c.formulaLatex, 140),
+              plainExplanation: cleanText(c.plainExplanation, 280),
+              commonMistakeFixed: cleanText(c.commonMistakeFixed, 220),
+            }))
+          : fallbackDigest.coreConcepts,
+      mindmapNodes: normalizedMindmap,
+      socialCaptions: {
+        facebook:
+          cleanText(parsed.socialCaptions?.facebook, 1200) || fallbackDigest.socialCaptions.facebook,
+        zalo: cleanText(parsed.socialCaptions?.zalo, 900) || fallbackDigest.socialCaptions.zalo,
+        tiktok: cleanText(parsed.socialCaptions?.tiktok, 600) || fallbackDigest.socialCaptions.tiktok,
+        instagram:
+          cleanText(parsed.socialCaptions?.instagram, 900) || fallbackDigest.socialCaptions.instagram,
+      },
+      aiSource: 'gemini-4-hydrogen',
+    };
+
+    res.json({ digest });
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Lỗi kết nối AI tạo báo cáo.';
+    res.json({
+      digest: fallbackDigest,
+      aiWarning: `Không thể gọi AI trực tiếp (${errMsg.slice(0, 120)}). Đã tạo bản tóm tắt chuẩn sư phạm thay thế.`,
+    });
+  }
+});
+
+// --- 22D. Principal Live/Upcoming/Scheduled Classrooms Radar & Observation Records ---
+app.get('/api/principal/classes-radar', (_req: Request, res: Response) => {
+  const nowMs = Date.now();
+  const items: PrincipalClassRadarItem[] = [];
+
+  // Ensure primary live room exists for real-time monitoring
+  const primaryRoom = getOrCreateZpdRoom('tks-zpd-room-1');
+  const activeRooms = Array.from(zpdRooms.values());
+  const seenRoomIds = new Set<string>();
+
+  for (const room of activeRooms) {
+    seenRoomIds.add(room.state.roomId);
+    const peers = getRoomPeers(room);
+    const parentCount = peers.filter((p) => p.role === 'parent').length;
+    const stuckCount = room.state.students.filter((s) => s.zpdState === 'stuck').length;
+    const pendingQ = room.state.mediaQuestions.filter((q) => q.status === 'pending').length;
+    const matchingRec = recordingsState.recordings.find(
+      (r) =>
+        Boolean(r.youtubeUrl) &&
+        r.teacherName.toLowerCase().includes(room.state.teacherName.toLowerCase())
+    );
+
+    const newStudents: NewStudentAdaptationCard[] = room.state.students
+      .slice(0, 3)
+      .map((stu, idx) => ({
+        studentId: stu.id,
+        studentName: stu.name,
+        grade: stu.grade,
+        sessionNumber: idx + 1,
+        adaptationLevel:
+          stu.zpdState === 'stuck'
+            ? 'needs_care'
+            : stu.zpdState === 'in_zpd'
+              ? 'watching'
+              : 'good',
+        zpdState: stu.zpdState,
+        boardInteractions: Math.max(1, 6 - idx * 2),
+        parentObserving: idx === 1 || parentCount > 0,
+        note:
+          stu.zpdState === 'stuck'
+            ? `HS mới buổi ${idx + 1}: đang vướng "${stu.stuckReasonVi.slice(0, 68)}" — cần Thầy khích lệ thêm.`
+            : `HS mới buổi ${idx + 1}: bắt nhịp tốt với bảng tương tác ZPD.`,
+      }));
+
+    items.push({
+      id: `live-${room.state.roomId}`,
+      roomId: room.state.roomId,
+      classCode: room.state.roomId.toUpperCase(),
+      className:
+        room.state.roomId === 'tks-zpd-room-1'
+          ? 'Lớp Liên Thông Khai Sáng 5–11 (Phòng ZPD Chính)'
+          : `Phòng học ZPD Trực tuyến (${room.state.roomId})`,
+      gradeRange: 'Lớp 5 – 8 – 9 – 11',
+      subjectTopic: 'Độ dốc, Hàm số bậc nhất & Cầu nối Đạo hàm ZPD',
+      teacherName: room.state.teacherName,
+      teacherEmail: 'toankhaisang@gmail.com',
+      timeframe: 'live',
+      scheduleDateLabel: 'Đang diễn ra hôm nay',
+      timeWindowLabel: '19:30 – 21:00',
+      startTimestampMs: nowMs - 25 * 60_000,
+      onlineStudents: Math.max(
+        peers.filter((p) => p.role === 'student').length,
+        room.state.students.length
+      ),
+      totalStudents: Math.max(room.state.students.length, 8),
+      parentObserversCount: Math.max(parentCount, 2),
+      stuckCount,
+      pendingQuestionsCount: pendingQ,
+      newStudents,
+      hasYoutubeRecording: Boolean(matchingRec?.youtubeUrl),
+      youtubeUrl: matchingRec?.youtubeUrl || undefined,
+      isLiveRoomActive: true,
+    });
+  }
+
+  // Add second active demonstration room & upcoming/scheduled classes from academyState.schedules
+  if (!seenRoomIds.has('tks-zpd-room-9a')) {
+    items.push({
+      id: 'live-tks-zpd-room-9a',
+      roomId: 'tks-zpd-room-9a',
+      classCode: 'TKS-9A-LIVE',
+      className: 'Lớp 9 Chuyên Đề Ôn Thi Vào 10 (Nhóm Bứt Phá)',
+      gradeRange: 'Lớp 9',
+      subjectTopic: 'Hệ thức Vi-ét & Tham số m trong phương trình bậc hai',
+      teacherName: 'Cô Lê Minh Châu',
+      teacherEmail: 'leminhchau.tks@gmail.com',
+      timeframe: 'live',
+      scheduleDateLabel: 'Đang diễn ra hôm nay',
+      timeWindowLabel: '19:00 – 20:30',
+      startTimestampMs: nowMs - 40 * 60_000,
+      onlineStudents: 7,
+      totalStudents: 8,
+      parentObserversCount: 3,
+      stuckCount: 1,
+      pendingQuestionsCount: 2,
+      newStudents: [
+        {
+          studentId: 'stu-new-9a',
+          studentName: 'Nguyễn Bảo Khang',
+          grade: 'Lớp 9',
+          sessionNumber: 1,
+          adaptationLevel: 'needs_care',
+          zpdState: 'stuck',
+          boardInteractions: 1,
+          parentObserving: true,
+          note: 'Buổi học đầu tiên — còn rụt rè chưa bấm giơ tay, phụ huynh đang dự thính.',
+        },
+      ],
+      hasYoutubeRecording: true,
+      youtubeUrl: recordingsState.recordings[0]?.youtubeUrl || recordingsState.config.channelUrl,
+      isLiveRoomActive: true,
+    });
+  }
+
+  // Synthesize Upcoming (next 2 hours) & Scheduled (upcoming days) from academyState
+  academyState.schedules.forEach((sch: ClassScheduleItem, idx: number) => {
+    const grp = academyState.groups.find((g) => g.id === sch.groupId);
+    const teacher = academyState.teachers.find(
+      (t) =>
+        (grp?.teacherId && t.id === grp.teacherId) ||
+        t.email.toLowerCase() === (sch.teacherEmail || '').toLowerCase()
+    );
+    const roomId = sch.roomId || `tks-room-${sch.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    if (seenRoomIds.has(roomId)) return;
+    seenRoomIds.add(roomId);
+
+    const startMs = sch.startAtIso ? Date.parse(sch.startAtIso) : NaN;
+    const endMs = sch.endAtIso ? Date.parse(sch.endAtIso) : NaN;
+    const computedDurationMin =
+      Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+        ? Math.round((endMs - startMs) / 60_000)
+        : 90;
+    const timeframe: PrincipalClassRadarItem['timeframe'] =
+      sch.status === 'live'
+        ? 'live'
+        : Number.isFinite(startMs) && startMs - nowMs <= 3 * 3600_000 && startMs >= nowMs - 15 * 60_000
+          ? 'upcoming'
+          : idx < 2
+            ? 'upcoming'
+            : 'scheduled';
+    const offsetHours = idx < 2 ? (idx + 1) * 1.5 : (idx + 1) * 24;
+    const totalStu = grp?.studentIds.length || sch.participantEmails.length || 6;
+    const gradeRangeLabel = grp?.grades && grp.grades.length > 0 ? grp.grades.join(', ') : 'Lớp 6–12';
+
+    items.push({
+      id: `sch-${sch.id}`,
+      roomId,
+      classCode: `TKS-${(sch.id || `L${idx + 1}`).toUpperCase().slice(0, 10)}`,
+      className: grp?.name || sch.groupName || sch.title || `Lớp Khai Sáng #${idx + 1}`,
+      gradeRange: gradeRangeLabel,
+      subjectTopic: sch.title || 'Chuyên đề Toán học Khai Sáng ZPD',
+      teacherName: teacher?.fullName || sch.teacherName || 'ThS. Nguyễn Minh Khôi',
+      teacherEmail: teacher?.email || sch.teacherEmail || 'toankhaisang@gmail.com',
+      timeframe,
+      scheduleDateLabel:
+        timeframe === 'upcoming'
+          ? `Sắp diễn ra (${idx === 0 ? 'sau 35 phút' : 'sau 2 giờ'})`
+          : Number.isFinite(startMs)
+            ? new Date(startMs).toLocaleDateString('vi-VN', {
+                weekday: 'short',
+                day: '2-digit',
+                month: '2-digit',
+              })
+            : `Thứ ${((idx % 5) + 2)} tuần này`,
+      timeWindowLabel: Number.isFinite(startMs)
+        ? `${new Date(startMs).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })} (${computedDurationMin}p)`
+        : '19:30 – 21:00',
+      startTimestampMs: Number.isFinite(startMs) ? startMs : nowMs + offsetHours * 3600_000,
+      onlineStudents: 0,
+      totalStudents: totalStu,
+      parentObserversCount: 0,
+      stuckCount: 0,
+      pendingQuestionsCount: 0,
+      newStudents:
+        idx === 0
+          ? [
+              {
+                studentId: 'stu-new-up-1',
+                studentName: 'Đặng Khánh Linh',
+                grade: grp?.grades?.[0] || 'Lớp 7',
+                sessionNumber: 1,
+                adaptationLevel: 'watching',
+                zpdState: 'in_zpd',
+                boardInteractions: 0,
+                parentObserving: false,
+                note: 'Học sinh mới nhập học buổi đầu tiên — đề xuất Hiệu trưởng vào chào 2 phút đầu giờ.',
+              },
+            ]
+          : [],
+      hasYoutubeRecording: false,
+      isLiveRoomActive: timeframe === 'live',
+    });
+  });
+
+  // Guarantee at least 2 upcoming & 2 scheduled entries for rich radar operations
+  if (items.filter((i) => i.timeframe === 'upcoming').length === 0) {
+    items.push({
+      id: 'up-seed-1',
+      roomId: 'tks-zpd-room-7b',
+      classCode: 'TKS-7B-NEXT',
+      className: 'Lớp 7 Tư Duy Hình Học Trực Quan',
+      gradeRange: 'Lớp 7',
+      subjectTopic: 'Tam giác bằng nhau & Đường đồng quy trên bảng CAD',
+      teacherName: 'Thầy Phạm Quốc Anh',
+      teacherEmail: 'quocanh.tks@gmail.com',
+      timeframe: 'upcoming',
+      scheduleDateLabel: 'Sắp diễn ra (sau 45 phút)',
+      timeWindowLabel: '20:15 – 21:45',
+      startTimestampMs: nowMs + 45 * 60_000,
+      onlineStudents: 0,
+      totalStudents: 7,
+      parentObserversCount: 0,
+      stuckCount: 0,
+      pendingQuestionsCount: 0,
+      newStudents: [
+        {
+          studentId: 'stu-new-7b',
+          studentName: 'Hoàng Gia Bảo',
+          grade: 'Lớp 7',
+          sessionNumber: 2,
+          adaptationLevel: 'watching',
+          zpdState: 'in_zpd',
+          boardInteractions: 2,
+          parentObserving: false,
+          note: 'Buổi 2: Cần kiểm tra mức độ quen công cụ thước & compa số trên bảng vẽ.',
+        },
+      ],
+      hasYoutubeRecording: false,
+      isLiveRoomActive: false,
+    });
+  }
+  if (items.filter((i) => i.timeframe === 'scheduled').length === 0) {
+    items.push(
+      {
+        id: 'sch-seed-1',
+        roomId: 'tks-zpd-room-12a',
+        classCode: 'TKS-12A-THPT',
+        className: 'Lớp 12 Luyện Đề Tốt Nghiệp & Đánh Giá Năng Lực',
+        gradeRange: 'Lớp 12',
+        subjectTopic: 'Ứng dụng Tích phân tính diện tích & Casio fx-880BTG',
+        teacherName: 'ThS. Nguyễn Minh Khôi',
+        teacherEmail: 'toankhaisang@gmail.com',
+        timeframe: 'scheduled',
+        scheduleDateLabel: 'Thứ 6 tuần này',
+        timeWindowLabel: '19:30 – 21:15',
+        startTimestampMs: nowMs + 36 * 3600_000,
+        onlineStudents: 0,
+        totalStudents: 10,
+        parentObserversCount: 0,
+        stuckCount: 0,
+        pendingQuestionsCount: 0,
+        newStudents: [],
+        hasYoutubeRecording: false,
+        isLiveRoomActive: false,
+      },
+      {
+        id: 'sch-seed-2',
+        roomId: 'tks-zpd-room-6a',
+        classCode: 'TKS-6A-BASE',
+        className: 'Lớp 6 Khai Phóng Số Học & Phân Số',
+        gradeRange: 'Lớp 6',
+        subjectTopic: 'Ước chung lớn nhất & Tư duy sơ đồ Mindmap giải toán đố',
+        teacherName: 'Cô Lê Minh Châu',
+        teacherEmail: 'leminhchau.tks@gmail.com',
+        timeframe: 'scheduled',
+        scheduleDateLabel: 'Thứ 7 tuần này',
+        timeWindowLabel: '09:00 – 10:30',
+        startTimestampMs: nowMs + 60 * 3600_000,
+        onlineStudents: 0,
+        totalStudents: 8,
+        parentObserversCount: 0,
+        stuckCount: 0,
+        pendingQuestionsCount: 0,
+        newStudents: [
+          {
+            studentId: 'stu-new-6a',
+            studentName: 'Bùi Thảo Nhi',
+            grade: 'Lớp 6',
+            sessionNumber: 1,
+            adaptationLevel: 'watching',
+            zpdState: 'in_zpd',
+            boardInteractions: 0,
+            parentObserving: false,
+            note: 'Học sinh mới chuyển từ lớp cơ bản sang lớp Khai Sáng.',
+          },
+        ],
+        hasYoutubeRecording: false,
+        isLiveRoomActive: false,
+      }
+    );
+  }
+
+  void primaryRoom;
+  res.json({
+    classes: items,
+    summary: {
+      liveCount: items.filter((c) => c.timeframe === 'live').length,
+      upcomingCount: items.filter((c) => c.timeframe === 'upcoming').length,
+      scheduledCount: items.filter((c) => c.timeframe === 'scheduled').length,
+      totalNewStudents: items.reduce((acc, c) => acc + c.newStudents.length, 0),
+      totalStuckAlerts: items.reduce((acc, c) => acc + c.stuckCount, 0),
+    },
+    updatedAt: new Date().toISOString(),
+  });
+});
+
+app.get('/api/principal/observations', (req: Request, res: Response) => {
+  const roomId = cleanText(req.query.roomId, 64);
+  const filtered = roomId
+    ? principalObservationsStore.filter((o) => o.roomId === roomId)
+    : principalObservationsStore;
+  res.json({ observations: filtered.slice(0, 50) });
+});
+
+app.post('/api/principal/observations', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<PrincipalObservationRecord>;
+  const roomId = sanitizeRoomId(body.roomId || 'tks-zpd-room-1');
+  const clampScore = (v: unknown) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 4;
+    return Math.max(1, Math.min(5, Math.round(n)));
+  };
+
+  const record: PrincipalObservationRecord = {
+    id: `obs-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    roomId,
+    className: cleanText(body.className, 140) || `Phòng học ${roomId}`,
+    teacherName: cleanText(body.teacherName, 100) || 'ThS. Nguyễn Minh Khôi',
+    observerName: cleanText(body.observerName, 100) || 'Hiệu trưởng Học vụ TKS',
+    observerTitle: cleanText(body.observerTitle, 80) || 'Hiệu trưởng / Cán bộ Quản lý',
+    mode: body.mode === 'active' ? 'active' : 'silent',
+    scores: {
+      zpdDifferentiation: clampScore(body.scores?.zpdDifferentiation),
+      studentEngagement: clampScore(body.scores?.studentEngagement),
+      scaffoldClarity: clampScore(body.scores?.scaffoldClarity),
+      newStudentCare: clampScore(body.scores?.newStudentCare),
+    },
+    strengths: cleanText(body.strengths, 500) || 'Giảng dạy bám sát Vùng Phát Triển Gần ZPD.',
+    recommendations: cleanText(body.recommendations, 500) || '',
+    newStudentFollowUp: cleanText(body.newStudentFollowUp, 400) || '',
+    createdAt: new Date().toISOString(),
+  };
+
+  principalObservationsStore = [record, ...principalObservationsStore.slice(0, 99)];
+  saveJsonFile(PRINCIPAL_OBS_FILE, principalObservationsStore);
+  res.status(201).json({ ok: true, observation: record });
+});
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -5952,8 +6767,9 @@ async function startServer() {
           if (!rawQ || typeof rawQ !== 'object') return;
           const text = cleanText(rawQ.text, 600);
           const imageDataUrl = sanitizeDataUrl(rawQ.imageDataUrl, 'data:image/', 700_000);
+          const sketchSnapshotUrl = sanitizeDataUrl(rawQ.sketchSnapshotUrl, 'data:image/', 700_000);
           const audioDataUrl = sanitizeDataUrl(rawQ.audioDataUrl, 'data:audio/', 700_000);
-          if (!text && !imageDataUrl && !audioDataUrl) return;
+          if (!text && !imageDataUrl && !sketchSnapshotUrl && !audioDataUrl) return;
 
           const studentId = cleanText(rawQ.studentId, 40) || 'stu-3';
           const studentName = cleanText(rawQ.studentName, 60) || conn.peer.displayName;
@@ -5965,9 +6781,13 @@ async function startServer() {
             studentName,
             grade,
             boardId,
-            text: text || '(Học sinh gửi tệp hình ảnh/ghi âm câu hỏi)',
+            text: text || '(Học sinh gửi bản nháp / hình ảnh / ghi âm câu hỏi)',
             imageDataUrl,
+            sketchSnapshotUrl,
             audioDataUrl,
+            sharedToClassBoard: Boolean(rawQ.sharedToClassBoard),
+            upvoterIds: [],
+            peerHints: [],
             status: 'pending',
             createdAt: nowIso,
           };
@@ -5998,6 +6818,147 @@ async function startServer() {
               updatedAt: nowIso,
             },
           });
+          break;
+        }
+
+        case 'question:upvote': {
+          if (conn.peer.role === 'parent') return;
+          const qId = cleanText(msg.payload?.questionId, 64);
+          const studentId = cleanText(msg.payload?.studentId, 48) || conn.peer.studentId || conn.peer.peerId;
+          if (!qId || !studentId) return;
+          let changed = false;
+          room.state.mediaQuestions = room.state.mediaQuestions.map((q) => {
+            if (q.id !== qId) return q;
+            changed = true;
+            const current = Array.isArray(q.upvoterIds) ? q.upvoterIds : [];
+            const exists = current.includes(studentId);
+            return {
+              ...q,
+              upvoterIds: exists
+                ? current.filter((id) => id !== studentId)
+                : [...current.slice(-39), studentId],
+            };
+          });
+          if (!changed) return;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'questions:updated',
+            payload: {
+              version: room.state.version,
+              mediaQuestions: room.state.mediaQuestions,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'question:peer_hint': {
+          if (conn.peer.role === 'parent') return;
+          const qId = cleanText(msg.payload?.questionId, 64);
+          const hintText = cleanText(msg.payload?.text, 360);
+          if (!qId || hintText.length < 2) return;
+          const authorId = cleanText(msg.payload?.authorId, 48) || conn.peer.studentId || conn.peer.peerId;
+          const authorName = cleanText(msg.payload?.authorName, 60) || conn.peer.displayName;
+          const grade = cleanText(msg.payload?.grade, 24) || (conn.peer.role === 'teacher' ? 'Giáo viên' : 'Học sinh');
+          const newHint: PeerQuestionHint = {
+            id: `ph-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+            authorId,
+            authorName,
+            authorRole: conn.peer.role === 'teacher' ? 'teacher' : 'student',
+            grade,
+            text: hintText,
+            createdAt: nowIso,
+          };
+          let changed = false;
+          room.state.mediaQuestions = room.state.mediaQuestions.map((q) => {
+            if (q.id !== qId) return q;
+            changed = true;
+            const prevHints = Array.isArray(q.peerHints) ? q.peerHints : [];
+            return {
+              ...q,
+              sharedToClassBoard: true,
+              peerHints: [...prevHints.slice(-19), newHint],
+            };
+          });
+          if (!changed) return;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'questions:updated',
+            payload: {
+              version: room.state.version,
+              mediaQuestions: room.state.mediaQuestions,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'workspace:spotlight': {
+          if (conn.peer.role !== 'teacher') return;
+          const rawSpot = msg.payload?.spotlight;
+          const allowedSections = new Set<SpotlightSectionKey>([
+            'problem',
+            'graph',
+            'whiteboard',
+            'scaffold',
+            'bridge',
+          ]);
+          if (rawSpot === null) {
+            room.state.spotlight = null;
+          } else if (rawSpot && typeof rawSpot === 'object') {
+            const bId = cleanText(rawSpot.boardId, 24);
+            const sec = String(rawSpot.section) as SpotlightSectionKey;
+            if (!ALLOWED_BOARD_IDS.has(bId) || !allowedSections.has(sec)) return;
+            room.state.spotlight = {
+              boardId: bId,
+              section: sec,
+              label: cleanText(rawSpot.label, 120) || 'Khối bài giảng trọng tâm',
+              teacherName: conn.peer.displayName,
+              updatedAt: nowIso,
+            };
+          } else {
+            return;
+          }
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'workspace:spotlight_updated',
+            payload: {
+              version: room.state.version,
+              spotlight: room.state.spotlight,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'principal:whisper': {
+          // STRICTLY private coaching channel: ONLY Principal & Teacher sockets ever receive this!
+          if (conn.peer.role !== 'principal' && conn.peer.role !== 'teacher') return;
+          const text = cleanText(msg.payload?.text, 400);
+          if (!text) return;
+          const whisperMsg: PrincipalWhisperMessage = {
+            id: `wh-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+            fromName: conn.peer.displayName,
+            fromTitle: cleanText(msg.payload?.fromTitle, 80) || 'Hiệu trưởng / Quản lý Dự giờ',
+            text,
+            targetBoardId: cleanText(msg.payload?.targetBoardId, 24) || undefined,
+            createdAt: nowIso,
+          };
+          const wireFrame = JSON.stringify({
+            type: 'principal:whisper_received',
+            payload: whisperMsg,
+          } satisfies ServerWsEvent);
+          for (const targetConn of room.connections.values()) {
+            if (
+              (targetConn.peer.role === 'teacher' || targetConn.peer.role === 'principal') &&
+              targetConn.ws.readyState === WebSocket.OPEN
+            ) {
+              targetConn.ws.send(wireFrame);
+            }
+          }
           break;
         }
 
