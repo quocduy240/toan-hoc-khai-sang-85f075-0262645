@@ -4234,8 +4234,15 @@ function pruneStaleClassroomSessions(): void {
   const timeoutSec = Math.max(30, platformGovernanceState.securityPolicy.sessionHeartbeatTimeoutSec || 90);
   const cutoffMs = Date.now() - timeoutSec * 1000;
   for (const [id, sess] of activeClassroomSessions.entries()) {
+    if (sess.status === 'revoked') {
+      activeClassroomSessions.delete(id);
+      continue;
+    }
+    if (id.startsWith('seed-sess-')) {
+      continue;
+    }
     const lastMs = new Date(sess.lastHeartbeatAt).getTime();
-    if (sess.status === 'revoked' || Number.isNaN(lastMs) || lastMs < cutoffMs) {
+    if (Number.isNaN(lastMs) || lastMs < cutoffMs) {
       activeClassroomSessions.delete(id);
     }
   }
@@ -8623,6 +8630,1102 @@ app.patch('/api/erp/notifications/read', (req: Request, res: Response) => {
     ok: true,
     unreadNotificationsCount: erpStateStore.notifications.filter((n) => !n.read).length,
     notifications: erpStateStore.notifications,
+  });
+});
+
+// ============================================================================
+// SECTION 25: MASTER FULL-PROJECT STANDARDIZED MOCKDATA SEED (FRONTEND + BACKEND)
+// ============================================================================
+function seedActiveClassroomSessionsAndAlerts() {
+  const now = Date.now();
+  const isoAgo = (mins: number) => new Date(now - mins * 60_000).toISOString();
+  activeClassroomSessions.clear();
+  const seededSessions: ActiveClassroomSessionRecord[] = [
+    {
+      sessionId: 'seed-sess-teacher-1',
+      roomId: 'tks-zpd-room-1',
+      role: 'teacher',
+      accountEmail: 'thaykhoi.tks@gmail.com',
+      displayName: 'ThS. Nguyễn Minh Khôi',
+      deviceFingerprint: 'fp-teacher-macbook-pro-01',
+      deviceSummary: 'macOS · Chrome 131 (Bảng giảng chính)',
+      maskedIp: '113.161.*.*',
+      locationHint: 'TP.HCM · Cơ sở Phú Nhuận',
+      status: 'active',
+      joinedAt: isoAgo(38),
+      lastHeartbeatAt: isoAgo(0),
+    },
+    {
+      sessionId: 'seed-sess-stu-1',
+      roomId: 'tks-zpd-room-1',
+      role: 'student',
+      accountEmail: 'minhan.lop8@gmail.com',
+      displayName: 'Nguyễn Minh An (Lớp 8)',
+      deviceFingerprint: 'fp-stu-minhan-win11',
+      deviceSummary: 'Windows 11 · Edge 130',
+      maskedIp: '171.244.*.*',
+      locationHint: 'TP.HCM · Quận 3',
+      status: 'active',
+      joinedAt: isoAgo(35),
+      lastHeartbeatAt: isoAgo(0),
+    },
+    {
+      sessionId: 'seed-sess-stu-2',
+      roomId: 'tks-zpd-room-1',
+      role: 'student',
+      accountEmail: 'minhquan.lop8@gmail.com',
+      displayName: 'Trần Minh Quân (Lớp 8 · HS mới buổi 2)',
+      deviceFingerprint: 'fp-stu-minhquan-ipad',
+      deviceSummary: 'iPadOS 18 · Safari',
+      maskedIp: '42.118.*.*',
+      locationHint: 'TP.HCM · Bình Thạnh',
+      status: 'active',
+      joinedAt: isoAgo(32),
+      lastHeartbeatAt: isoAgo(0),
+    },
+    {
+      sessionId: 'seed-sess-parent-1a',
+      roomId: 'tks-zpd-room-1',
+      role: 'parent',
+      accountEmail: 'phuhuynh.minhan@gmail.com',
+      displayName: 'Chị Nguyễn Thanh Hà (Mẹ)',
+      targetStudentEmail: 'minhan.lop8@gmail.com',
+      targetStudentName: 'Nguyễn Minh An',
+      parentSlot: 1,
+      parentRelationshipLabel: 'Mẹ học sinh',
+      deviceFingerprint: 'fp-par-thanhha-iphone',
+      deviceSummary: 'iOS 18 · Safari Mobile',
+      maskedIp: '171.244.*.*',
+      locationHint: 'TP.HCM · Quận 3 (Quan sát Slot 1/2)',
+      status: 'active',
+      joinedAt: isoAgo(28),
+      lastHeartbeatAt: isoAgo(0),
+    },
+    {
+      sessionId: 'seed-sess-parent-1b',
+      roomId: 'tks-zpd-room-1',
+      role: 'parent',
+      accountEmail: 'bo.minhan@gmail.com',
+      displayName: 'Anh Nguyễn Văn Hùng (Bố)',
+      targetStudentEmail: 'minhan.lop8@gmail.com',
+      targetStudentName: 'Nguyễn Minh An',
+      parentSlot: 2,
+      parentRelationshipLabel: 'Bố học sinh',
+      deviceFingerprint: 'fp-par-vanhung-android',
+      deviceSummary: 'Android 15 · Chrome Mobile',
+      maskedIp: '115.79.*.*',
+      locationHint: 'TP.HCM · Quận 1 (Quan sát Slot 2/2)',
+      status: 'active',
+      joinedAt: isoAgo(19),
+      lastHeartbeatAt: isoAgo(0),
+    },
+  ];
+  for (const s of seededSessions) {
+    activeClassroomSessions.set(s.sessionId, s);
+  }
+
+  classroomSecurityAlerts = [
+    {
+      id: 'sec-alert-seed-1',
+      roomId: 'tks-zpd-room-1',
+      type: 'student_duplicate_login',
+      severity: 'high',
+      accountEmail: 'minhquan.lop8@gmail.com',
+      displayName: 'Trần Minh Quân',
+      existingMaskedIp: '42.118.*.*',
+      existingDeviceSummary: 'iPadOS 18 · Safari (Bình Thạnh)',
+      incomingMaskedIp: '14.161.*.*',
+      incomingDeviceSummary: 'Windows 10 · Chrome 129 (Thiết bị lạ khác IP)',
+      incomingDeviceFingerprint: 'fp-suspicious-share-992',
+      actionTaken: 'Chặn phiên đăng nhập thứ 2 (giữ nguyên phiên học chính đang diễn ra)',
+      messageVi:
+        'Phát hiện tài khoản học sinh minhquan.lop8@gmail.com đăng nhập đồng thời từ dải IP khác (14.161.*.*). Hệ thống đã tự động chặn chia sẻ tài khoản và ghi nhật ký để Admin kiểm tra.',
+      resolved: false,
+      createdAt: isoAgo(11),
+    },
+    {
+      id: 'sec-alert-seed-2',
+      roomId: 'tks-zpd-room-1',
+      type: 'parent_limit_exceeded',
+      severity: 'medium',
+      accountEmail: 'co.minhan.khach@gmail.com',
+      targetStudentEmail: 'minhan.lop8@gmail.com',
+      displayName: 'Thiết bị phụ huynh thứ 3',
+      existingMaskedIp: '171.244.*.* / 115.79.*.*',
+      existingDeviceSummary: 'Đã đủ 2 slot quan sát (Mẹ + Bố)',
+      incomingMaskedIp: '27.74.*.*',
+      incomingDeviceSummary: 'Android · Chrome',
+      incomingDeviceFingerprint: 'fp-parent-slot3-denied',
+      actionTaken: 'Từ chối vào lớp vì đã đạt giới hạn tối đa 2 phụ huynh/học sinh',
+      messageVi:
+        'Tài khoản thứ 3 yêu cầu dự giờ cùng em Nguyễn Minh An trong khi Bố và Mẹ đang quan sát đủ 2/2 slot. Đã liên hệ phụ huynh xác nhận hợp lệ.',
+      resolved: true,
+      resolvedBy: 'Admin Điều Hành TKS',
+      createdAt: isoAgo(16),
+    },
+  ];
+}
+
+function getMasterSeedSummary() {
+  const erpTax = computeErpTaxReport(erpStateStore, erpStateStore.taxConfig.defaultRegime, 'all');
+  return {
+    seededAt: new Date().toISOString(),
+    frontend: {
+      cmsCourses: cmsState.courses.length,
+      cmsFaculty: (cmsState.faculty || []).length,
+      cmsArticles: cmsState.articles.length,
+      cmsFaqs: cmsState.faqs.length,
+      bookings: bookingStore.length,
+      libraryResources: libraryState.resources.length,
+      libraryFolders: libraryState.folders.length,
+      recordings: recordingsState.recordings.length,
+      explanationThreads: explanationThreadsState.length,
+      moetTemplates: moetTemplatesStore.length,
+      onlineAssignments: onlineAssignmentsStore.length,
+      onlineSubmissions: onlineSubmissionsStore.length,
+      calculatorSkus: calcSkusStore.length,
+      calculatorVouchers: calcVouchersStore.length,
+    },
+    classroomAndRoles: {
+      teachers: academyState.teachers.length,
+      students: academyState.students.length,
+      parents: (academyState.parents || []).length,
+      studyGroups: academyState.groups.length,
+      schedules: academyState.schedules.length,
+      activeSessions: activeClassroomSessions.size,
+      securityAlerts: classroomSecurityAlerts.length,
+      teacherSavedLayouts: Object.keys(teacherLayoutsStore).length,
+      parentNotificationPrefs: Object.keys(parentNotificationStore).length,
+      principalObservations: principalObservationsStore.length,
+    },
+    backendErpAndGovernance: {
+      erpCatalogProducts: erpStateStore.catalog.length,
+      erpPosOrders: erpStateStore.orders.length,
+      erpCashbookEntries: erpStateStore.cashbook.length,
+      erpMarketingCampaigns: erpStateStore.campaigns.length,
+      erpAffiliates: erpStateStore.affiliates.length,
+      erpTeacherLessonPlans: erpStateStore.teacherLessonPlans.length,
+      erpTeacherWorkLogs: erpStateStore.teacherWorkLogs.length,
+      erpNotifications: erpStateStore.notifications.length,
+      erpGrossRevenueVnd: erpTax.grossSalesVnd,
+      erpNetProfitBeforeTaxVnd: erpTax.netProfitBeforeTaxVnd,
+      aiAgentPlans: aiAgentPlansStore.length,
+      teacherAgentLicenses: Object.keys(teacherAgentLicensesStore).length,
+      calculatorOrders: calcOrdersStore.length,
+      upgradeProposals: upgradeProposalsStore.length,
+      referralVisits: referralStore.length,
+    },
+  };
+}
+
+function seedAllProjectMockdata() {
+  const now = Date.now();
+  const isoDaysAgo = (d: number) => new Date(now - d * 86400_000).toISOString();
+  const isoHoursAgo = (h: number) => new Date(now - h * 3600_000).toISOString();
+
+  // 1. Public CMS & Parent Booking Leads
+  cmsState = createDefaultCms();
+  bookingStore.length = 0;
+  bookingStore.push(
+    {
+      ticketCode: 'KS-2026-1042',
+      fullName: 'Chị Nguyễn Thanh Hà',
+      phoneMasked: '090****456',
+      grade: 'Lớp 8',
+      packageId: 'secondary-mastery',
+      scheduleSlot: 'Tối 19:00 – 21:00 (Linh hoạt qua Zoom / Tại lớp)',
+      createdAt: isoDaysAgo(5),
+    },
+    {
+      ticketCode: 'KS-2026-1049',
+      fullName: 'Anh Trần Quốc Việt',
+      phoneMasked: '091****834',
+      grade: 'Lớp 9',
+      packageId: 'secondary-mastery',
+      scheduleSlot: 'Tối 19:00 – 21:00 (Ôn thi vào 10 GDPT 2018)',
+      createdAt: isoDaysAgo(4),
+    },
+    {
+      ticketCode: 'KS-2026-1055',
+      fullName: 'Chị Lê Mỹ Linh',
+      phoneMasked: '098****412',
+      grade: 'Lớp 12',
+      packageId: 'highschool-calculus',
+      scheduleSlot: 'Sáng 08:30 – 11:00 (Thứ 7 / CN)',
+      createdAt: isoDaysAgo(3),
+    },
+    {
+      ticketCode: 'KS-2026-1061',
+      fullName: 'Anh Phạm Văn Đức',
+      phoneMasked: '035****907',
+      grade: 'Lớp 5',
+      packageId: 'foundation-number',
+      scheduleSlot: 'Chiều 15:00 – 17:30 (Trong tuần)',
+      createdAt: isoDaysAgo(2),
+    },
+    {
+      ticketCode: 'KS-2026-1068',
+      fullName: 'Chị Đặng Thu Trang',
+      phoneMasked: '093****219',
+      grade: 'Lớp 10',
+      packageId: 'highschool-calculus',
+      scheduleSlot: 'Tối 19:30 – 21:15 (Thứ 3 / Thứ 6)',
+      createdAt: isoHoursAgo(9),
+    },
+    {
+      ticketCode: 'KS-2026-1074',
+      fullName: 'Anh Hoàng Minh Tuấn',
+      phoneMasked: '097****651',
+      grade: 'Lớp 11',
+      packageId: 'highschool-calculus',
+      scheduleSlot: 'Chiều 14:30 – 16:30 (Chủ nhật)',
+      createdAt: isoHoursAgo(3),
+    }
+  );
+
+  // 2. Academy, Library, Recordings & AI Explanations
+  academyState = createInitialAcademySnapshot();
+  libraryState = createInitialLibrarySnapshot();
+  recordingsState = createInitialRecordingsSnapshot();
+  explanationThreadsState = createInitialExplanationThreads();
+
+  // 3. Platform Governance, Active Sessions (with 2-Parent Observer Demo) & Anti-Sharing Alerts
+  platformGovernanceState = createInitialPlatformGovernanceConfig();
+  seedActiveClassroomSessionsAndAlerts();
+
+  // 4. SuperAdmin Upgrade Proposals (.md) & Social Referrals
+  upgradeProposalsStore = createSeedUpgradeProposals();
+  saveUpgradeProposals(upgradeProposalsStore);
+
+  referralStore = [
+    {
+      id: 'ref-seed-1',
+      refCode: 'TKS-KHOI2026',
+      referrerName: 'ThS. Nguyễn Minh Khôi',
+      sourceChannel: 'social_card',
+      landingPath: '/?ref=TKS-KHOI2026#zpd',
+      createdAt: isoDaysAgo(6),
+    },
+    {
+      id: 'ref-seed-2',
+      refCode: 'TKS-PH-MINHAN',
+      referrerName: 'Chị Nguyễn Thanh Hà (PH Lớp 8)',
+      sourceChannel: 'weekend_honor',
+      landingPath: '/?ref=TKS-PH-MINHAN#library',
+      createdAt: isoDaysAgo(4),
+    },
+    {
+      id: 'ref-seed-3',
+      refCode: 'TKS-COHA-9A',
+      referrerName: 'Cô Phạm Thu Hà',
+      sourceChannel: 'resource_link',
+      landingPath: '/?ref=TKS-COHA-9A#library',
+      createdAt: isoDaysAgo(3),
+    },
+    {
+      id: 'ref-seed-4',
+      refCode: 'TKS-MINHQUAN',
+      referrerName: 'Trần Minh Quân (HS Tiêu Biểu)',
+      sourceChannel: 'a4_qr_code',
+      landingPath: '/?ref=TKS-MINHQUAN&store=1',
+      createdAt: isoDaysAgo(2),
+    },
+    {
+      id: 'ref-seed-5',
+      refCode: 'TKS-PH-MINHAN',
+      referrerName: 'Chị Nguyễn Thanh Hà (PH Lớp 8)',
+      sourceChannel: 'social_card',
+      landingPath: '/?ref=TKS-PH-MINHAN&code=FLASH20',
+      createdAt: isoHoursAgo(14),
+    },
+    {
+      id: 'ref-seed-6',
+      refCode: 'TKS-KHOI2026',
+      referrerName: 'ThS. Nguyễn Minh Khôi',
+      sourceChannel: 'resource_link',
+      landingPath: '/?ref=TKS-KHOI2026&store=1&code=THAYKHOI10',
+      createdAt: isoHoursAgo(4),
+    },
+  ];
+  saveReferrals(referralStore);
+
+  // 5. Personalized Teacher Layouts, Parent Notification Channels & Principal Observations
+  teacherLayoutsStore = {
+    'thaykhoi.tks@gmail.com': {
+      ...DEFAULT_TEACHER_WORKSPACE_LAYOUT,
+      teacherKey: 'thaykhoi.tks@gmail.com',
+      preset: 'grid_4_zpd',
+      orderMode: 'boardFirst',
+      componentZooms: {
+        ...DEFAULT_TEACHER_WORKSPACE_LAYOUT.componentZooms,
+        board: 110,
+        graph: 115,
+        prompt: 105,
+      },
+      updatedAt: isoHoursAgo(6),
+    },
+    'phamthuha.tks@gmail.com': {
+      ...DEFAULT_TEACHER_WORKSPACE_LAYOUT,
+      teacherKey: 'phamthuha.tks@gmail.com',
+      preset: 'focus_single',
+      orderMode: 'graphFirst',
+      componentZooms: {
+        ...DEFAULT_TEACHER_WORKSPACE_LAYOUT.componentZooms,
+        board: 120,
+        graph: 125,
+        prompt: 100,
+      },
+      updatedAt: isoDaysAgo(1),
+    },
+  };
+  saveJsonFile(TEACHER_LAYOUTS_FILE, teacherLayoutsStore);
+
+  parentNotificationStore = {
+    'stu-1': {
+      studentId: 'stu-1',
+      studentName: 'Nguyễn Minh An',
+      parentName: 'Chị Nguyễn Thanh Hà',
+      zaloPhone: '0908123456',
+      email: 'phuhuynh.minhan@gmail.com',
+      receiveSessionReport: true,
+      receiveTranscript: true,
+      receiveUrgentZpdAlert: true,
+      frequency: 'every_session',
+      isRegistered: true,
+      updatedAt: isoDaysAgo(2),
+    },
+    'stu-2': {
+      studentId: 'stu-2',
+      studentName: 'Trần Minh Quân',
+      parentName: 'Anh Trần Quốc Việt',
+      zaloPhone: '',
+      email: '',
+      receiveSessionReport: true,
+      receiveTranscript: true,
+      receiveUrgentZpdAlert: true,
+      frequency: 'every_session',
+      isRegistered: false,
+      updatedAt: isoDaysAgo(1),
+    },
+    'stu-3': {
+      studentId: 'stu-3',
+      studentName: 'Lê Gia Hân',
+      parentName: 'Chị Lê Mỹ Linh',
+      zaloPhone: '0912889900',
+      email: 'phuhuynh.giahan@gmail.com',
+      receiveSessionReport: true,
+      receiveTranscript: true,
+      receiveUrgentZpdAlert: false,
+      frequency: 'weekly_digest',
+      isRegistered: true,
+      updatedAt: isoHoursAgo(12),
+    },
+  };
+  saveJsonFile(PARENT_NOTIF_FILE, parentNotificationStore);
+
+  principalObservationsStore = [
+    {
+      id: 'obs-seed-1',
+      roomId: 'tks-zpd-room-1',
+      className: 'Lớp Liên Thông Khai Sáng 5–11 (Nhóm ZPD A)',
+      teacherName: 'ThS. Nguyễn Minh Khôi',
+      observerName: 'TS. Trần Quang Minh',
+      observerTitle: 'Hiệu trưởng Học vụ TKS',
+      mode: 'silent',
+      scores: {
+        zpdDifferentiation: 5,
+        studentEngagement: 5,
+        scaffoldClarity: 5,
+        newStudentCare: 4,
+      },
+      strengths:
+        'Thầy phân luồng tốt 3 vùng ZPD và dùng Bảng Cầu nối rất mượt khi Lớp 8 gặp nút thắt Δy/Δx.',
+      recommendations:
+        'Dành thêm 2 phút gọi em Trần Minh Quân (Buổi 2) diễn đạt lại bằng lời riêng để củng cố tự tin.',
+      newStudentFollowUp:
+        'Gửi tin Zalo động viên phụ huynh em Minh Quân sau buổi học về tiến bộ rõ rệt ở đồ thị.',
+      createdAt: isoHoursAgo(2),
+    },
+    {
+      id: 'obs-seed-2',
+      roomId: 'tks-vao10-9a',
+      className: 'Lớp Luyện Thi Vào 10 Chuyên Đề Hình Học (9A)',
+      teacherName: 'Cô Phạm Thu Hà',
+      observerName: 'TS. Trần Quang Minh',
+      observerTitle: 'Hiệu trưởng Học vụ TKS',
+      mode: 'active',
+      scores: {
+        zpdDifferentiation: 5,
+        studentEngagement: 4,
+        scaffoldClarity: 5,
+        newStudentCare: 5,
+      },
+      strengths:
+        'Phân tích ngược hình học tứ giác nội tiếp sắc nét, kết hợp phóng to đồ thị giúp 100% HS nhìn rõ góc chắn cung.',
+      recommendations:
+        'Tăng thêm 1 câu bài toán thực tế áp dụng định lý Talet theo cấu trúc mới GDPT 2018.',
+      newStudentFollowUp:
+        'Em Đỗ Khánh Linh (HS mới tuần 1) đã xung phong giải câu 2b chính xác, tiếp tục duy trì nhóm kèm ZPD.',
+      createdAt: isoDaysAgo(1),
+    },
+    {
+      id: 'obs-seed-3',
+      roomId: 'tks-thpt-12a',
+      className: 'Lớp Giải Tích & Đề Minh Họa THPT 2026 (12A)',
+      teacherName: 'ThS. Lê Hoàng Nam',
+      observerName: 'PGS.TS. Nguyễn Văn Hòa',
+      observerTitle: 'Cố vấn Chuyên môn Cấp cao',
+      mode: 'silent',
+      scores: {
+        zpdDifferentiation: 4,
+        studentEngagement: 5,
+        scaffoldClarity: 5,
+        newStudentCare: 4,
+      },
+      strengths:
+        'Tận dụng máy tính Casio fx-880BTG kiểm chứng nhanh bảng biến thiên và tối ưu hóa chi phí thực tế rất thuyết phục.',
+      recommendations:
+        'Lưu lại preset bố cục Giảng đề + Biểu đồ để tối ưu màn hình khi chữa Phần III Trả lời ngắn.',
+      newStudentFollowUp:
+        'Kiểm tra lại tốc độ bấm máy của 2 học sinh mới chuyển vào lớp ở buổi luyện đề Chủ nhật.',
+      createdAt: isoDaysAgo(3),
+    },
+  ];
+  saveJsonFile(PRINCIPAL_OBS_FILE, principalObservationsStore);
+
+  // 6. Exam Studio, MOET Templates, AI Agent Licenses & Online Assignments/Submissions
+  moetTemplatesStore = [...DEFAULT_MOET_EXAM_TEMPLATES];
+  saveJsonFile(MOET_TEMPLATES_FILE, moetTemplatesStore);
+
+  aiAgentPlansStore = [...DEFAULT_AI_AGENT_PLANS];
+  saveJsonFile(AI_PLANS_FILE, aiAgentPlansStore);
+
+  teacherAgentLicensesStore = {
+    'thaykhoi.tks@gmail.com': {
+      teacherEmail: 'thaykhoi.tks@gmail.com',
+      teacherName: 'ThS. Nguyễn Minh Khôi',
+      planId: 'teacher_pro_annual',
+      status: 'active',
+      quotaMonthly: 100,
+      quotaUsedThisMonth: 14,
+      personaPrompt:
+        'Ưu tiên phương pháp Khai Sáng Vygotsky ZPD, diễn giải bản chất hình học – đại số rõ ràng, luôn gắn bối cảnh thực tiễn Việt Nam và thang điểm chi tiết.',
+      preferredCircularCode: 'MOET-THPT-2025',
+      activatedAt: isoDaysAgo(20),
+      expiresAt: new Date(now + 345 * 86400_000).toISOString(),
+      updatedAt: isoHoursAgo(4),
+    },
+    'phamthuha.tks@gmail.com': {
+      teacherEmail: 'phamthuha.tks@gmail.com',
+      teacherName: 'Cô Phạm Thu Hà',
+      planId: 'free_basic',
+      status: 'pending_approval',
+      quotaMonthly: 5,
+      quotaUsedThisMonth: 4,
+      personaPrompt: 'Chuyên đề Hình học không gian & ôn thi vào 10 có sơ đồ phân tích ngược.',
+      preferredCircularCode: 'MOET-VAO10-2025',
+      requestedPlanId: 'teacher_pro_monthly',
+      requestedNote: 'Đăng ký gói Tháng để soạn bộ đề thi thử vào 10 cho nhóm 9A.',
+      activatedAt: isoDaysAgo(10),
+      expiresAt: new Date(now + 20 * 86400_000).toISOString(),
+      updatedAt: isoHoursAgo(3),
+    },
+    'lehoangnam.tks@gmail.com': {
+      teacherEmail: 'lehoangnam.tks@gmail.com',
+      teacherName: 'ThS. Lê Hoàng Nam',
+      planId: 'teacher_pro_monthly',
+      status: 'active',
+      quotaMonthly: 60,
+      quotaUsedThisMonth: 22,
+      personaPrompt:
+        'Tập trung chuẩn cấu trúc 3 phần THPT 2026 (Trắc nghiệm 4 lựa chọn, Đúng/Sai 4 ý, Trả lời ngắn thực tiễn).',
+      preferredCircularCode: 'MOET-THPT-2025',
+      activatedAt: isoDaysAgo(12),
+      expiresAt: new Date(now + 18 * 86400_000).toISOString(),
+      updatedAt: isoHoursAgo(8),
+    },
+    'tranminhthu.tks@gmail.com': {
+      teacherEmail: 'tranminhthu.tks@gmail.com',
+      teacherName: 'Cô Trần Minh Thư',
+      planId: 'free_basic',
+      status: 'active',
+      quotaMonthly: 5,
+      quotaUsedThisMonth: 2,
+      personaPrompt: 'Toán Tư duy Tiểu học & Lớp 6 trực quan sinh động, ngôn ngữ khích lệ nhẹ nhàng.',
+      preferredCircularCode: 'MOET-THCS-2025',
+      activatedAt: isoDaysAgo(7),
+      expiresAt: new Date(now + 23 * 86400_000).toISOString(),
+      updatedAt: isoDaysAgo(1),
+    },
+  };
+  saveJsonFile(AI_LICENSES_FILE, teacherAgentLicensesStore);
+
+  onlineAssignmentsStore = [
+    {
+      id: 'assign-seed-1',
+      resourceId: 'lib-center-exam-01',
+      title: 'Đề Chẩn Đoán ZPD: Phương Trình & Hàm Số (Lớp 8 · AI chấm + Thầy duyệt)',
+      grade: 'Lớp 8',
+      groupName: 'Nhóm Đa Cấp ZPD Tối Thứ 5 (Lớp 8)',
+      teacherEmail: 'thaykhoi.tks@gmail.com',
+      teacherName: 'ThS. Nguyễn Minh Khôi',
+      durationMinutes: 45,
+      dueDateLabel: '21:00 Chủ nhật tuần này',
+      gradingMode: 'ai_then_teacher_approve',
+      questions: [
+        {
+          id: 'q1',
+          label: 'Câu 1 (2,5đ)',
+          promptText: 'Giải phương trình bậc nhất: 3x - 9 = 0 và nêu ý nghĩa hình học của nghiệm.',
+          latex: '3x - 9 = 0',
+          maxPoints: 2.5,
+          questionType: 'short_answer',
+          expectedAnswer: 'x = 3; là hoành độ giao điểm của đường thẳng y = 3x - 9 với trục hoành Ox.',
+          topicTag: 'Phương trình bậc nhất',
+        },
+        {
+          id: 'q2',
+          label: 'Câu 2 (3,5đ)',
+          promptText:
+            'Một bể đang có 120 lít nước, mở vòi chảy thêm 15 lít/phút. Lập công thức V(t) và tìm t để bể đạt 345 lít.',
+          latex: 'V(t) = 15t + 120',
+          maxPoints: 3.5,
+          questionType: 'essay',
+          expectedAnswer: 'V(t) = 15t + 120; giải 15t + 120 = 345 suy ra t = 15 phút.',
+          topicTag: 'Mô hình hóa hàm số bậc nhất',
+        },
+        {
+          id: 'q3',
+          label: 'Câu 3 (4,0đ)',
+          promptText:
+            'Tìm tham số m để hai đường thẳng y = (m - 1)x + 3 và y = 2x - 1 cắt nhau tại điểm có hoành độ dương.',
+          latex: 'x_0 = \\frac{-4}{m - 3} > 0',
+          maxPoints: 4.0,
+          questionType: 'essay',
+          expectedAnswer:
+            'Điều kiện cắt nhau m != 3. Phương trình hoành độ giao điểm (m - 3)x = -4 => x = -4/(m - 3) > 0 => m < 3.',
+          topicTag: 'Tham số & Tương giao đường thẳng',
+        },
+      ],
+      createdAt: isoDaysAgo(2),
+    },
+    {
+      id: 'assign-seed-2',
+      resourceId: 'lib-center-exam-02',
+      title: 'Đề Thi Thử Vào 10 Chuẩn GDPT 2018 — Đợt 1 (90 phút)',
+      grade: 'Lớp 9',
+      groupName: 'Nhóm Luyện Thi Vào 10 Chuyên Đề (9A)',
+      teacherEmail: 'phamthuha.tks@gmail.com',
+      teacherName: 'Cô Phạm Thu Hà',
+      durationMinutes: 90,
+      dueDateLabel: '20:30 Thứ 7 tuần này',
+      gradingMode: 'ai_then_teacher_approve',
+      questions: [
+        {
+          id: 'v10-q1',
+          label: 'Câu 1 (3,0đ)',
+          promptText: 'Cho phương trình x^2 - 5x + 6 = 0. Không giải phương trình, tính A = x1^2 + x2^2 theo định lý Vi-ét.',
+          latex: 'x^2 - 5x + 6 = 0,\\; A = x_1^2 + x_2^2',
+          maxPoints: 3.0,
+          questionType: 'short_answer',
+          expectedAnswer: 'x1 + x2 = 5, x1*x2 = 6 => A = (x1 + x2)^2 - 2*x1*x2 = 25 - 12 = 13.',
+          topicTag: 'Định lý Vi-ét bậc hai',
+        },
+        {
+          id: 'v10-q2',
+          label: 'Câu 2 (3,5đ)',
+          promptText: 'Một cửa hàng giảm 15% giá máy tính Casio fx-580VN X và giảm thêm 50.000đ cho HS giỏi nên còn 540.750đ. Tìm giá niêm yết ban đầu.',
+          latex: '0.85P - 50000 = 540750',
+          maxPoints: 3.5,
+          questionType: 'essay',
+          expectedAnswer: '0.85P = 590.750 => P = 695.000 VNĐ.',
+          topicTag: 'Toán thực tế phần trăm',
+        },
+        {
+          id: 'v10-q3',
+          label: 'Câu 3 (3,5đ)',
+          promptText: 'Từ điểm M ngoài đường tròn (O), kẻ hai tiếp tuyến MA, MB. Chứng minh OM vuông góc AB tại trung điểm H.',
+          latex: 'OM \\perp AB',
+          maxPoints: 3.5,
+          questionType: 'essay',
+          expectedAnswer: 'MA = MB (tính chất hai tiếp tuyến cắt nhau) và OA = OB = R => OM là đường trung trực của AB => OM ⊥ AB tại trung điểm H.',
+          topicTag: 'Hình học đường tròn & Tiếp tuyến',
+        },
+      ],
+      createdAt: isoDaysAgo(1),
+    },
+    {
+      id: 'assign-seed-3',
+      resourceId: 'lib-center-exam-03',
+      title: 'Đề Minh Họa THPT 2026 Chuẩn Cấu Trúc 3 Phần Bộ GD&ĐT (Lớp 12)',
+      grade: 'Lớp 12',
+      groupName: 'Lớp Giải Tích & Luyện Đề 12A',
+      teacherEmail: 'lehoangnam.tks@gmail.com',
+      teacherName: 'ThS. Lê Hoàng Nam',
+      durationMinutes: 90,
+      dueDateLabel: '21:30 Thứ 4 tuần tới',
+      gradingMode: 'ai_then_teacher_approve',
+      questions: [
+        {
+          id: 'thpt-q1',
+          label: 'Phần I · Câu 1 (3,0đ)',
+          promptText: 'Tìm khoảng đồng biến của hàm số y = x^3 - 3x + 2.',
+          latex: 'y = x^3 - 3x + 2',
+          maxPoints: 3.0,
+          questionType: 'short_answer',
+          expectedAnswer: "y' = 3x^2 - 3 > 0 <=> x in (-inf; -1) U (1; +inf).",
+          topicTag: 'Ứng dụng đạo hàm khảo sát hàm số',
+        },
+        {
+          id: 'thpt-q2',
+          label: 'Phần II · Đúng/Sai (3,5đ)',
+          promptText: 'Xét đồ thị f(x) = (2x - 1)/(x + 1). Xác định tiệm cận đứng, tiệm cận ngang và tính đơn điệu trên từng khoảng xác định.',
+          latex: 'f(x) = \\frac{2x - 1}{x + 1}',
+          maxPoints: 3.5,
+          questionType: 'true_false',
+          expectedAnswer: 'TCĐ x = -1, TCN y = 2; f\'(x) = 3/(x+1)^2 > 0 nên hàm đồng biến trên (-inf;-1) và (-1;+inf).',
+          topicTag: 'Đồ thị phân thức & Tiệm cận',
+        },
+        {
+          id: 'thpt-q3',
+          label: 'Phần III · Trả lời ngắn (3,5đ)',
+          promptText: 'Một hộp không nắp đáy vuông thể tích 32 dm^3. Tìm cạnh đáy x (dm) để diện tích vật liệu làm hộp nhỏ nhất.',
+          latex: 'S(x) = x^2 + \\frac{128}{x}',
+          maxPoints: 3.5,
+          questionType: 'short_answer',
+          expectedAnswer: 'S\'(x) = 2x - 128/x^2 = 0 <=> x^3 = 64 <=> x = 4 dm.',
+          topicTag: 'Bài toán tối ưu thực tiễn (Phần III THPT 2026)',
+        },
+      ],
+      createdAt: isoHoursAgo(15),
+    },
+  ];
+  saveJsonFile(ONLINE_ASSIGNMENTS_FILE, onlineAssignmentsStore);
+
+  onlineSubmissionsStore = [
+    {
+      id: 'sub-seed-1',
+      assignmentId: 'assign-seed-1',
+      studentName: 'Trần Minh Quân',
+      studentEmail: 'minhquan.lop8@gmail.com',
+      grade: 'Lớp 8',
+      submittedAt: isoHoursAgo(2),
+      answers: {
+        q1: '3x = 9 => x = 3. Đây là điểm cắt trục Ox tại (3;0).',
+        q2: 'V(t) = 15t + 120. Khi V = 345 => 15t = 225 => t = 15 phút.',
+        q3: 'Em giải (m-1)x + 3 = 2x - 1 => (m-3)x = -4 => x = -4/(m-3) > 0 => m - 3 > 0 => m > 3.',
+      },
+      status: 'ai_graded',
+      aiSuggestedScore: 7.5,
+      finalApprovedScore: 7.5,
+      maxScore: 10,
+      details: [
+        {
+          questionId: 'q1',
+          studentAnswer: '3x = 9 => x = 3. Đây là điểm cắt trục Ox tại (3;0).',
+          isCorrect: true,
+          awardedPoints: 2.5,
+          maxPoints: 2.5,
+          aiExplanation: 'Chính xác tuyệt đối cả phép giải đại số và ý nghĩa hình học giao trục Ox.',
+          knowledgeGapTag: 'Vững nền tảng',
+        },
+        {
+          questionId: 'q2',
+          studentAnswer: 'V(t) = 15t + 120. Khi V = 345 => 15t = 225 => t = 15 phút.',
+          isCorrect: true,
+          awardedPoints: 3.5,
+          maxPoints: 3.5,
+          aiExplanation: 'Lập đúng hàm số tuyến tính mô hình hóa thực tế và tính chuẩn t = 15 phút.',
+          knowledgeGapTag: 'Vững nền tảng',
+        },
+        {
+          questionId: 'q3',
+          studentAnswer:
+            'Em giải (m-1)x + 3 = 2x - 1 => (m-3)x = -4 => x = -4/(m-3) > 0 => m - 3 > 0 => m > 3.',
+          isCorrect: false,
+          awardedPoints: 1.5,
+          maxPoints: 4.0,
+          aiExplanation:
+            'Em lập đúng phương trình hoành độ và rút được x = -4/(m-3), nhưng nhầm dấu bất đẳng thức phân thức: vì tử số -4 < 0 nên để phân số > 0 thì mẫu số (m - 3) phải ÂM (m - 3 < 0 ⇔ m < 3).',
+          knowledgeGapTag: 'Xét dấu phân thức chứa tử số âm',
+        },
+      ],
+      aiSummaryReport:
+        'Minh Quân nắm rất chắc giải phương trình và mô hình hóa bài toán thực tế (6,0/6,0đ). Điểm cần bổ túc duy nhất nằm ở bước xét dấu phân thức có tử âm (-4/(m-3) > 0).',
+      remedialPlan: [
+        'Ôn quy tắc dấu thương hai số: Tử âm / Mẫu âm = Dương (thử thay m = 2 vào kiểm chứng nhanh).',
+        'Luyện thêm 3 câu tìm tham số m để nghiệm dương / nằm góc phần tư thứ I trên bảng đồ thị Mafs.',
+      ],
+      teacherNote: 'Chờ Thầy Khôi xem lại điểm gợi ý AI và nhấn Phê duyệt gửi về cho em & phụ huynh.',
+    },
+    {
+      id: 'sub-seed-2',
+      assignmentId: 'assign-seed-1',
+      studentName: 'Nguyễn Minh An',
+      studentEmail: 'minhan.lop8@gmail.com',
+      grade: 'Lớp 8',
+      submittedAt: isoHoursAgo(5),
+      answers: {
+        q1: '3x - 9 = 0 <=> x = 3. Hình học: giao điểm của đường thẳng y = 3x - 9 với trục hoành tại (3;0).',
+        q2: 'V(t) = 15t + 120. Để V = 345 thì 15t = 225 <=> t = 15 phút.',
+        q3: 'ĐK cắt nhau m ≠ 3. Phương trình (m-3)x = -4 => x = -4/(m-3). Để x > 0 vì -4 < 0 nên m - 3 < 0 <=> m < 3.',
+      },
+      status: 'teacher_approved',
+      aiSuggestedScore: 9.5,
+      finalApprovedScore: 9.5,
+      maxScore: 10,
+      details: [
+        {
+          questionId: 'q1',
+          studentAnswer: '3x - 9 = 0 <=> x = 3. Hình học: giao điểm tại (3;0).',
+          isCorrect: true,
+          awardedPoints: 2.5,
+          maxPoints: 2.5,
+          aiExplanation: 'Trình bày mạch lạc, chính xác tuyệt đối.',
+          knowledgeGapTag: 'Xuất sắc',
+        },
+        {
+          questionId: 'q2',
+          studentAnswer: 'V(t) = 15t + 120 => t = 15 phút.',
+          isCorrect: true,
+          awardedPoints: 3.5,
+          maxPoints: 3.5,
+          aiExplanation: 'Nêu rõ đơn vị và bước biến đổi chuẩn mực.',
+          knowledgeGapTag: 'Xuất sắc',
+        },
+        {
+          questionId: 'q3',
+          studentAnswer: 'ĐK m ≠ 3, xét tử âm mẫu âm => m < 3.',
+          isCorrect: true,
+          awardedPoints: 3.5,
+          maxPoints: 4.0,
+          aiExplanation: 'Chính xác hoàn toàn điều kiện m < 3; nên bổ sung 1 dòng kết luận cuối để đạt 4,0/4,0.',
+          knowledgeGapTag: 'Trình bày kết luận',
+        },
+      ],
+      aiSummaryReport:
+        'Minh An làm bài xuất sắc (9,5/10đ), tư duy đại số gắn chặt trực giác hình học, đủ điều kiện mở khóa chuyên đề Vùng ZPD nâng cao.',
+      remedialPlan: [
+        'Mở khóa bài tập mở rộng: Tìm m nguyên để giao điểm có tọa độ nguyên.',
+      ],
+      teacherNote: 'Thầy Khôi đã phê duyệt điểm 9,5 và gửi báo cáo Zalo tự động cho mẹ em.',
+      approvedBy: 'ThS. Nguyễn Minh Khôi',
+      approvedAt: isoHoursAgo(4),
+    },
+    {
+      id: 'sub-seed-3',
+      assignmentId: 'assign-seed-1',
+      studentName: 'Lê Gia Hân',
+      studentEmail: 'giahan.lop8@gmail.com',
+      grade: 'Lớp 8',
+      submittedAt: isoHoursAgo(1),
+      answers: {
+        q1: '3x = 9 => x = 3 (giao trục hoành).',
+        q2: 'V(t) = 120 + 15t. 120 + 15t = 345 => t = 15 phút.',
+        q3: 'Em lập (m-1)x + 3 = 2x - 1 => (m-3)x = -4 => x = -4/(m-3) > 0 => m < 3.',
+      },
+      status: 'submitted',
+      aiSuggestedScore: 0,
+      finalApprovedScore: 0,
+      maxScore: 10,
+      details: [],
+      aiSummaryReport: 'Bài làm mới nộp — sẵn sàng để Thầy/AI chấm điểm tự động và sinh báo cáo phân tích.',
+      remedialPlan: [],
+      teacherNote: 'Chưa chấm — nhấn Chấm AI tự động hoặc nhập điểm thủ công.',
+    },
+    {
+      id: 'sub-seed-4',
+      assignmentId: 'assign-seed-2',
+      studentName: 'Phạm Quốc Bảo',
+      studentEmail: 'quocbao.lop9@gmail.com',
+      grade: 'Lớp 9',
+      submittedAt: isoHoursAgo(3),
+      answers: {
+        'v10-q1': 'x1 + x2 = 5, x1x2 = 6 => A = 5^2 - 2*6 = 13.',
+        'v10-q2': '0.85P - 50000 = 540750 => 0.85P = 590750 => P = 695000đ.',
+        'v10-q3': 'Vì MA = MB và OA = OB nên OM là trung trực của AB suy ra OM vuông góc AB tại trung điểm H.',
+      },
+      status: 'ai_graded',
+      aiSuggestedScore: 9.0,
+      finalApprovedScore: 9.0,
+      maxScore: 10,
+      details: [
+        {
+          questionId: 'v10-q1',
+          studentAnswer: 'x1 + x2 = 5, x1x2 = 6 => A = 13.',
+          isCorrect: true,
+          awardedPoints: 3.0,
+          maxPoints: 3.0,
+          aiExplanation: 'Chuẩn định lý Vi-ét, nên kiểm tra nhanh Δ = 1 > 0 trước khi áp dụng.',
+          knowledgeGapTag: 'Điều kiện Δ ≥ 0',
+        },
+        {
+          questionId: 'v10-q2',
+          studentAnswer: 'P = 695000đ.',
+          isCorrect: true,
+          awardedPoints: 3.5,
+          maxPoints: 3.5,
+          aiExplanation: 'Thiết lập phương trình giá giảm hai tầng chính xác tuyệt đối.',
+          knowledgeGapTag: 'Vững nền tảng',
+        },
+        {
+          questionId: 'v10-q3',
+          studentAnswer: 'OM là trung trực của AB.',
+          isCorrect: true,
+          awardedPoints: 2.5,
+          maxPoints: 3.5,
+          aiExplanation: 'Ý tưởng đúng 100%, cần bổ sung dẫn chứng tính chất hai tiếp tuyến cắt nhau (MA = MB) để trọn điểm trình bày vào 10.',
+          knowledgeGapTag: 'Lập luận hình học đầy đủ',
+        },
+      ],
+      aiSummaryReport: 'Quốc Bảo đạt 9,0/10đ Đề Thi Thử Vào 10 — nền tảng đại số & toán thực tế rất vững.',
+      remedialPlan: [
+        'Tập thói quen ghi điều kiện Δ ≥ 0 trước khi dùng hệ thức Vi-ét để tránh mất 0,25đ đáng tiếc.',
+      ],
+      teacherNote: 'Chờ Cô Phạm Thu Hà phê duyệt kết quả.',
+    },
+  ];
+  saveJsonFile(ONLINE_SUBMISSIONS_FILE, onlineSubmissionsStore);
+
+  // 7. Calculator Hardware Store SKUs, Vouchers, Affiliates & 4 Orders across all statuses
+  calcSkusStore = [...DEFAULT_CALCULATOR_STORE_SKUS];
+  saveJsonFile(CALC_SKUS_FILE, calcSkusStore);
+
+  calcVouchersStore = [...DEFAULT_DISCOUNT_VOUCHERS];
+  saveJsonFile(CALC_VOUCHERS_FILE, calcVouchersStore);
+
+  calcAffiliatesStore = [
+    {
+      code: 'AFF-THAYKHOI',
+      ownerName: 'ThS. Nguyễn Minh Khôi',
+      ownerEmail: 'thaykhoi.tks@gmail.com',
+      ownerRole: 'teacher',
+      commissionRatePercent: 8,
+      clicksCount: 46,
+      ordersCount: 5,
+      totalRevenueVnd: 3425000,
+      totalCommissionVnd: 274000,
+      paidCommissionVnd: 140000,
+      createdAt: isoDaysAgo(18),
+    },
+    {
+      code: 'AFF-COHA',
+      ownerName: 'Cô Phạm Thu Hà',
+      ownerEmail: 'phamthuha.tks@gmail.com',
+      ownerRole: 'teacher',
+      commissionRatePercent: 8,
+      clicksCount: 29,
+      ordersCount: 3,
+      totalRevenueVnd: 2150000,
+      totalCommissionVnd: 172000,
+      paidCommissionVnd: 95000,
+      createdAt: isoDaysAgo(14),
+    },
+    {
+      code: 'AFF-MINHQUAN',
+      ownerName: 'Trần Minh Quân (HS Tiêu Biểu ZPD)',
+      ownerEmail: 'minhquan.lop8@gmail.com',
+      ownerRole: 'student',
+      commissionRatePercent: 5,
+      clicksCount: 19,
+      ordersCount: 2,
+      totalRevenueVnd: 1390000,
+      totalCommissionVnd: 69500,
+      paidCommissionVnd: 0,
+      createdAt: isoDaysAgo(8),
+    },
+  ];
+  saveJsonFile(CALC_AFFILIATES_FILE, calcAffiliatesStore);
+
+  calcOrdersStore = [
+    {
+      id: 'ord-seed-1',
+      orderCode: 'TKS-POS-2601',
+      buyerName: 'Phụ huynh em Lê Minh Châu (Lớp 8)',
+      buyerRole: 'parent',
+      buyerEmail: 'phuhuynh.minhchau@gmail.com',
+      buyerPhone: '0912345678',
+      shippingMethod: 'home_delivery',
+      shippingAddress: '45 Nguyễn Văn Trỗi, Quận Phú Nhuận, TP.HCM',
+      paymentMethod: 'cod',
+      items: [
+        {
+          skuId: 'sku-casio-580vnx',
+          skuName: 'Casio fx-580VN X ClassWiz Chính Hãng (Tem Bitex)',
+          quantity: 1,
+          unitRetailVnd: 695000,
+          unitWholesaleVnd: 540000,
+        },
+      ],
+      subtotalVnd: 695000,
+      discountCode: 'HS-GIOI12',
+      discountPercent: 12,
+      discountVnd: 83400,
+      shippingFeeVnd: 30000,
+      totalVnd: 641600,
+      estimatedGrossProfitVnd: 71600,
+      affiliateCode: 'AFF-THAYKHOI',
+      affiliateOwnerName: 'ThS. Nguyễn Minh Khôi',
+      affiliateCommissionVnd: 48928,
+      affiliatePaid: false,
+      status: 'pending_confirm',
+      adminNote: 'Khách đặt từ giao diện Máy tính trong lớp #zpd — chờ gọi xác nhận giao tận nhà.',
+      createdAt: isoHoursAgo(2),
+      updatedAt: isoHoursAgo(2),
+    },
+    {
+      id: 'ord-seed-2',
+      orderCode: 'TKS-POS-2602',
+      buyerName: 'ThS. Lê Hoàng Nam',
+      buyerRole: 'teacher',
+      buyerEmail: 'lehoangnam.tks@gmail.com',
+      buyerPhone: '0909555666',
+      shippingMethod: 'center_pickup',
+      shippingAddress: 'Nhận trực tiếp tại Cơ sở Toán Học Khai Sáng Phú Nhuận',
+      paymentMethod: 'bank_transfer_qr',
+      items: [
+        {
+          skuId: 'sku-casio-880btg',
+          skuName: 'Casio fx-880BTG Chính Hãng (Tem Bitex · Chuẩn GDPT 2018)',
+          quantity: 1,
+          unitRetailVnd: 825000,
+          unitWholesaleVnd: 645000,
+        },
+      ],
+      subtotalVnd: 825000,
+      discountCode: 'GV-TKS10',
+      discountPercent: 10,
+      discountVnd: 82500,
+      shippingFeeVnd: 0,
+      totalVnd: 742500,
+      estimatedGrossProfitVnd: 97500,
+      affiliateCode: '',
+      affiliateOwnerName: '',
+      affiliateCommissionVnd: 0,
+      affiliatePaid: false,
+      status: 'packing',
+      adminNote: 'Đã nhận chuyển khoản VietQR — đang dán tem bảo hành 7 năm Bitex.',
+      createdAt: isoHoursAgo(9),
+      updatedAt: isoHoursAgo(5),
+    },
+    {
+      id: 'ord-seed-3',
+      orderCode: 'TKS-POS-2603',
+      buyerName: 'Phụ huynh em Phạm Quốc Bảo (Lớp 9)',
+      buyerRole: 'parent',
+      buyerEmail: 'phuhuynh.quocbao@gmail.com',
+      buyerPhone: '0938777111',
+      shippingMethod: 'home_delivery',
+      shippingAddress: '128 Điện Biên Phủ, Quận Bình Thạnh, TP.HCM',
+      paymentMethod: 'cod',
+      items: [
+        {
+          skuId: 'sku-vinacal-680ex',
+          skuName: 'Vinacal 680EX Plus (Chuẩn Bộ GD&ĐT · 521 tính năng)',
+          quantity: 1,
+          unitRetailVnd: 565000,
+          unitWholesaleVnd: 430000,
+        },
+      ],
+      subtotalVnd: 565000,
+      discountCode: '',
+      discountPercent: 0,
+      discountVnd: 0,
+      shippingFeeVnd: 30000,
+      totalVnd: 595000,
+      estimatedGrossProfitVnd: 135000,
+      affiliateCode: 'AFF-COHA',
+      affiliateOwnerName: 'Cô Phạm Thu Hà',
+      affiliateCommissionVnd: 45200,
+      affiliatePaid: false,
+      status: 'shipping_cod',
+      adminNote: 'Đã bàn giao GHTK (Mã vận đơn GHTK-TKS88921), thu hộ 595.000đ.',
+      createdAt: isoDaysAgo(1),
+      updatedAt: isoHoursAgo(10),
+    },
+    {
+      id: 'ord-seed-4',
+      orderCode: 'TKS-POS-2604',
+      buyerName: 'Em Trần Minh Quân (Lớp 8)',
+      buyerRole: 'student',
+      buyerEmail: 'minhquan.lop8@gmail.com',
+      buyerPhone: '0987654321',
+      shippingMethod: 'home_delivery',
+      shippingAddress: '22 Phan Xích Long, Quận Phú Nhuận, TP.HCM',
+      paymentMethod: 'bank_transfer_qr',
+      items: [
+        {
+          skuId: 'sku-casio-580vnx',
+          skuName: 'Casio fx-580VN X ClassWiz Chính Hãng (Tem Bitex)',
+          quantity: 2,
+          unitRetailVnd: 695000,
+          unitWholesaleVnd: 540000,
+        },
+      ],
+      subtotalVnd: 1390000,
+      discountCode: 'COMBO-LOP',
+      discountPercent: 8,
+      discountVnd: 111200,
+      shippingFeeVnd: 0,
+      totalVnd: 1278800,
+      estimatedGrossProfitVnd: 198800,
+      affiliateCode: 'AFF-MINHQUAN',
+      affiliateOwnerName: 'Trần Minh Quân (HS Tiêu Biểu ZPD)',
+      affiliateCommissionVnd: 63940,
+      affiliatePaid: true,
+      status: 'delivered',
+      adminNote: 'Đã giao thành công & đối soát hoa hồng Affiliate.',
+      createdAt: isoDaysAgo(4),
+      updatedAt: isoDaysAgo(2),
+    },
+  ];
+  saveJsonFile(CALC_ORDERS_FILE, calcOrdersStore);
+
+  // 8. KiotViet Unified ERP / POS / Accounting / Tax / Marketing / Teacher SaaS / Notifications
+  erpStateStore = createFullStandardizedErpSeed();
+  persistErpState();
+
+  // 9. Reset default live ZPD Classroom whiteboard room cleanly while preserving active WS peers
+  const existingRoom = zpdRooms.get('tks-zpd-room-1');
+  if (existingRoom) {
+    existingRoom.state = createInitialZpdRoomState('tks-zpd-room-1');
+    const peers = getRoomPeers(existingRoom);
+    for (const [peerId, conn] of existingRoom.connections.entries()) {
+      if (conn.ws.readyState === WebSocket.OPEN) {
+        const refreshEvent: ServerWsEvent = {
+          type: 'session:init',
+          payload: {
+            peerId,
+            state: existingRoom.state,
+            peers,
+          },
+        };
+        conn.ws.send(JSON.stringify(refreshEvent));
+      }
+    }
+  }
+
+  return getMasterSeedSummary();
+}
+
+// Pre-seed live classroom monitor & anti-sharing demo alerts on boot so Admin/Principal panels are immediately rich
+seedActiveClassroomSessionsAndAlerts();
+
+app.get('/api/system/seed-summary', (_req: Request, res: Response) => {
+  res.json(getMasterSeedSummary());
+});
+
+app.post('/api/system/seed-all', (_req: Request, res: Response) => {
+  const summary = seedAllProjectMockdata();
+  res.json({
+    ok: true,
+    summary,
+    erp: {
+      ...erpStateStore,
+      taxSummary: computeErpTaxReport(erpStateStore, erpStateStore.taxConfig.defaultRegime, 'all'),
+      unreadNotificationsCount: erpStateStore.notifications.filter((n) => !n.read).length,
+    },
+    cms: cmsState,
   });
 });
 

@@ -1,0 +1,56 @@
+{
+  "thaykhoi.tks@gmail.com": {
+    "teacherEmail": "thaykhoi.tks@gmail.com",
+    "teacherName": "ThS. Nguyễn Minh Khôi",
+    "planId": "teacher_pro_annual",
+    "status": "active",
+    "quotaMonthly": 100,
+    "quotaUsedThisMonth": 14,
+    "personaPrompt": "Ưu tiên phương pháp Khai Sáng Vygotsky ZPD, diễn giải bản chất hình học – đại số rõ ràng, luôn gắn bối cảnh thực tiễn Việt Nam và thang điểm chi tiết.",
+    "preferredCircularCode": "MOET-THPT-2025",
+    "activatedAt": "2026-11-07T08:56:23.153Z",
+    "expiresAt": "2027-11-07T08:56:23.153Z",
+    "updatedAt": "2026-11-27T04:56:23.153Z"
+  },
+  "phamthuha.tks@gmail.com": {
+    "teacherEmail": "phamthuha.tks@gmail.com",
+    "teacherName": "Cô Phạm Thu Hà",
+    "planId": "free_basic",
+    "status": "pending_approval",
+    "quotaMonthly": 5,
+    "quotaUsedThisMonth": 4,
+    "personaPrompt": "Chuyên đề Hình học không gian & ôn thi vào 10 có sơ đồ phân tích ngược.",
+    "preferredCircularCode": "MOET-VAO10-2025",
+    "requestedPlanId": "teacher_pro_monthly",
+    "requestedNote": "Đăng ký gói Tháng để soạn bộ đề thi thử vào 10 cho nhóm 9A.",
+    "activatedAt": "2026-11-17T08:56:23.153Z",
+    "expiresAt": "2026-12-17T08:56:23.153Z",
+    "updatedAt": "2026-11-27T05:56:23.153Z"
+  },
+  "lehoangnam.tks@gmail.com": {
+    "teacherEmail": "lehoangnam.tks@gmail.com",
+    "teacherName": "ThS. Lê Hoàng Nam",
+    "planId": "teacher_pro_monthly",
+    "status": "active",
+    "quotaMonthly": 60,
+    "quotaUsedThisMonth": 22,
+    "personaPrompt": "Tập trung chuẩn cấu trúc 3 phần THPT 2026 (Trắc nghiệm 4 lựa chọn, Đúng/Sai 4 ý, Trả lời ngắn thực tiễn).",
+    "preferredCircularCode": "MOET-THPT-2025",
+    "activatedAt": "2026-11-15T08:56:23.153Z",
+    "expiresAt": "2026-12-15T08:56:23.153Z",
+    "updatedAt": "2026-11-27T00:56:23.153Z"
+  },
+  "tranminhthu.tks@gmail.com": {
+    "teacherEmail": "tranminhthu.tks@gmail.com",
+    "teacherName": "Cô Trần Minh Thư",
+    "planId": "free_basic",
+    "status": "active",
+    "quotaMonthly": 5,
+    "quotaUsedThisMonth": 2,
+    "personaPrompt": "Toán Tư duy Tiểu học & Lớp 6 trực quan sinh động, ngôn ngữ khích lệ nhẹ nhàng.",
+    "preferredCircularCode": "MOET-THCS-2025",
+    "activatedAt": "2026-11-20T08:56:23.153Z",
+    "expiresAt": "2026-12-20T08:56:23.153Z",
+    "updatedAt": "2026-11-26T08:56:23.153Z"
+  }
+}

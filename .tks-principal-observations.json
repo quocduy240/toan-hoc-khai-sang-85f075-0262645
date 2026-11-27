@@ -1,0 +1,59 @@
+[
+  {
+    "id": "obs-seed-1",
+    "roomId": "tks-zpd-room-1",
+    "className": "Lớp Liên Thông Khai Sáng 5–11 (Nhóm ZPD A)",
+    "teacherName": "ThS. Nguyễn Minh Khôi",
+    "observerName": "TS. Trần Quang Minh",
+    "observerTitle": "Hiệu trưởng Học vụ TKS",
+    "mode": "silent",
+    "scores": {
+      "zpdDifferentiation": 5,
+      "studentEngagement": 5,
+      "scaffoldClarity": 5,
+      "newStudentCare": 4
+    },
+    "strengths": "Thầy phân luồng tốt 3 vùng ZPD và dùng Bảng Cầu nối rất mượt khi Lớp 8 gặp nút thắt Δy/Δx.",
+    "recommendations": "Dành thêm 2 phút gọi em Trần Minh Quân (Buổi 2) diễn đạt lại bằng lời riêng để củng cố tự tin.",
+    "newStudentFollowUp": "Gửi tin Zalo động viên phụ huynh em Minh Quân sau buổi học về tiến bộ rõ rệt ở đồ thị.",
+    "createdAt": "2026-11-27T06:56:23.153Z"
+  },
+  {
+    "id": "obs-seed-2",
+    "roomId": "tks-vao10-9a",
+    "className": "Lớp Luyện Thi Vào 10 Chuyên Đề Hình Học (9A)",
+    "teacherName": "Cô Phạm Thu Hà",
+    "observerName": "TS. Trần Quang Minh",
+    "observerTitle": "Hiệu trưởng Học vụ TKS",
+    "mode": "active",
+    "scores": {
+      "zpdDifferentiation": 5,
+      "studentEngagement": 4,
+      "scaffoldClarity": 5,
+      "newStudentCare": 5
+    },
+    "strengths": "Phân tích ngược hình học tứ giác nội tiếp sắc nét, kết hợp phóng to đồ thị giúp 100% HS nhìn rõ góc chắn cung.",
+    "recommendations": "Tăng thêm 1 câu bài toán thực tế áp dụng định lý Talet theo cấu trúc mới GDPT 2018.",
+    "newStudentFollowUp": "Em Đỗ Khánh Linh (HS mới tuần 1) đã xung phong giải câu 2b chính xác, tiếp tục duy trì nhóm kèm ZPD.",
+    "createdAt": "2026-11-26T08:56:23.153Z"
+  },
+  {
+    "id": "obs-seed-3",
+    "roomId": "tks-thpt-12a",
+    "className": "Lớp Giải Tích & Đề Minh Họa THPT 2026 (12A)",
+    "teacherName": "ThS. Lê Hoàng Nam",
+    "observerName": "PGS.TS. Nguyễn Văn Hòa",
+    "observerTitle": "Cố vấn Chuyên môn Cấp cao",
+    "mode": "silent",
+    "scores": {
+      "zpdDifferentiation": 4,
+      "studentEngagement": 5,
+      "scaffoldClarity": 5,
+      "newStudentCare": 4
+    },
+    "strengths": "Tận dụng máy tính Casio fx-880BTG kiểm chứng nhanh bảng biến thiên và tối ưu hóa chi phí thực tế rất thuyết phục.",
+    "recommendations": "Lưu lại preset bố cục Giảng đề + Biểu đồ để tối ưu màn hình khi chữa Phần III Trả lời ngắn.",
+    "newStudentFollowUp": "Kiểm tra lại tốc độ bấm máy của 2 học sinh mới chuyển vào lớp ở buổi luyện đề Chủ nhật.",
+    "createdAt": "2026-11-24T08:56:23.153Z"
+  }
+]

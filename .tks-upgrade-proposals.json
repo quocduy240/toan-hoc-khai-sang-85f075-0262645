@@ -34,15 +34,7 @@
         "authorEmail": "duyvothucduong@gmail.com",
         "authorRole": "superadmin",
         "message": "Cảm ơn Thầy Khôi! Đề xuất quá sát thực tế lớp ôn thi vào 10, mình đã xuất .md và triển khai xong luôn rồi nhé!",
-        "createdAt": "2026-11-27T05:26:01.465Z"
-      },
-      {
-        "id": "rep-1795757172127-e6e4",
-        "authorName": "SuperAdmin TKS",
-        "authorEmail": "duyvothucduong@gmail.com",
-        "authorRole": "superadmin",
-        "message": "Đã ghi nhận góp ý rất hữu ích cho lớp học ZPD!",
-        "createdAt": "2026-11-27T05:26:12.127Z"
+        "createdAt": "2026-11-27T08:56:23.153Z"
       }
     ],
     "reactions": {
@@ -51,15 +43,14 @@
         "thaykhoi.tks@gmail.com"
       ],
       "🔥": [
-        "duyvothucduong@gmail.com",
-        "anonymous-member"
+        "duyvothucduong@gmail.com"
       ],
       "🎉": [
         "thaykhoi.tks@gmail.com"
       ]
     },
-    "createdAt": "2026-11-27T05:26:01.465Z",
-    "updatedAt": "2026-11-27T05:26:12.127Z"
+    "createdAt": "2026-11-27T08:56:23.153Z",
+    "updatedAt": "2026-11-27T08:56:23.153Z"
   },
   {
     "id": "upg-seed-2",
@@ -99,7 +90,7 @@
         "duyvothucduong@gmail.com"
       ]
     },
-    "createdAt": "2026-11-27T05:26:01.465Z",
-    "updatedAt": "2026-11-27T05:26:01.465Z"
+    "createdAt": "2026-11-27T08:56:23.153Z",
+    "updatedAt": "2026-11-27T08:56:23.153Z"
   }
 ]

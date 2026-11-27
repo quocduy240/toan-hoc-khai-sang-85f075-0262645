@@ -1,0 +1,74 @@
+[
+  {
+    "id": "sku-casio-580vnx",
+    "modelCode": "FX-580VNX",
+    "name": "Casio fx-580VN X ClassWiz Chính Hãng (Tem Bitex)",
+    "brand": "Casio (Bitex)",
+    "moetCircularRef": "Được Bộ GD&ĐT cho phép mang vào phòng thi THPT & Vào 10",
+    "retailPriceVnd": 695000,
+    "wholesaleCostVnd": 540000,
+    "stockQty": 42,
+    "warrantyMonths": 84,
+    "highlights": [
+      "521 tính năng chuyên sâu · Màn hình LCD độ phân giải cao 4×",
+      "Giải hệ PT 4 ẩn, BPT bậc 4, phân phối xác suất chuẩn GDPT 2018",
+      "Bảo hành chính hãng Bitex 7 năm · Tặng vỏ bảo vệ & sổ tay phím tắt TKS"
+    ],
+    "gradeRecommendation": "Khuyên dùng: Lớp 6 – Lớp 12",
+    "inStock": true
+  },
+  {
+    "id": "sku-casio-880btg",
+    "modelCode": "FX-880BTG",
+    "name": "Casio fx-880BTG Thế Hệ Mới (ClassWiz II · Mã QR)",
+    "brand": "Casio (Bitex)",
+    "moetCircularRef": "Chuẩn Bộ GD&ĐT · Hỗ trợ xuất đồ thị mã QR học tập",
+    "retailPriceVnd": 745000,
+    "wholesaleCostVnd": 585000,
+    "stockQty": 28,
+    "warrantyMonths": 84,
+    "highlights": [
+      "Phím bấm tròn êm ái, giao diện tiếng Việt siêu trực quan cho CT mới",
+      "Tích hợp Bảng tính Spreadsheet & Hộp Toán học (Tung xúc xắc/Đồng xu)",
+      "Bảo hành chính hãng 7 năm · Quét QR hiển thị đồ thị tức thì"
+    ],
+    "gradeRecommendation": "Khuyên dùng: Lớp 8 – Lớp 12 (CT GDPT 2018)",
+    "inStock": true
+  },
+  {
+    "id": "sku-vinacal-680ex",
+    "modelCode": "VNC-680EX",
+    "name": "Vinacal 680EX Plus (Tính Giới Hạn Lim & Ma Trận Nhanh)",
+    "brand": "Vinacal",
+    "moetCircularRef": "Được Bộ GD&ĐT cho phép mang vào phòng thi Quốc Gia",
+    "retailPriceVnd": 540000,
+    "wholesaleCostVnd": 410000,
+    "stockQty": 35,
+    "warrantyMonths": 24,
+    "highlights": [
+      "Tính trực tiếp giới hạn Lim, tìm đỉnh Parabol & cực trị nhanh",
+      "525 tính năng · Thiết kế gọn nhẹ, pin bền bỉ, giá cực tốt cho học sinh",
+      "Bảo hành 2 năm 1 đổi 1 tại trung tâm Toán Học Khai Sáng"
+    ],
+    "gradeRecommendation": "Khuyên dùng: Lớp 8 – Lớp 12 · Tiết kiệm",
+    "inStock": true
+  },
+  {
+    "id": "sku-flexio-fx799vn",
+    "modelCode": "FLX-799VN",
+    "name": "Thiên Long Flexio Fx799VN (Chuyên Hình Học Không Gian Oxyz)",
+    "brand": "Thiên Long Flexio",
+    "moetCircularRef": "Chuẩn Bộ GD&ĐT · Hợp tác phát triển cho học sinh Việt Nam",
+    "retailPriceVnd": 590000,
+    "wholesaleCostVnd": 445000,
+    "stockQty": 31,
+    "warrantyMonths": 24,
+    "highlights": [
+      "Tính năng Hình học Oxyz độc quyền: khoảng cách, góc, phương trình mặt phẳng",
+      "Tốc độ xử lý cực nhanh · Màn hình sắc nét chống lóa mắt",
+      "Bảo hành chính hãng Thiên Long 2 năm · Tặng bộ đề bấm máy TKS"
+    ],
+    "gradeRecommendation": "Khuyên dùng: Lớp 9 – Lớp 12 Ôn thi ĐH",
+    "inStock": true
+  }
+]

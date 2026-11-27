@@ -1,0 +1,217 @@
+[
+  {
+    "id": "moet-thpt-2025-2026",
+    "code": "MOET-THPT-2025",
+    "title": "Đề Thi Tốt Nghiệp THPT Toán (Chuẩn GDPT 2018 · Cập nhật 2025–2026)",
+    "circularRef": "Quyết định 764/QĐ-BGDĐT · Cấu trúc 3 phần mới",
+    "updatedYear": "2025–2026",
+    "gradeScope": "Lớp 12",
+    "durationMinutes": 90,
+    "summary": "Cấu trúc chính thức của Bộ GD&ĐT gồm 3 phần (12 câu TN 4 lựa chọn · 4 câu Đúng/Sai · 6 câu Trả lời ngắn), tổng 10 điểm, nhấn mạnh mô hình hóa thực tiễn.",
+    "isOfficialLatest": true,
+    "cognitiveMatrix": {
+      "nhanBiet": 30,
+      "thongHieu": 40,
+      "vanDung": 20,
+      "vanDungCao": 10
+    },
+    "sections": [
+      {
+        "id": "sec-1",
+        "title": "PHẦN I · Câu trắc nghiệm nhiều phương án lựa chọn (12 câu)",
+        "format": "multiple_choice",
+        "questionCount": 12,
+        "points": 3,
+        "weightPercent": 30,
+        "contextualGuidance": "Mỗi câu 0,25 điểm. Tập trung mức Nhận biết – Thông hiểu: Khảo sát hàm số, Nguyên hàm–Tích phân, Xác suất, Hình Oxyz cơ bản."
+      },
+      {
+        "id": "sec-2",
+        "title": "PHẦN II · Câu trắc nghiệm Đúng / Sai (4 câu · 16 ý)",
+        "format": "true_false",
+        "questionCount": 4,
+        "points": 4,
+        "weightPercent": 40,
+        "contextualGuidance": "Mỗi câu gồm 4 mệnh đề a, b, c, d phân hóa từ dễ đến khó (đúng 1 ý: 0,1đ; 2 ý: 0,25đ; 3 ý: 0,5đ; 4 ý: 1,0đ). Bắt buộc gắn 1–2 bối cảnh thực tế."
+      },
+      {
+        "id": "sec-3",
+        "title": "PHẦN III · Câu trắc nghiệm Trả lời ngắn (6 câu)",
+        "format": "short_answer",
+        "questionCount": 6,
+        "points": 3,
+        "weightPercent": 30,
+        "contextualGuidance": "Mỗi câu 0,5 điểm, điền tối đa 4 ký tự số/dấu âm/dấu phẩy. Đánh giá năng lực Vận dụng & Mô hình hóa tối ưu, xác suất có điều kiện, thể tích/khoảng cách."
+      }
+    ],
+    "scaffoldMarkdown": "## MA TRẬN & THÔNG TIN ĐỀ THI (CHUẨN BGDĐT 2025–2026)\n- Môn: Toán học · Thời gian làm bài: 90 phút (không kể thời gian phát đề)\n- Tỷ trọng năng lực: Nhận biết 30% · Thông hiểu 40% · Vận dụng 20% · Vận dụng cao 10%\n\n## PHẦN I · TRẮC NGHIỆM NHIỀU PHƯƠNG ÁN LỰA CHỌN (3,0 điểm — 12 câu)\nCâu 1. Cho hàm số y = f(x) có bảng biến thiên trên đoạn [-2; 3]. Hàm số đồng biến trên khoảng nào dưới đây?\n- A. (-2; 0)\n- B. (0; 2)\n- C. (2; 3)\n- D. (-2; 3)\n\nCâu 2. Trong không gian Oxyz, cho mặt phẳng (P): 2x - y + 3z - 5 = 0. Vectơ nào sau đây là một vectơ pháp tuyến của (P)?\n- A. n = (2; -1; 3)\n- B. n = (2; 1; 3)\n- C. n = (2; -1; -5)\n- D. n = (-1; 3; -5)\n\n## PHẦN II · TRẮC NGHIỆM ĐÚNG / SAI (4,0 điểm — 4 câu, mỗi câu 4 ý a, b, c, d)\nCâu 13. Một vật chuyển động thẳng với vận tốc v(t) = -t^2 + 6t (m/s) trong khoảng thời gian từ t = 0 đến t = 6 giây.\n- a) Vận tốc của vật tại thời điểm t = 2 giây là 8 m/s. [Đúng / Sai]\n- b) Gia tốc của vật tại thời điểm t = 3 giây bằng 0 m/s^2. [Đúng / Sai]\n- c) Quãng đường vật đi được trong 3 giây đầu tiên là 18 mét. [Đúng / Sai]\n- d) Vận tốc lớn nhất vật đạt được trong quá trình chuyển động là 10 m/s. [Đúng / Sai]\n\n## PHẦN III · TRẢ LỜI NGẮN (3,0 điểm — 6 câu, mỗi câu 0,5 điểm)\nCâu 17. Một xưởng sản xuất muốn làm hộp không nắp từ tấm bìa hình vuông cạnh 24 cm bằng cách cắt bốn góc bốn hình vuông cạnh x (cm). Tìm x để thể tích hộp lớn nhất.\n- Đáp số điền phiếu: 4\n\n## HƯỚNG DẪN CHẤM & PHÂN TÍCH LỖI SAI\n- Câu 1: B | Câu 2: A | Câu 13: a-Đ, b-Đ, c-Đ, d-S (v_max = 9 m/s) | Câu 17: V(x) = x(24 - 2x)^2 đạt cực đại tại x = 4 cm.",
+    "sampleLatexSnippets": [
+      "v(t) = -t^2 + 6t \\implies s = \\int_0^3 (-t^2 + 6t)\\,dt = 18",
+      "V(x) = x(24 - 2x)^2, \\quad V'(x) = 0 \\iff x = 4\\text{ cm}"
+    ],
+    "updatedAt": "2026-01-15T00:00:00.000Z"
+  },
+  {
+    "id": "moet-vao10-2025-2026",
+    "code": "MOET-VAO10-2025",
+    "title": "Đề Tuyển Sinh Vào Lớp 10 THPT (Chuẩn CT GDPT 2018 · 120 phút)",
+    "circularRef": "Thông tư 30/2024/TT-BGDĐT · Đề minh họa Sở GD&ĐT 2025–2026",
+    "updatedYear": "2025–2026",
+    "gradeScope": "Lớp 9",
+    "durationMinutes": 120,
+    "summary": "Gồm 5 bài tự luận chuẩn cấu trúc thi vào 10 mới: tích hợp Xác suất – Thống kê, Biểu thức căn & Vi-ét, Toán thực tế liên môn, Hình học phẳng & Không gian thực tiễn.",
+    "isOfficialLatest": true,
+    "cognitiveMatrix": {
+      "nhanBiet": 20,
+      "thongHieu": 40,
+      "vanDung": 30,
+      "vanDungCao": 10
+    },
+    "sections": [
+      {
+        "id": "v10-1",
+        "title": "Bài I · Thống kê – Xác suất & Rút gọn biểu thức chứa căn",
+        "format": "essay",
+        "questionCount": 2,
+        "points": 2.5,
+        "weightPercent": 25,
+        "contextualGuidance": "Bổ sung câu đọc bảng tần số ghép nhóm hoặc tính xác suất biến cố theo chương trình GDPT 2018 mới."
+      },
+      {
+        "id": "v10-2",
+        "title": "Bài II · Giải bài toán bằng cách lập PT/Hệ PT & Định lý Vi-ét",
+        "format": "essay",
+        "questionCount": 2,
+        "points": 2.5,
+        "weightPercent": 25,
+        "contextualGuidance": "Ưu tiên bài toán lãi suất, chuyển động, năng suất và ứng dụng Vi-ét tính giá trị biểu thức không cần giải nghiệm."
+      },
+      {
+        "id": "v10-3",
+        "title": "Bài III · Hình học thực tế (Trụ/Nón/Cầu) & Hình học đường tròn",
+        "format": "essay",
+        "questionCount": 2,
+        "points": 4,
+        "weightPercent": 40,
+        "contextualGuidance": "Gồm 1 bài tính diện tích/thể tích vật thể thực tế (1,0đ) và 1 bài đường tròn 3 ý phân hóa (3,0đ)."
+      },
+      {
+        "id": "v10-4",
+        "title": "Bài IV · Vận dụng cao (Tối ưu thực tế / Bất đẳng thức)",
+        "format": "essay",
+        "questionCount": 1,
+        "points": 1,
+        "weightPercent": 10,
+        "contextualGuidance": "Bài toán tối ưu hóa chi phí hoặc hình học cực trị giúp phân loại học sinh giỏi."
+      }
+    ],
+    "scaffoldMarkdown": "## ĐỀ THI TUYỂN SINH VÀO LỚP 10 THPT (CHUẨN GDPT 2018 — 120 PHÚT)\n- Tổng điểm: 10,0 điểm · Ma trận: Nhận biết 20% · Thông hiểu 40% · Vận dụng 30% · Vận dụng cao 10%\n\n## BÀI I · THỐNG KÊ – XÁC SUẤT & BIỂU THỨC ĐẠI SỐ (2,5 điểm)\n1. Một hộp chứa 5 thẻ ghi số từ 1 đến 5. Rút ngẫu nhiên 1 thẻ. Tính xác suất để số ghi trên thẻ là số nguyên tố.\n2. Cho biểu thức A = (sqrt(x) + 2)/(sqrt(x) - 1) với x >= 0, x != 1. Tính giá trị A khi x = 9 và tìm x nguyên để A nhận giá trị nguyên.\n\n## BÀI II · TOÁN THỰC TẾ & HỆ THỨC VI-ÉT (2,5 điểm)\n1. Hai đội công nhân cùng làm chung một công việc thì hoàn thành trong 12 ngày. Nếu đội I làm 4 ngày và đội II làm 6 ngày thì xong 2/5 công việc. Hỏi mỗi đội làm riêng mất bao lâu?\n2. Cho phương trình x^2 - 5x + 3 = 0 có hai nghiệm x1, x2. Không giải phương trình, tính P = x1^2 + x2^2 - x1.x2.\n\n## BÀI III · HÌNH HỌC THỰC TẾ & ĐƯỜNG TRÒN (4,0 điểm)\n1. Một lon nước hình trụ có bán kính đáy R = 3 cm và chiều cao h = 12 cm. Tính thể tích lon nước (lấy pi ≈ 3,14).\n2. Cho tam giác ABC nhọn (AB < AC) nội tiếp đường tròn (O), các đường cao BD và CE cắt nhau tại H.\n- a) Chứng minh tứ giác BEDC nội tiếp.\n- b) Chứng minh AE.AB = AD.AC.\n- c) Kẻ đường kính AK của (O). Chứng minh tứ giác BHCK là hình bình hành.\n\n## BÀI IV · TỐI ƯU HÓA THỰC TẾ (1,0 điểm)\nMột bác nông dân có 40 mét lưới rào muốn quây một mảnh vườn hình chữ nhật sát một bức tường gạch sẵn có (không cần rào cạnh sát tường). Tìm kích thước mảnh vườn để diện tích lớn nhất.\n\n## ĐÁP ÁN TÓM TẮT\n- Bài I: P = 3/5; A(9) = 5/2.\n- Bài II: P = 5^2 - 3.3 = 16.\n- Bài IV: S(x) = x(40 - 2x) đạt cực đại 200 m^2 khi rộng 10m, dài 20m.",
+    "sampleLatexSnippets": [
+      "P = x_1^2 + x_2^2 - x_1 x_2 = (x_1 + x_2)^2 - 3x_1 x_2 = 16",
+      "S(x) = x(40 - 2x) = -2(x - 10)^2 + 200 \\le 200"
+    ],
+    "updatedAt": "2026-01-20T00:00:00.000Z"
+  },
+  {
+    "id": "moet-thcs-cv7991",
+    "code": "MOET-CV7991-THCS",
+    "title": "Đề Kiểm Tra Định Kỳ THCS (Chuẩn Công Văn 7991/BGDĐT · Lớp 6–8)",
+    "circularRef": "Công văn 7991/BGDĐT-GDTrH · Ma trận & Bản đặc tả 4 mức độ",
+    "updatedYear": "2025–2026",
+    "gradeScope": "Lớp 6–8",
+    "durationMinutes": 90,
+    "summary": "Cấu trúc chuẩn 7991 gồm Trắc nghiệm nhiều lựa chọn + Đúng/Sai + Tự luận, đảm bảo tỷ lệ 40% Nhận biết · 30% Thông hiểu · 20% Vận dụng · 10% Vận dụng cao.",
+    "isOfficialLatest": true,
+    "cognitiveMatrix": {
+      "nhanBiet": 40,
+      "thongHieu": 30,
+      "vanDung": 20,
+      "vanDungCao": 10
+    },
+    "sections": [
+      {
+        "id": "cv-1",
+        "title": "Phần I · Trắc nghiệm khách quan (3,0 điểm)",
+        "format": "multiple_choice",
+        "questionCount": 12,
+        "points": 3,
+        "weightPercent": 30,
+        "contextualGuidance": "Kiểm tra nhận diện công thức, tính chất cơ bản Đại số & Hình học."
+      },
+      {
+        "id": "cv-2",
+        "title": "Phần II · Tự luận nền tảng & Thông hiểu (4,0 điểm)",
+        "format": "essay",
+        "questionCount": 3,
+        "points": 4,
+        "weightPercent": 40,
+        "contextualGuidance": "Biến đổi đa thức/phương trình, vẽ đồ thị hàm số và bài tập tam giác đồng dạng."
+      },
+      {
+        "id": "cv-3",
+        "title": "Phần III · Vận dụng thực tế & Nâng cao ZPD (3,0 điểm)",
+        "format": "zpd_scaffold",
+        "questionCount": 2,
+        "points": 3,
+        "weightPercent": 30,
+        "contextualGuidance": "Gắn 1 bài toán thực tiễn đời sống và 1 câu mở rộng tư duy."
+      }
+    ],
+    "scaffoldMarkdown": "## ĐỀ KIỂM TRA ĐỊNH KỲ TOÁN THCS (CHUẨN CV 7991/BGDĐT — 90 PHÚT)\n- Ma trận: Nhận biết 40% · Thông hiểu 30% · Vận dụng 20% · Vận dụng cao 10%\n\n## PHẦN I · TRẮC NGHIỆM KHÁCH QUAN (3,0 điểm)\nCâu 1. Phương trình 2x - 6 = 0 có nghiệm là:\n- A. x = -3  |  B. x = 3  |  C. x = 6  |  D. x = 1/3\n\n## PHẦN II · TỰ LUẬN THÔNG HIỂU (4,0 điểm)\nBài 1 (2,0 điểm). Giải các phương trình sau:\n- a) 3(x - 2) + 4 = 13\n- b) (x + 1)/2 - (x - 2)/3 = 2\n\nBài 2 (2,0 điểm). Cho hàm số bậc nhất y = 2x - 4. Vẽ đồ thị hàm số và tính diện tích tam giác tạo bởi đồ thị với hai trục tọa độ Ox, Oy.\n\n## PHẦN III · VẬN DỤNG THỰC TẾ & TƯ DUY ZPD (3,0 điểm)\nBài 3 (2,0 điểm). Một cửa hàng giảm giá 15% cho toàn bộ máy tính học sinh. Bạn An mua một chiếc máy tính sau giảm giá hết 544.000 đồng. Hỏi giá niêm yết ban đầu là bao nhiêu?\nBài 4 (1,0 điểm). Tìm giá trị nhỏ nhất của biểu thức M = x^2 - 6x + 14.\n\n## THANG ĐIỂM CHẤM\n- Câu 1: B | Bài 1a: x = 5 | Bài 2: S = 4 (đvdt) | Bài 3: 640.000đ | Bài 4: M_min = 5 khi x = 3.",
+    "sampleLatexSnippets": [
+      "M = (x - 3)^2 + 5 \\ge 5 \\implies M_{\\min} = 5 \\text{ khi } x = 3"
+    ],
+    "updatedAt": "2026-01-12T00:00:00.000Z"
+  },
+  {
+    "id": "moet-zpd-3zone",
+    "code": "TKS-ZPD-45P",
+    "title": "Phiếu Đánh Giá Phân Tầng 3 Vùng ZPD Khai Sáng (Lớp 4–12 · 45 phút)",
+    "circularRef": "Chuẩn Sư phạm Vygotsky ZPD · Toán Học Khai Sáng",
+    "updatedYear": "2026",
+    "gradeScope": "Liên cấp (Lớp 4–12)",
+    "durationMinutes": 45,
+    "summary": "Thiết kế riêng cho lớp học đa trình độ: tách 3 vùng Hiện tại (4đ) · ZPD có Giàn giáo gợi mở (4đ) · Bứt phá (2đ) giúp chẩn đoán đúng lỗ hổng kiến thức.",
+    "isOfficialLatest": true,
+    "cognitiveMatrix": {
+      "nhanBiet": 30,
+      "thongHieu": 30,
+      "vanDung": 30,
+      "vanDungCao": 10
+    },
+    "sections": [
+      {
+        "id": "zpd-1",
+        "title": "Vùng 1 · Vùng Hiện Tại (Tự làm độc lập — 4,0 điểm)",
+        "format": "essay",
+        "questionCount": 2,
+        "points": 4,
+        "weightPercent": 40,
+        "contextualGuidance": "Tạo đà tự tin cho học sinh, đo chắc nền tảng gốc."
+      },
+      {
+        "id": "zpd-2",
+        "title": "Vùng 2 · Vùng Phát Triển Gần ZPD (Kèm 2 nấc gợi mở — 4,0 điểm)",
+        "format": "zpd_scaffold",
+        "questionCount": 2,
+        "points": 4,
+        "weightPercent": 40,
+        "contextualGuidance": "Viết kèm Gợi mở Nấc 1 (định hướng) và Gợi mở Nấc 2 (cầu nối công thức)."
+      },
+      {
+        "id": "zpd-3",
+        "title": "Vùng 3 · Vùng Bứt Phá & Liên Hệ Xuyên Cấp (2,0 điểm)",
+        "format": "essay",
+        "questionCount": 1,
+        "points": 2,
+        "weightPercent": 20,
+        "contextualGuidance": "Nối bài toán sang khái niệm lớp trên hoặc bối cảnh thực tiễn."
+      }
+    ],
+    "scaffoldMarkdown": "## PHIẾU ĐÁNH GIÁ 3 VÙNG ZPD TOÁN HỌC KHAI SÁNG (45 PHÚT)\n\n## VÙNG 1 · VÙNG HIỆN TẠI (4,0 điểm — Tự làm không cần gợi ý)\nCâu 1. [Nhập bài tập nền tảng kiểm tra kiến thức gốc...]\n\n## VÙNG 2 · VÙNG PHÁT TRIỂN GẦN ZPD (4,0 điểm — Có giàn giáo sư phạm)\nCâu 2. [Nhập bài toán cốt lõi của chuyên đề...]\n- Gợi mở Nấc 1: [Đặt câu hỏi định hướng bản chất...]\n- Gợi mở Nấc 2: [Gợi ý công thức / hình vẽ cầu nối...]\n\n## VÙNG 3 · VÙNG BỨT PHÁ (2,0 điểm — Mô hình hóa & Liên kết)\nCâu 3. [Nhập bài toán mở rộng tư duy...]",
+    "sampleLatexSnippets": [
+      "a = \\frac{\\Delta y}{\\Delta x}"
+    ],
+    "updatedAt": "2026-02-01T00:00:00.000Z"
+  }
+]

@@ -1,0 +1,137 @@
+[
+  {
+    "id": "assign-seed-1",
+    "resourceId": "lib-center-exam-01",
+    "title": "Đề Chẩn Đoán ZPD: Phương Trình & Hàm Số (Lớp 8 · AI chấm + Thầy duyệt)",
+    "grade": "Lớp 8",
+    "groupName": "Nhóm Đa Cấp ZPD Tối Thứ 5 (Lớp 8)",
+    "teacherEmail": "thaykhoi.tks@gmail.com",
+    "teacherName": "ThS. Nguyễn Minh Khôi",
+    "durationMinutes": 45,
+    "dueDateLabel": "21:00 Chủ nhật tuần này",
+    "gradingMode": "ai_then_teacher_approve",
+    "questions": [
+      {
+        "id": "q1",
+        "label": "Câu 1 (2,5đ)",
+        "promptText": "Giải phương trình bậc nhất: 3x - 9 = 0 và nêu ý nghĩa hình học của nghiệm.",
+        "latex": "3x - 9 = 0",
+        "maxPoints": 2.5,
+        "questionType": "short_answer",
+        "expectedAnswer": "x = 3; là hoành độ giao điểm của đường thẳng y = 3x - 9 với trục hoành Ox.",
+        "topicTag": "Phương trình bậc nhất"
+      },
+      {
+        "id": "q2",
+        "label": "Câu 2 (3,5đ)",
+        "promptText": "Một bể đang có 120 lít nước, mở vòi chảy thêm 15 lít/phút. Lập công thức V(t) và tìm t để bể đạt 345 lít.",
+        "latex": "V(t) = 15t + 120",
+        "maxPoints": 3.5,
+        "questionType": "essay",
+        "expectedAnswer": "V(t) = 15t + 120; giải 15t + 120 = 345 suy ra t = 15 phút.",
+        "topicTag": "Mô hình hóa hàm số bậc nhất"
+      },
+      {
+        "id": "q3",
+        "label": "Câu 3 (4,0đ)",
+        "promptText": "Tìm tham số m để hai đường thẳng y = (m - 1)x + 3 và y = 2x - 1 cắt nhau tại điểm có hoành độ dương.",
+        "latex": "x_0 = \\frac{-4}{m - 3} > 0",
+        "maxPoints": 4,
+        "questionType": "essay",
+        "expectedAnswer": "Điều kiện cắt nhau m != 3. Phương trình hoành độ giao điểm (m - 3)x = -4 => x = -4/(m - 3) > 0 => m < 3.",
+        "topicTag": "Tham số & Tương giao đường thẳng"
+      }
+    ],
+    "createdAt": "2026-11-25T08:56:23.153Z"
+  },
+  {
+    "id": "assign-seed-2",
+    "resourceId": "lib-center-exam-02",
+    "title": "Đề Thi Thử Vào 10 Chuẩn GDPT 2018 — Đợt 1 (90 phút)",
+    "grade": "Lớp 9",
+    "groupName": "Nhóm Luyện Thi Vào 10 Chuyên Đề (9A)",
+    "teacherEmail": "phamthuha.tks@gmail.com",
+    "teacherName": "Cô Phạm Thu Hà",
+    "durationMinutes": 90,
+    "dueDateLabel": "20:30 Thứ 7 tuần này",
+    "gradingMode": "ai_then_teacher_approve",
+    "questions": [
+      {
+        "id": "v10-q1",
+        "label": "Câu 1 (3,0đ)",
+        "promptText": "Cho phương trình x^2 - 5x + 6 = 0. Không giải phương trình, tính A = x1^2 + x2^2 theo định lý Vi-ét.",
+        "latex": "x^2 - 5x + 6 = 0,\\; A = x_1^2 + x_2^2",
+        "maxPoints": 3,
+        "questionType": "short_answer",
+        "expectedAnswer": "x1 + x2 = 5, x1*x2 = 6 => A = (x1 + x2)^2 - 2*x1*x2 = 25 - 12 = 13.",
+        "topicTag": "Định lý Vi-ét bậc hai"
+      },
+      {
+        "id": "v10-q2",
+        "label": "Câu 2 (3,5đ)",
+        "promptText": "Một cửa hàng giảm 15% giá máy tính Casio fx-580VN X và giảm thêm 50.000đ cho HS giỏi nên còn 540.750đ. Tìm giá niêm yết ban đầu.",
+        "latex": "0.85P - 50000 = 540750",
+        "maxPoints": 3.5,
+        "questionType": "essay",
+        "expectedAnswer": "0.85P = 590.750 => P = 695.000 VNĐ.",
+        "topicTag": "Toán thực tế phần trăm"
+      },
+      {
+        "id": "v10-q3",
+        "label": "Câu 3 (3,5đ)",
+        "promptText": "Từ điểm M ngoài đường tròn (O), kẻ hai tiếp tuyến MA, MB. Chứng minh OM vuông góc AB tại trung điểm H.",
+        "latex": "OM \\perp AB",
+        "maxPoints": 3.5,
+        "questionType": "essay",
+        "expectedAnswer": "MA = MB (tính chất hai tiếp tuyến cắt nhau) và OA = OB = R => OM là đường trung trực của AB => OM ⊥ AB tại trung điểm H.",
+        "topicTag": "Hình học đường tròn & Tiếp tuyến"
+      }
+    ],
+    "createdAt": "2026-11-26T08:56:23.153Z"
+  },
+  {
+    "id": "assign-seed-3",
+    "resourceId": "lib-center-exam-03",
+    "title": "Đề Minh Họa THPT 2026 Chuẩn Cấu Trúc 3 Phần Bộ GD&ĐT (Lớp 12)",
+    "grade": "Lớp 12",
+    "groupName": "Lớp Giải Tích & Luyện Đề 12A",
+    "teacherEmail": "lehoangnam.tks@gmail.com",
+    "teacherName": "ThS. Lê Hoàng Nam",
+    "durationMinutes": 90,
+    "dueDateLabel": "21:30 Thứ 4 tuần tới",
+    "gradingMode": "ai_then_teacher_approve",
+    "questions": [
+      {
+        "id": "thpt-q1",
+        "label": "Phần I · Câu 1 (3,0đ)",
+        "promptText": "Tìm khoảng đồng biến của hàm số y = x^3 - 3x + 2.",
+        "latex": "y = x^3 - 3x + 2",
+        "maxPoints": 3,
+        "questionType": "short_answer",
+        "expectedAnswer": "y' = 3x^2 - 3 > 0 <=> x in (-inf; -1) U (1; +inf).",
+        "topicTag": "Ứng dụng đạo hàm khảo sát hàm số"
+      },
+      {
+        "id": "thpt-q2",
+        "label": "Phần II · Đúng/Sai (3,5đ)",
+        "promptText": "Xét đồ thị f(x) = (2x - 1)/(x + 1). Xác định tiệm cận đứng, tiệm cận ngang và tính đơn điệu trên từng khoảng xác định.",
+        "latex": "f(x) = \\frac{2x - 1}{x + 1}",
+        "maxPoints": 3.5,
+        "questionType": "true_false",
+        "expectedAnswer": "TCĐ x = -1, TCN y = 2; f'(x) = 3/(x+1)^2 > 0 nên hàm đồng biến trên (-inf;-1) và (-1;+inf).",
+        "topicTag": "Đồ thị phân thức & Tiệm cận"
+      },
+      {
+        "id": "thpt-q3",
+        "label": "Phần III · Trả lời ngắn (3,5đ)",
+        "promptText": "Một hộp không nắp đáy vuông thể tích 32 dm^3. Tìm cạnh đáy x (dm) để diện tích vật liệu làm hộp nhỏ nhất.",
+        "latex": "S(x) = x^2 + \\frac{128}{x}",
+        "maxPoints": 3.5,
+        "questionType": "short_answer",
+        "expectedAnswer": "S'(x) = 2x - 128/x^2 = 0 <=> x^3 = 64 <=> x = 4 dm.",
+        "topicTag": "Bài toán tối ưu thực tiễn (Phần III THPT 2026)"
+      }
+    ],
+    "createdAt": "2026-11-26T17:56:23.153Z"
+  }
+]

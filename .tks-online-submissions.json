@@ -1,0 +1,179 @@
+[
+  {
+    "id": "sub-seed-1",
+    "assignmentId": "assign-seed-1",
+    "studentName": "Trần Minh Quân",
+    "studentEmail": "minhquan.lop8@gmail.com",
+    "grade": "Lớp 8",
+    "submittedAt": "2026-11-27T06:56:23.153Z",
+    "answers": {
+      "q1": "3x = 9 => x = 3. Đây là điểm cắt trục Ox tại (3;0).",
+      "q2": "V(t) = 15t + 120. Khi V = 345 => 15t = 225 => t = 15 phút.",
+      "q3": "Em giải (m-1)x + 3 = 2x - 1 => (m-3)x = -4 => x = -4/(m-3) > 0 => m - 3 > 0 => m > 3."
+    },
+    "status": "ai_graded",
+    "aiSuggestedScore": 7.5,
+    "finalApprovedScore": 7.5,
+    "maxScore": 10,
+    "details": [
+      {
+        "questionId": "q1",
+        "studentAnswer": "3x = 9 => x = 3. Đây là điểm cắt trục Ox tại (3;0).",
+        "isCorrect": true,
+        "awardedPoints": 2.5,
+        "maxPoints": 2.5,
+        "aiExplanation": "Chính xác tuyệt đối cả phép giải đại số và ý nghĩa hình học giao trục Ox.",
+        "knowledgeGapTag": "Vững nền tảng"
+      },
+      {
+        "questionId": "q2",
+        "studentAnswer": "V(t) = 15t + 120. Khi V = 345 => 15t = 225 => t = 15 phút.",
+        "isCorrect": true,
+        "awardedPoints": 3.5,
+        "maxPoints": 3.5,
+        "aiExplanation": "Lập đúng hàm số tuyến tính mô hình hóa thực tế và tính chuẩn t = 15 phút.",
+        "knowledgeGapTag": "Vững nền tảng"
+      },
+      {
+        "questionId": "q3",
+        "studentAnswer": "Em giải (m-1)x + 3 = 2x - 1 => (m-3)x = -4 => x = -4/(m-3) > 0 => m - 3 > 0 => m > 3.",
+        "isCorrect": false,
+        "awardedPoints": 1.5,
+        "maxPoints": 4,
+        "aiExplanation": "Em lập đúng phương trình hoành độ và rút được x = -4/(m-3), nhưng nhầm dấu bất đẳng thức phân thức: vì tử số -4 < 0 nên để phân số > 0 thì mẫu số (m - 3) phải ÂM (m - 3 < 0 ⇔ m < 3).",
+        "knowledgeGapTag": "Xét dấu phân thức chứa tử số âm"
+      }
+    ],
+    "aiSummaryReport": "Minh Quân nắm rất chắc giải phương trình và mô hình hóa bài toán thực tế (6,0/6,0đ). Điểm cần bổ túc duy nhất nằm ở bước xét dấu phân thức có tử âm (-4/(m-3) > 0).",
+    "remedialPlan": [
+      "Ôn quy tắc dấu thương hai số: Tử âm / Mẫu âm = Dương (thử thay m = 2 vào kiểm chứng nhanh).",
+      "Luyện thêm 3 câu tìm tham số m để nghiệm dương / nằm góc phần tư thứ I trên bảng đồ thị Mafs."
+    ],
+    "teacherNote": "Chờ Thầy Khôi xem lại điểm gợi ý AI và nhấn Phê duyệt gửi về cho em & phụ huynh."
+  },
+  {
+    "id": "sub-seed-2",
+    "assignmentId": "assign-seed-1",
+    "studentName": "Nguyễn Minh An",
+    "studentEmail": "minhan.lop8@gmail.com",
+    "grade": "Lớp 8",
+    "submittedAt": "2026-11-27T03:56:23.153Z",
+    "answers": {
+      "q1": "3x - 9 = 0 <=> x = 3. Hình học: giao điểm của đường thẳng y = 3x - 9 với trục hoành tại (3;0).",
+      "q2": "V(t) = 15t + 120. Để V = 345 thì 15t = 225 <=> t = 15 phút.",
+      "q3": "ĐK cắt nhau m ≠ 3. Phương trình (m-3)x = -4 => x = -4/(m-3). Để x > 0 vì -4 < 0 nên m - 3 < 0 <=> m < 3."
+    },
+    "status": "teacher_approved",
+    "aiSuggestedScore": 9.5,
+    "finalApprovedScore": 9.5,
+    "maxScore": 10,
+    "details": [
+      {
+        "questionId": "q1",
+        "studentAnswer": "3x - 9 = 0 <=> x = 3. Hình học: giao điểm tại (3;0).",
+        "isCorrect": true,
+        "awardedPoints": 2.5,
+        "maxPoints": 2.5,
+        "aiExplanation": "Trình bày mạch lạc, chính xác tuyệt đối.",
+        "knowledgeGapTag": "Xuất sắc"
+      },
+      {
+        "questionId": "q2",
+        "studentAnswer": "V(t) = 15t + 120 => t = 15 phút.",
+        "isCorrect": true,
+        "awardedPoints": 3.5,
+        "maxPoints": 3.5,
+        "aiExplanation": "Nêu rõ đơn vị và bước biến đổi chuẩn mực.",
+        "knowledgeGapTag": "Xuất sắc"
+      },
+      {
+        "questionId": "q3",
+        "studentAnswer": "ĐK m ≠ 3, xét tử âm mẫu âm => m < 3.",
+        "isCorrect": true,
+        "awardedPoints": 3.5,
+        "maxPoints": 4,
+        "aiExplanation": "Chính xác hoàn toàn điều kiện m < 3; nên bổ sung 1 dòng kết luận cuối để đạt 4,0/4,0.",
+        "knowledgeGapTag": "Trình bày kết luận"
+      }
+    ],
+    "aiSummaryReport": "Minh An làm bài xuất sắc (9,5/10đ), tư duy đại số gắn chặt trực giác hình học, đủ điều kiện mở khóa chuyên đề Vùng ZPD nâng cao.",
+    "remedialPlan": [
+      "Mở khóa bài tập mở rộng: Tìm m nguyên để giao điểm có tọa độ nguyên."
+    ],
+    "teacherNote": "Thầy Khôi đã phê duyệt điểm 9,5 và gửi báo cáo Zalo tự động cho mẹ em.",
+    "approvedBy": "ThS. Nguyễn Minh Khôi",
+    "approvedAt": "2026-11-27T04:56:23.153Z"
+  },
+  {
+    "id": "sub-seed-3",
+    "assignmentId": "assign-seed-1",
+    "studentName": "Lê Gia Hân",
+    "studentEmail": "giahan.lop8@gmail.com",
+    "grade": "Lớp 8",
+    "submittedAt": "2026-11-27T07:56:23.153Z",
+    "answers": {
+      "q1": "3x = 9 => x = 3 (giao trục hoành).",
+      "q2": "V(t) = 120 + 15t. 120 + 15t = 345 => t = 15 phút.",
+      "q3": "Em lập (m-1)x + 3 = 2x - 1 => (m-3)x = -4 => x = -4/(m-3) > 0 => m < 3."
+    },
+    "status": "submitted",
+    "aiSuggestedScore": 0,
+    "finalApprovedScore": 0,
+    "maxScore": 10,
+    "details": [],
+    "aiSummaryReport": "Bài làm mới nộp — sẵn sàng để Thầy/AI chấm điểm tự động và sinh báo cáo phân tích.",
+    "remedialPlan": [],
+    "teacherNote": "Chưa chấm — nhấn Chấm AI tự động hoặc nhập điểm thủ công."
+  },
+  {
+    "id": "sub-seed-4",
+    "assignmentId": "assign-seed-2",
+    "studentName": "Phạm Quốc Bảo",
+    "studentEmail": "quocbao.lop9@gmail.com",
+    "grade": "Lớp 9",
+    "submittedAt": "2026-11-27T05:56:23.153Z",
+    "answers": {
+      "v10-q1": "x1 + x2 = 5, x1x2 = 6 => A = 5^2 - 2*6 = 13.",
+      "v10-q2": "0.85P - 50000 = 540750 => 0.85P = 590750 => P = 695000đ.",
+      "v10-q3": "Vì MA = MB và OA = OB nên OM là trung trực của AB suy ra OM vuông góc AB tại trung điểm H."
+    },
+    "status": "ai_graded",
+    "aiSuggestedScore": 9,
+    "finalApprovedScore": 9,
+    "maxScore": 10,
+    "details": [
+      {
+        "questionId": "v10-q1",
+        "studentAnswer": "x1 + x2 = 5, x1x2 = 6 => A = 13.",
+        "isCorrect": true,
+        "awardedPoints": 3,
+        "maxPoints": 3,
+        "aiExplanation": "Chuẩn định lý Vi-ét, nên kiểm tra nhanh Δ = 1 > 0 trước khi áp dụng.",
+        "knowledgeGapTag": "Điều kiện Δ ≥ 0"
+      },
+      {
+        "questionId": "v10-q2",
+        "studentAnswer": "P = 695000đ.",
+        "isCorrect": true,
+        "awardedPoints": 3.5,
+        "maxPoints": 3.5,
+        "aiExplanation": "Thiết lập phương trình giá giảm hai tầng chính xác tuyệt đối.",
+        "knowledgeGapTag": "Vững nền tảng"
+      },
+      {
+        "questionId": "v10-q3",
+        "studentAnswer": "OM là trung trực của AB.",
+        "isCorrect": true,
+        "awardedPoints": 2.5,
+        "maxPoints": 3.5,
+        "aiExplanation": "Ý tưởng đúng 100%, cần bổ sung dẫn chứng tính chất hai tiếp tuyến cắt nhau (MA = MB) để trọn điểm trình bày vào 10.",
+        "knowledgeGapTag": "Lập luận hình học đầy đủ"
+      }
+    ],
+    "aiSummaryReport": "Quốc Bảo đạt 9,0/10đ Đề Thi Thử Vào 10 — nền tảng đại số & toán thực tế rất vững.",
+    "remedialPlan": [
+      "Tập thói quen ghi điều kiện Δ ≥ 0 trước khi dùng hệ thức Vi-ét để tránh mất 0,25đ đáng tiếc."
+    ],
+    "teacherNote": "Chờ Cô Phạm Thu Hà phê duyệt kết quả."
+  }
+]

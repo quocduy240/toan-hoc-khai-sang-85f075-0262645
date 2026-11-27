@@ -16,7 +16,7 @@
       "flashSalePriceVnd": 3150000,
       "gradeOrScope": "Lớp 6–7",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "prod-course-zpd8",
@@ -33,7 +33,7 @@
       "flashSaleActive": false,
       "gradeOrScope": "Lớp 8",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "prod-course-vao10",
@@ -51,7 +51,7 @@
       "flashSalePriceVnd": 6990000,
       "gradeOrScope": "Lớp 9 · Vào 10",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "prod-course-thpt12",
@@ -68,7 +68,7 @@
       "flashSaleActive": false,
       "gradeOrScope": "Lớp 12 · THPT",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "prod-course-1on1",
@@ -85,7 +85,7 @@
       "flashSaleActive": false,
       "gradeOrScope": "Lớp 6–12",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "prod-mat-thpt30",
@@ -103,7 +103,7 @@
       "flashSalePriceVnd": 239000,
       "gradeOrScope": "Lớp 12",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "prod-mat-vao10",
@@ -120,7 +120,7 @@
       "flashSaleActive": false,
       "gradeOrScope": "Lớp 9",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "prod-mat-zpd-bank",
@@ -137,7 +137,7 @@
       "flashSaleActive": false,
       "gradeOrScope": "Lớp 6–9",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "prod-mat-casio-guide",
@@ -154,7 +154,7 @@
       "flashSaleActive": false,
       "gradeOrScope": "Lớp 8–12",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "sku-casio-580vnx",
@@ -173,7 +173,7 @@
       "gradeOrScope": "Lớp 6–12 & Đại học",
       "imageKey": "casio580",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "sku-casio-880btg",
@@ -191,7 +191,7 @@
       "gradeOrScope": "Lớp 8–12",
       "imageKey": "casio880",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "sku-vinacal-680ex",
@@ -209,7 +209,7 @@
       "gradeOrScope": "Lớp 6–12",
       "imageKey": "vinacal680",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "sku-flexio-fx799vn",
@@ -227,7 +227,7 @@
       "gradeOrScope": "Lớp 6–12",
       "imageKey": "flexio799",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "saas-teacher-pro-month",
@@ -245,7 +245,7 @@
       "flashSalePriceVnd": 149000,
       "gradeOrScope": "Giáo viên cá nhân",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "saas-teacher-pro-year",
@@ -263,7 +263,7 @@
       "flashSalePriceVnd": 1390000,
       "gradeOrScope": "Giáo viên cả năm",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "saas-dept-annual",
@@ -280,7 +280,7 @@
       "flashSaleActive": false,
       "gradeOrScope": "Trường học / Trung tâm",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     },
     {
       "id": "saas-onboarding-setup",
@@ -297,7 +297,7 @@
       "flashSaleActive": false,
       "gradeOrScope": "Dịch vụ bổ trợ GV",
       "active": true,
-      "updatedAt": "2026-11-27T08:32:40.914Z"
+      "updatedAt": "2026-11-27T08:56:23.157Z"
     }
   ],
   "orders": [
@@ -1508,16 +1508,6 @@
   ],
   "notifications": [
     {
-      "category": "system",
-      "severity": "success",
-      "title": "Đã nạp lại Bộ Dữ Liệu Kiểm Thử Chuẩn (Full Mockdata)",
-      "message": "Toàn bộ 17 sản phẩm 4 nhóm, 12 đơn hàng 5 cổng TT Việt Nam, 16 bút toán Sổ Quỹ, 5 chiến dịch Flash Sale/Lễ Tết và 4 đối tác Affiliate đã sẵn sàng kiểm thử.",
-      "targetTab": "erp_overview",
-      "id": "ntf-1795768360915-53e5",
-      "read": false,
-      "createdAt": "2026-11-27T08:32:40.915Z"
-    },
-    {
       "id": "ntf-01",
       "category": "payment",
       "severity": "urgent",
@@ -1589,7 +1579,7 @@
       "message": "Đã nạp đủ 17 sản phẩm 4 nhóm, 12 đơn hàng 5 cổng thanh toán VN, 16 bút toán Sổ Quỹ, 5 chiến dịch Marketing và 4 đối tác Affiliate.",
       "targetTab": "erp_overview",
       "read": true,
-      "createdAt": "2026-11-27T08:32:40.914Z"
+      "createdAt": "2026-11-27T08:56:23.157Z"
     }
   ],
   "taxConfig": {
@@ -1602,5 +1592,5 @@
     "bankAccountNo": "1028996868",
     "citRatePercent": 20
   },
-  "lastSeededAt": "2026-11-27T08:32:40.914Z"
+  "lastSeededAt": "2026-11-27T08:56:23.157Z"
 }

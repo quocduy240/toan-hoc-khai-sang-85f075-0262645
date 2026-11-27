@@ -1,6 +1,6 @@
 {
-  "toankhaisang@gmail.com": {
-    "teacherKey": "toankhaisang@gmail.com",
+  "thaykhoi.tks@gmail.com": {
+    "teacherKey": "thaykhoi.tks@gmail.com",
     "preset": "grid_4_zpd",
     "showVideoStage": true,
     "showQuestionQueue": true,
@@ -10,11 +10,33 @@
     "orderMode": "boardFirst",
     "componentZooms": {
       "problem": 100,
-      "graph": 100,
+      "graph": 115,
       "whiteboard": 100,
       "scaffold": 100,
-      "bridge": 100
+      "bridge": 100,
+      "board": 110,
+      "prompt": 105
     },
-    "updatedAt": "2026-11-27T07:16:26.309Z"
+    "updatedAt": "2026-11-27T02:56:23.153Z"
+  },
+  "phamthuha.tks@gmail.com": {
+    "teacherKey": "phamthuha.tks@gmail.com",
+    "preset": "focus_single",
+    "showVideoStage": true,
+    "showQuestionQueue": true,
+    "showDistributionMatrix": true,
+    "showAiSidebar": true,
+    "showWarmReport": true,
+    "orderMode": "graphFirst",
+    "componentZooms": {
+      "problem": 100,
+      "graph": 125,
+      "whiteboard": 100,
+      "scaffold": 100,
+      "bridge": 100,
+      "board": 120,
+      "prompt": 100
+    },
+    "updatedAt": "2026-11-26T08:56:23.153Z"
   }
 }

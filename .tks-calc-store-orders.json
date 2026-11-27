@@ -1,0 +1,142 @@
+[
+  {
+    "id": "ord-seed-1",
+    "orderCode": "TKS-POS-2601",
+    "buyerName": "Phụ huynh em Lê Minh Châu (Lớp 8)",
+    "buyerRole": "parent",
+    "buyerEmail": "phuhuynh.minhchau@gmail.com",
+    "buyerPhone": "0912345678",
+    "shippingMethod": "home_delivery",
+    "shippingAddress": "45 Nguyễn Văn Trỗi, Quận Phú Nhuận, TP.HCM",
+    "paymentMethod": "cod",
+    "items": [
+      {
+        "skuId": "sku-casio-580vnx",
+        "skuName": "Casio fx-580VN X ClassWiz Chính Hãng (Tem Bitex)",
+        "quantity": 1,
+        "unitRetailVnd": 695000,
+        "unitWholesaleVnd": 540000
+      }
+    ],
+    "subtotalVnd": 695000,
+    "discountCode": "HS-GIOI12",
+    "discountPercent": 12,
+    "discountVnd": 83400,
+    "shippingFeeVnd": 30000,
+    "totalVnd": 641600,
+    "estimatedGrossProfitVnd": 71600,
+    "affiliateCode": "AFF-THAYKHOI",
+    "affiliateOwnerName": "ThS. Nguyễn Minh Khôi",
+    "affiliateCommissionVnd": 48928,
+    "affiliatePaid": false,
+    "status": "pending_confirm",
+    "adminNote": "Khách đặt từ giao diện Máy tính trong lớp #zpd — chờ gọi xác nhận giao tận nhà.",
+    "createdAt": "2026-11-27T06:56:23.153Z",
+    "updatedAt": "2026-11-27T06:56:23.153Z"
+  },
+  {
+    "id": "ord-seed-2",
+    "orderCode": "TKS-POS-2602",
+    "buyerName": "ThS. Lê Hoàng Nam",
+    "buyerRole": "teacher",
+    "buyerEmail": "lehoangnam.tks@gmail.com",
+    "buyerPhone": "0909555666",
+    "shippingMethod": "center_pickup",
+    "shippingAddress": "Nhận trực tiếp tại Cơ sở Toán Học Khai Sáng Phú Nhuận",
+    "paymentMethod": "bank_transfer_qr",
+    "items": [
+      {
+        "skuId": "sku-casio-880btg",
+        "skuName": "Casio fx-880BTG Chính Hãng (Tem Bitex · Chuẩn GDPT 2018)",
+        "quantity": 1,
+        "unitRetailVnd": 825000,
+        "unitWholesaleVnd": 645000
+      }
+    ],
+    "subtotalVnd": 825000,
+    "discountCode": "GV-TKS10",
+    "discountPercent": 10,
+    "discountVnd": 82500,
+    "shippingFeeVnd": 0,
+    "totalVnd": 742500,
+    "estimatedGrossProfitVnd": 97500,
+    "affiliateCode": "",
+    "affiliateOwnerName": "",
+    "affiliateCommissionVnd": 0,
+    "affiliatePaid": false,
+    "status": "packing",
+    "adminNote": "Đã nhận chuyển khoản VietQR — đang dán tem bảo hành 7 năm Bitex.",
+    "createdAt": "2026-11-26T23:56:23.153Z",
+    "updatedAt": "2026-11-27T03:56:23.153Z"
+  },
+  {
+    "id": "ord-seed-3",
+    "orderCode": "TKS-POS-2603",
+    "buyerName": "Phụ huynh em Phạm Quốc Bảo (Lớp 9)",
+    "buyerRole": "parent",
+    "buyerEmail": "phuhuynh.quocbao@gmail.com",
+    "buyerPhone": "0938777111",
+    "shippingMethod": "home_delivery",
+    "shippingAddress": "128 Điện Biên Phủ, Quận Bình Thạnh, TP.HCM",
+    "paymentMethod": "cod",
+    "items": [
+      {
+        "skuId": "sku-vinacal-680ex",
+        "skuName": "Vinacal 680EX Plus (Chuẩn Bộ GD&ĐT · 521 tính năng)",
+        "quantity": 1,
+        "unitRetailVnd": 565000,
+        "unitWholesaleVnd": 430000
+      }
+    ],
+    "subtotalVnd": 565000,
+    "discountCode": "",
+    "discountPercent": 0,
+    "discountVnd": 0,
+    "shippingFeeVnd": 30000,
+    "totalVnd": 595000,
+    "estimatedGrossProfitVnd": 135000,
+    "affiliateCode": "AFF-COHA",
+    "affiliateOwnerName": "Cô Phạm Thu Hà",
+    "affiliateCommissionVnd": 45200,
+    "affiliatePaid": false,
+    "status": "shipping_cod",
+    "adminNote": "Đã bàn giao GHTK (Mã vận đơn GHTK-TKS88921), thu hộ 595.000đ.",
+    "createdAt": "2026-11-26T08:56:23.153Z",
+    "updatedAt": "2026-11-26T22:56:23.153Z"
+  },
+  {
+    "id": "ord-seed-4",
+    "orderCode": "TKS-POS-2604",
+    "buyerName": "Em Trần Minh Quân (Lớp 8)",
+    "buyerRole": "student",
+    "buyerEmail": "minhquan.lop8@gmail.com",
+    "buyerPhone": "0987654321",
+    "shippingMethod": "home_delivery",
+    "shippingAddress": "22 Phan Xích Long, Quận Phú Nhuận, TP.HCM",
+    "paymentMethod": "bank_transfer_qr",
+    "items": [
+      {
+        "skuId": "sku-casio-580vnx",
+        "skuName": "Casio fx-580VN X ClassWiz Chính Hãng (Tem Bitex)",
+        "quantity": 2,
+        "unitRetailVnd": 695000,
+        "unitWholesaleVnd": 540000
+      }
+    ],
+    "subtotalVnd": 1390000,
+    "discountCode": "COMBO-LOP",
+    "discountPercent": 8,
+    "discountVnd": 111200,
+    "shippingFeeVnd": 0,
+    "totalVnd": 1278800,
+    "estimatedGrossProfitVnd": 198800,
+    "affiliateCode": "AFF-MINHQUAN",
+    "affiliateOwnerName": "Trần Minh Quân (HS Tiêu Biểu ZPD)",
+    "affiliateCommissionVnd": 63940,
+    "affiliatePaid": true,
+    "status": "delivered",
+    "adminNote": "Đã giao thành công & đối soát hoa hồng Affiliate.",
+    "createdAt": "2026-11-23T08:56:23.153Z",
+    "updatedAt": "2026-11-25T08:56:23.153Z"
+  }
+]

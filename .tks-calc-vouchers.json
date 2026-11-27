@@ -1,0 +1,26 @@
+[
+  {
+    "code": "GV-TKS10",
+    "label": "Ưu đãi 10% dành riêng Giáo viên đứng lớp",
+    "percentOff": 10,
+    "eligibleRole": "teacher",
+    "minQty": 1,
+    "active": true
+  },
+  {
+    "code": "HS-GIOI12",
+    "label": "Thưởng giảm 12% cho Học sinh học tốt / Vượt ZPD",
+    "percentOff": 12,
+    "eligibleRole": "student_honor",
+    "minQty": 1,
+    "active": true
+  },
+  {
+    "code": "COMBO-LOP15",
+    "label": "Ưu đãi nhóm lớp 15% khi đặt từ 3 máy trở lên",
+    "percentOff": 15,
+    "eligibleRole": "all",
+    "minQty": 3,
+    "active": true
+  }
+]

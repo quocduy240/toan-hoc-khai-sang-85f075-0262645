@@ -1,26 +1,50 @@
 [
   {
-    "id": "ref-1795757172146-a82b",
-    "refCode": "tks-ph-smoke",
-    "referrerName": "Phụ huynh Minh Quân",
-    "sourceChannel": "weekend_honor",
-    "landingPath": "/#zpd",
-    "createdAt": "2026-11-27T05:26:12.146Z"
-  },
-  {
     "id": "ref-seed-1",
-    "refCode": "tks-ph-hung",
-    "referrerName": "Anh Trần Quốc Hùng (Phụ huynh Minh Quân)",
-    "sourceChannel": "weekend_honor",
-    "landingPath": "/?ref=tks-ph-hung",
-    "createdAt": "2026-11-26T05:26:01.466Z"
+    "refCode": "TKS-KHOI2026",
+    "referrerName": "ThS. Nguyễn Minh Khôi",
+    "sourceChannel": "social_card",
+    "landingPath": "/?ref=TKS-KHOI2026#zpd",
+    "createdAt": "2026-11-21T08:56:23.153Z"
   },
   {
     "id": "ref-seed-2",
-    "refCode": "tks-ph-lan",
-    "referrerName": "Chị Lê Thị Lan (Phụ huynh Minh Quân)",
+    "refCode": "TKS-PH-MINHAN",
+    "referrerName": "Chị Nguyễn Thanh Hà (PH Lớp 8)",
+    "sourceChannel": "weekend_honor",
+    "landingPath": "/?ref=TKS-PH-MINHAN#library",
+    "createdAt": "2026-11-23T08:56:23.153Z"
+  },
+  {
+    "id": "ref-seed-3",
+    "refCode": "TKS-COHA-9A",
+    "referrerName": "Cô Phạm Thu Hà",
+    "sourceChannel": "resource_link",
+    "landingPath": "/?ref=TKS-COHA-9A#library",
+    "createdAt": "2026-11-24T08:56:23.153Z"
+  },
+  {
+    "id": "ref-seed-4",
+    "refCode": "TKS-MINHQUAN",
+    "referrerName": "Trần Minh Quân (HS Tiêu Biểu)",
     "sourceChannel": "a4_qr_code",
-    "landingPath": "/#library?ref=tks-ph-lan",
-    "createdAt": "2026-11-26T17:26:01.466Z"
+    "landingPath": "/?ref=TKS-MINHQUAN&store=1",
+    "createdAt": "2026-11-25T08:56:23.153Z"
+  },
+  {
+    "id": "ref-seed-5",
+    "refCode": "TKS-PH-MINHAN",
+    "referrerName": "Chị Nguyễn Thanh Hà (PH Lớp 8)",
+    "sourceChannel": "social_card",
+    "landingPath": "/?ref=TKS-PH-MINHAN&code=FLASH20",
+    "createdAt": "2026-11-26T18:56:23.153Z"
+  },
+  {
+    "id": "ref-seed-6",
+    "refCode": "TKS-KHOI2026",
+    "referrerName": "ThS. Nguyễn Minh Khôi",
+    "sourceChannel": "resource_link",
+    "landingPath": "/?ref=TKS-KHOI2026&store=1&code=THAYKHOI10",
+    "createdAt": "2026-11-27T04:56:23.153Z"
   }
 ]

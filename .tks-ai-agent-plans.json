@@ -1,0 +1,63 @@
+[
+  {
+    "id": "free_basic",
+    "name": "AI Soạn Đề Cơ Bản (Miễn phí)",
+    "billingCycle": "free",
+    "retailPriceVnd": 0,
+    "wholesaleApiCostVnd": 6000,
+    "monthlyQuota": 5,
+    "seatsIncluded": 1,
+    "targetAudience": "Giáo viên trải nghiệm soạn đề chuẩn Bộ GD&ĐT",
+    "highlights": [
+      "5 lượt sinh đề & gợi ý câu hỏi toán mỗi tháng",
+      "Dùng toàn bộ khung biểu mẫu đề chuẩn Bộ GD&ĐT mới nhất",
+      "Kiểm tra nhanh cú pháp công thức LaTeX & xuất phiếu A4"
+    ]
+  },
+  {
+    "id": "teacher_pro_monthly",
+    "name": "AI Agent Chuyên Gia Soạn Đề (Gói Tháng)",
+    "billingCycle": "monthly",
+    "retailPriceVnd": 149000,
+    "wholesaleApiCostVnd": 28000,
+    "monthlyQuota": 80,
+    "seatsIncluded": 1,
+    "targetAudience": "Giáo viên đứng lớp dạy thêm, ôn thi vào 10 & THPT QG",
+    "highlights": [
+      "80 lượt/tháng sinh trọn bộ đề, ma trận đặc tả & thang điểm chi tiết",
+      "Huấn luyện AI Agent theo phong cách ra đề cá nhân của từng thầy cô",
+      "Tự trộn 4 mã đề, sinh câu hỏi tương tự theo vùng ZPD & AI chấm bài online"
+    ],
+    "recommended": true
+  },
+  {
+    "id": "teacher_pro_annual",
+    "name": "AI Agent Chuyên Gia Soạn Đề (Trọn Gói Năm)",
+    "billingCycle": "annual",
+    "retailPriceVnd": 1390000,
+    "wholesaleApiCostVnd": 320000,
+    "monthlyQuota": 100,
+    "seatsIncluded": 1,
+    "targetAudience": "Giáo viên sử dụng xuyên suốt năm học (Tiết kiệm 22%)",
+    "highlights": [
+      "100 lượt/tháng suốt 12 tháng · Ưu tiên mô hình giải Toán chuyên sâu",
+      "Lưu không giới hạn bộ đề cá nhân & giáo trình theo lớp dạy",
+      "Tặng mã giảm 10% khi mua máy tính cầm tay cho lớp & kích hoạt Affiliate 8%"
+    ]
+  },
+  {
+    "id": "center_department_annual",
+    "name": "Gói Tổ Bộ Môn / Trung Tâm (Giá Sỉ 10 Giáo Viên)",
+    "billingCycle": "annual",
+    "retailPriceVnd": 4900000,
+    "wholesaleApiCostVnd": 1150000,
+    "monthlyQuota": 450,
+    "seatsIncluded": 10,
+    "targetAudience": "Trường học, tổ Toán & trung tâm bồi dưỡng (chỉ 40.800đ/GV/tháng)",
+    "highlights": [
+      "450 lượt/tháng dùng chung cho tối đa 10 tài khoản giáo viên",
+      "SuperAdmin phân bổ quota từng thầy cô & duyệt chuẩn đề toàn trung tâm",
+      "Báo cáo tiến độ chấm bài AI và lỗ hổng kiến thức theo từng lớp học"
+    ]
+  }
+]

@@ -1,0 +1,41 @@
+{
+  "stu-1": {
+    "studentId": "stu-1",
+    "studentName": "Nguyễn Minh An",
+    "parentName": "Chị Nguyễn Thanh Hà",
+    "zaloPhone": "0908123456",
+    "email": "phuhuynh.minhan@gmail.com",
+    "receiveSessionReport": true,
+    "receiveTranscript": true,
+    "receiveUrgentZpdAlert": true,
+    "frequency": "every_session",
+    "isRegistered": true,
+    "updatedAt": "2026-11-25T08:56:23.153Z"
+  },
+  "stu-2": {
+    "studentId": "stu-2",
+    "studentName": "Trần Minh Quân",
+    "parentName": "Anh Trần Quốc Việt",
+    "zaloPhone": "",
+    "email": "",
+    "receiveSessionReport": true,
+    "receiveTranscript": true,
+    "receiveUrgentZpdAlert": true,
+    "frequency": "every_session",
+    "isRegistered": false,
+    "updatedAt": "2026-11-26T08:56:23.153Z"
+  },
+  "stu-3": {
+    "studentId": "stu-3",
+    "studentName": "Lê Gia Hân",
+    "parentName": "Chị Lê Mỹ Linh",
+    "zaloPhone": "0912889900",
+    "email": "phuhuynh.giahan@gmail.com",
+    "receiveSessionReport": true,
+    "receiveTranscript": true,
+    "receiveUrgentZpdAlert": false,
+    "frequency": "weekly_digest",
+    "isRegistered": true,
+    "updatedAt": "2026-11-26T20:56:23.153Z"
+  }
+}

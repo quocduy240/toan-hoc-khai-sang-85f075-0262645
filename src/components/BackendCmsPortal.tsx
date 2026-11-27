@@ -186,13 +186,24 @@ export function BackendCmsPortal({
     setErpSeeding(true);
     setSaveBanner(null);
     try {
-      const res = await fetch('/api/erp/seed-reset', { method: 'POST' });
+      const res = await fetch('/api/system/seed-all', { method: 'POST' });
       if (res.ok) {
         const data = await res.json();
-        setErpData(data);
+        if (data.erp) {
+          setErpData(data.erp);
+        } else {
+          await refreshErpBootstrap();
+        }
+        if (data.cms) {
+          setDraft(data.cms);
+          onCmsUpdated(data.cms);
+        }
+        const s = data.summary;
         setSaveBanner({
           type: 'ok',
-          text: 'Đã nạp đầy đủ Bộ Dữ Liệu Kiểm Thử Chuẩn (17 sản phẩm 4 nhóm, 12 đơn hàng 5 cổng thanh toán VN, 16 bút toán Sổ Quỹ, 5 chiến dịch Flash Sale/Lễ Tết & 4 đối tác Affiliate)!',
+          text: s
+            ? `Đã nạp toàn bộ Mockdata chuẩn FE + BE: ${s.backendErpAndGovernance.erpCatalogProducts} SP POS, ${s.backendErpAndGovernance.erpPosOrders} đơn 5 cổng VN, ${s.backendErpAndGovernance.erpCashbookEntries} bút toán Sổ Quỹ, ${s.frontend.onlineAssignments} đề thi online (${s.frontend.onlineSubmissions} bài nộp), ${s.classroomAndRoles.activeSessions} phiên lớp & ${s.classroomAndRoles.securityAlerts} cảnh báo bảo mật!`
+            : 'Đã nạp toàn bộ Bộ Dữ Liệu Kiểm Thử Chuẩn cho toàn dự án Frontend & Backend!',
         });
       }
     } finally {
@@ -807,11 +818,11 @@ export function BackendCmsPortal({
               type="button"
               disabled={erpSeeding}
               onClick={() => void handleResetFullErpSeed()}
-              title="Nạp lại toàn bộ dữ liệu mẫu chuẩn để kiểm thử POS, Kế toán, Thuế, Flash Sale & Affiliate"
+              title="Nạp lại toàn bộ dữ liệu mẫu chuẩn cho cả Frontend và Backend (CMS, Lớp ZPD, Thư viện, Đề thi Online, POS KiotViet, Thuế, Flash Sale, Affiliate, Giám sát Hiệu trưởng & Bảo mật)"
               className="hidden md:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/20 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Database className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{erpSeeding ? 'Đang nạp...' : 'Nạp Mockdata Test'}</span>
+              <span>{erpSeeding ? 'Đang nạp...' : 'Nạp Mockdata FE + BE'}</span>
             </button>
 
             <button

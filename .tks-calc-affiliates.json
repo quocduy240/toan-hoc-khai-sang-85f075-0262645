@@ -1,0 +1,41 @@
+[
+  {
+    "code": "AFF-THAYKHOI",
+    "ownerName": "ThS. Nguyễn Minh Khôi",
+    "ownerEmail": "thaykhoi.tks@gmail.com",
+    "ownerRole": "teacher",
+    "commissionRatePercent": 8,
+    "clicksCount": 46,
+    "ordersCount": 5,
+    "totalRevenueVnd": 3425000,
+    "totalCommissionVnd": 274000,
+    "paidCommissionVnd": 140000,
+    "createdAt": "2026-11-09T08:56:23.153Z"
+  },
+  {
+    "code": "AFF-COHA",
+    "ownerName": "Cô Phạm Thu Hà",
+    "ownerEmail": "phamthuha.tks@gmail.com",
+    "ownerRole": "teacher",
+    "commissionRatePercent": 8,
+    "clicksCount": 29,
+    "ordersCount": 3,
+    "totalRevenueVnd": 2150000,
+    "totalCommissionVnd": 172000,
+    "paidCommissionVnd": 95000,
+    "createdAt": "2026-11-13T08:56:23.153Z"
+  },
+  {
+    "code": "AFF-MINHQUAN",
+    "ownerName": "Trần Minh Quân (HS Tiêu Biểu ZPD)",
+    "ownerEmail": "minhquan.lop8@gmail.com",
+    "ownerRole": "student",
+    "commissionRatePercent": 5,
+    "clicksCount": 19,
+    "ordersCount": 2,
+    "totalRevenueVnd": 1390000,
+    "totalCommissionVnd": 69500,
+    "paidCommissionVnd": 0,
+    "createdAt": "2026-11-19T08:56:23.153Z"
+  }
+]
