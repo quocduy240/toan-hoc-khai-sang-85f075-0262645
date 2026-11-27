@@ -39,11 +39,16 @@ import {
   Tag,
   Calculator,
   BookMarked,
+  ClipboardCheck,
+  ShoppingBag,
 } from 'lucide-react';
 import { MoetCalculatorWidget } from './MoetCalculatorWidget';
 import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
 import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
 import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
+import { MathExamAuthoringStudio } from './MathExamAuthoringStudio';
+import { OnlineExamGradingModal } from './OnlineExamGradingModal';
+import { CalculatorStoreModal } from './CalculatorStoreModal';
 import { buildQrSvgDataUrl } from '../utils/qrSvgGenerator';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
@@ -199,6 +204,11 @@ export function ResourceLibraryHub({
   const [socialSharePayload, setSocialSharePayload] = useState<SocialSharePayload | null>(null);
   const [showLibraryHandbook, setShowLibraryHandbook] = useState(false);
   const [upgradeProposalCtx, setUpgradeProposalCtx] = useState<string | null>(null);
+  const [onlineExamOpen, setOnlineExamOpen] = useState(false);
+  const [calcStoreOpen, setCalcStoreOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('calc_shop') === '1';
+  });
 
   // New Folder inline modal state
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -1232,6 +1242,22 @@ export function ResourceLibraryHub({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => setOnlineExamOpen(true)}
+                className="h-10 px-3.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ClipboardCheck className="w-4 h-4 text-emerald-700" />
+                <span>Bài Kiểm Tra Online & Chấm AI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalcStoreOpen(true)}
+                className="h-10 px-3.5 rounded-lg border border-slate-200 bg-white hover:border-[#0F2D52] text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4 text-[#C8102E]" />
+                <span>Mua Máy Tính GD&ĐT</span>
+              </button>
             </div>
 
             {/* Active Owner Identity or Demo Teacher/Student Switcher */}
@@ -2432,305 +2458,91 @@ export function ResourceLibraryHub({
       )}
 
       {/* ===================================================================== */}
-      {/* CREATE / UPLOAD / EDIT RESOURCE MODAL                                 */}
+      {/* UPGRADED GOOGLE-DOCS-STYLE MATH EXAM & RESOURCE AUTHORING STUDIO      */}
       {/* ===================================================================== */}
-      {editorOpen && (
-        <div
-          className="tks-no-print fixed inset-0 z-50 bg-[#0A203B]/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="library-editor-title"
-        >
-          <form
-            onSubmit={(e) => void handleSubmitResourceForm(e)}
-            className="bg-white border border-slate-200 rounded-xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden"
-          >
-            <div className="bg-[#0F2D52] text-white px-5 py-3.5 flex items-center justify-between">
-              <h2 id="library-editor-title" className="font-display text-base font-bold text-white">
-                {editingItemId ? 'Chỉnh sửa Học liệu Thư viện' : 'Thêm Học liệu / Đề thi / Video mới'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setEditorOpen(false)}
-                className="w-8 h-8 rounded-lg hover:bg-white/15 inline-flex items-center justify-center text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      <MathExamAuthoringStudio
+        isOpen={editorOpen}
+        editingItemId={editingItemId}
+        canPublishToCenter={canPublishToCenter}
+        teacherEmail={activeProfile.email}
+        teacherName={activeProfile.name}
+        folders={folders}
+        isMyFolder={(f) => isMyItem(f)}
+        formTitle={formTitle}
+        setFormTitle={setFormTitle}
+        formType={formType}
+        setFormType={setFormType}
+        formScope={formScope}
+        setFormScope={setFormScope}
+        formGrade={formGrade}
+        setFormGrade={setFormGrade}
+        formTopic={formTopic}
+        setFormTopic={setFormTopic}
+        formZpd={formZpd}
+        setFormZpd={setFormZpd}
+        formFolderId={formFolderId}
+        setFormFolderId={setFormFolderId}
+        formAccent={formAccent}
+        setFormAccent={setFormAccent}
+        formSummary={formSummary}
+        setFormSummary={setFormSummary}
+        formContent={formContent}
+        setFormContent={setFormContent}
+        formLatexInput={formLatexInput}
+        setFormLatexInput={setFormLatexInput}
+        formTagsInput={formTagsInput}
+        setFormTagsInput={setFormTagsInput}
+        formVideoUrl={formVideoUrl}
+        setFormVideoUrl={setFormVideoUrl}
+        formExternalUrl={formExternalUrl}
+        setFormExternalUrl={setFormExternalUrl}
+        formPersonalNote={formPersonalNote}
+        setFormPersonalNote={setFormPersonalNote}
+        formAttachmentName={formAttachmentName}
+        setFormAttachmentName={setFormAttachmentName}
+        setFormAttachmentMime={setFormAttachmentMime}
+        setFormAttachmentDataUrl={setFormAttachmentDataUrl}
+        fileInputRef={fileInputRef}
+        onFileSelected={handleFileSelected}
+        savingForm={savingForm}
+        onClose={() => setEditorOpen(false)}
+        onSubmitForm={handleSubmitResourceForm}
+        onAssignOnlineExam={async (payload) => {
+          const res = await fetch('/api/exam-studio/assignments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...payload,
+              resourceId: editingItemId || `lib-${Date.now()}`,
+              teacherEmail: activeProfile.email,
+              teacherName: activeProfile.name,
+            }),
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => null);
+            throw new Error(errData?.error || 'Không thể phát hành đề Online.');
+          }
+          setToast(`Đã giao bài Online "${payload.title}" tới ${payload.groupName}!`);
+        }}
+      />
 
-            <div className="p-5 overflow-y-auto space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="sm:col-span-2 block">
-                  <span className="font-semibold text-[#0F2D52]">Tiêu đề tài liệu *</span>
-                  <input
-                    type="text"
-                    required
-                    value={formTitle}
-                    onChange={(e) => setFormTitle(e.target.value)}
-                    placeholder="VD: Đề kiểm tra giữa kỳ 1 Toán 8 (Chuẩn ZPD có đáp án)"
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
+      {/* ONLINE EXAM TAKING & AI + TEACHER HYBRID GRADING MODAL */}
+      <OnlineExamGradingModal
+        isOpen={onlineExamOpen}
+        onClose={() => setOnlineExamOpen(false)}
+        userRole={activeProfile.role}
+        userName={activeProfile.name}
+        userEmail={activeProfile.email}
+      />
 
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Loại học liệu</span>
-                  <select
-                    value={formType}
-                    onChange={(e) => {
-                      const next = e.target.value as LibraryResourceType;
-                      setFormType(next);
-                      setFormAccent(LIBRARY_TYPE_META[next].defaultAccent);
-                    }}
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
-                  >
-                    <option value="exam">Đề thi & Phiếu bài tập</option>
-                    <option value="document">Tài liệu & Giáo án</option>
-                    <option value="video">Video bài giảng</option>
-                    <option value="resource">Tài nguyên & Công thức</option>
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Không gian lưu trữ</span>
-                  <select
-                    value={formScope}
-                    onChange={(e) => setFormScope(e.target.value as LibraryScope)}
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
-                  >
-                    <option value="personal">Thư viện Cá nhân của tôi (Riêng tư)</option>
-                    {canPublishToCenter && (
-                      <option value="center_shared">Thư viện Chung Trung tâm TKS (Tất cả cùng xem)</option>
-                    )}
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Khối lớp</span>
-                  <select
-                    value={formGrade}
-                    onChange={(e) => setFormGrade(e.target.value)}
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
-                  >
-                    {LIBRARY_GRADE_OPTIONS.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Chuyên đề / Chủ đề</span>
-                  <input
-                    type="text"
-                    value={formTopic}
-                    onChange={(e) => setFormTopic(e.target.value)}
-                    placeholder="VD: Hệ thức Vi-ét, Đạo hàm, Hình học 9..."
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Vùng ZPD</span>
-                  <select
-                    value={formZpd}
-                    onChange={(e) => setFormZpd(e.target.value as LibraryZpdZone)}
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
-                  >
-                    <option value="all">Đa vùng ZPD</option>
-                    <option value="actual">Vùng Hiện Tại (Tự làm)</option>
-                    <option value="zpd">Vùng Phát Triển Gần (ZPD)</option>
-                    <option value="scaffold">Vùng Giàn Giáo (Gợi mở)</option>
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Xếp vào Thư mục</span>
-                  <select
-                    value={formFolderId}
-                    onChange={(e) => setFormFolderId(e.target.value)}
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
-                  >
-                    <option value="">(Chưa xếp thư mục)</option>
-                    {folders
-                      .filter((f) => f.scope === formScope || isMyItem(f))
-                      .map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              </div>
-
-              {/* Color Swatches + Tags */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <span className="font-semibold text-[#0F2D52] block mb-1.5">Màu bìa trực quan</span>
-                  <div className="flex items-center gap-2">
-                    {LIBRARY_ACCENT_SWATCHES.map((sw) => (
-                      <button
-                        key={sw.id}
-                        type="button"
-                        onClick={() => setFormAccent(sw.hex)}
-                        title={sw.label}
-                        className={`w-7 h-7 rounded cursor-pointer border-2 ${
-                          formAccent === sw.hex ? 'border-slate-900 scale-110' : 'border-transparent'
-                        }`}
-                        style={{ backgroundColor: sw.hex }}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Nhãn #tag (cách nhau dấu phẩy)</span>
-                  <input
-                    type="text"
-                    value={formTagsInput}
-                    onChange={(e) => setFormTagsInput(e.target.value)}
-                    placeholder="Đề thi ZPD, In A4, Có đáp án"
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                  />
-                </label>
-              </div>
-
-              <label className="block">
-                <span className="font-semibold text-[#0F2D52]">Tóm tắt ngắn</span>
-                <input
-                  type="text"
-                  value={formSummary}
-                  onChange={(e) => setFormSummary(e.target.value)}
-                  placeholder="Mô tả 1–2 câu giúp dễ tìm và dễ chọn trên kệ sách..."
-                  className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                />
-              </label>
-
-              <label className="block">
-                <span className="font-semibold text-[#0F2D52]">
-                  Nội dung Đề bài / Giáo án / Bài giảng (Hỗ trợ tiêu đề ## và gạch đầu dòng -)
-                </span>
-                <textarea
-                  rows={6}
-                  value={formContent}
-                  onChange={(e) => setFormContent(e.target.value)}
-                  placeholder={'## PHẦN I · CÂU HỎI\n- Câu 1: Giải phương trình...\n## HƯỚNG DẪN GIẢI\n- Bước 1:...'}
-                  className="mt-1 w-full p-3 rounded-lg border border-slate-300 font-sans text-xs text-[#0F2D52] leading-relaxed"
-                />
-              </label>
-
-              <label className="block">
-                <span className="font-semibold text-[#0F2D52]">
-                  Công thức Toán LaTeX (Mỗi dòng 1 công thức — tự động hiển thị sắc nét bằng KaTeX)
-                </span>
-                <textarea
-                  rows={2}
-                  value={formLatexInput}
-                  onChange={(e) => setFormLatexInput(e.target.value)}
-                  placeholder={'\\Delta = b^2 - 4ac\nx = \\frac{-b \\pm \\sqrt{\\Delta}}{2a}'}
-                  className="mt-1 w-full p-2.5 rounded-lg border border-slate-300 font-mono text-xs text-[#0F2D52]"
-                />
-              </label>
-
-              {/* Video URL + External Link + File Upload */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Link Video bài giảng (YouTube / Vimeo / MP4)</span>
-                  <input
-                    type="url"
-                    value={formVideoUrl}
-                    onChange={(e) => setFormVideoUrl(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=..."
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                  />
-                </label>
-                <label className="block">
-                  <span className="font-semibold text-[#0F2D52]">Link tài nguyên ngoài (Drive / GeoGebra...)</span>
-                  <input
-                    type="url"
-                    value={formExternalUrl}
-                    onChange={(e) => setFormExternalUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                  />
-                </label>
-              </div>
-
-              {/* File Upload */}
-              <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-dashed border-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-semibold text-[#0F2D52]">
-                    Đính kèm tệp trực tiếp (PDF, Ảnh bài chụp, Word, TXT ≤ 1.7MB)
-                  </p>
-                  <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                    {formAttachmentName
-                      ? `Đã chọn tệp: ${formAttachmentName}`
-                      : 'Chưa đính kèm tệp gốc — có thể để trống nếu đã nhập nội dung ở trên.'}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.txt,.md"
-                    onChange={handleFileSelected}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Chọn tệp</span>
-                  </button>
-                  {formAttachmentName && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFormAttachmentName('');
-                        setFormAttachmentMime('');
-                        setFormAttachmentDataUrl(undefined);
-                      }}
-                      className="h-9 px-2.5 rounded-lg border border-red-200 text-[#C8102E] text-xs cursor-pointer"
-                    >
-                      Gỡ
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <label className="block">
-                <span className="font-semibold text-[#0F2D52]">Ghi chú riêng ban đầu</span>
-                <input
-                  type="text"
-                  value={formPersonalNote}
-                  onChange={(e) => setFormPersonalNote(e.target.value)}
-                  placeholder="Nhắc nhở sử dụng cho buổi dạy hoặc lưu ý tự ôn tập..."
-                  className="mt-1 w-full h-10 px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                />
-              </label>
-            </div>
-
-            <div className="px-5 py-3.5 bg-[#F8FAFC] border-t border-slate-200 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setEditorOpen(false)}
-                className="h-10 px-4 rounded-lg border border-slate-300 text-xs font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                disabled={savingForm}
-                className="h-10 px-5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                <span>{editingItemId ? 'Lưu cập nhật' : 'Lưu vào Thư viện'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* EMBEDDED MOET CALCULATOR POS & AFFILIATE STOREFRONT */}
+      <CalculatorStoreModal
+        isOpen={calcStoreOpen}
+        onClose={() => setCalcStoreOpen(false)}
+        buyerRole={activeProfile.role === 'teacher' || activeProfile.role === 'admin' ? 'teacher' : 'student'}
+        defaultBuyerName={activeProfile.name}
+        defaultBuyerEmail={activeProfile.email}
+      />
 
       {/* ===================================================================== */}
       {/* CLEAN A4 PRINT-ONLY SHEET (VISIBLE ONLY DURING window.print())        */}

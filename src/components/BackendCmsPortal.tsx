@@ -30,9 +30,11 @@ import {
   BookMarked,
   Inbox,
   Lightbulb,
+  ShoppingBag,
 } from 'lucide-react';
 import { AdminAcademyManager } from './AdminAcademyManager';
 import { AdminPlatformGovernancePanel } from './AdminPlatformGovernancePanel';
+import { AdminCommerceAndAiAgentPanel } from './AdminCommerceAndAiAgentPanel';
 import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
 import { SuperAdminUpgradeInbox } from './SuperAdminUpgradeInbox';
 import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
@@ -82,6 +84,7 @@ export type BackendTab =
   | 'academy_roster'
   | 'academy_schedule'
   | 'platform_controls'
+  | 'pos_ai_commerce'
   | 'youtube_archive'
   | 'governance'
   | 'backend_handbook'
@@ -616,6 +619,7 @@ export function BackendCmsPortal({
     { id: 'academy_roster', label: 'DS GV · HS · Phụ huynh', icon: GraduationCap },
     { id: 'academy_schedule', label: 'Lịch học & Nhắc 10p', icon: Calendar },
     { id: 'platform_controls', label: 'Máy tính GD&ĐT · Bảo mật · MXH', icon: Calculator },
+    { id: 'pos_ai_commerce', label: 'POS Máy tính · Affiliate & AI Agent', icon: ShoppingBag },
     { id: 'youtube_archive', label: 'Kênh YouTube & AI Duyệt', icon: Youtube },
     { id: 'articles', label: `Bài viết (${draft.articles.length})`, icon: FileText },
     { id: 'faqs', label: `FAQ (${draft.faqs.length})`, icon: HelpCircle },
@@ -1701,6 +1705,8 @@ export function BackendCmsPortal({
           )}
 
           {activeTab === 'platform_controls' && <AdminPlatformGovernancePanel />}
+
+          {activeTab === 'pos_ai_commerce' && <AdminCommerceAndAiAgentPanel />}
 
           {activeTab === 'backend_handbook' && (
             <InteractiveZpdHandbook

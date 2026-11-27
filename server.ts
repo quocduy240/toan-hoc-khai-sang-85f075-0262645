@@ -84,6 +84,26 @@ import type {
   UpgradeProposalRecord,
   UpgradeProposalStatus,
 } from './src/types/handbookAndUpgrades.ts';
+import {
+  DEFAULT_AI_AGENT_PLANS,
+  DEFAULT_CALCULATOR_STORE_SKUS,
+  DEFAULT_DISCOUNT_VOUCHERS,
+  DEFAULT_MOET_EXAM_TEMPLATES,
+  type AffiliatePartnerRecord,
+  type AiAgentPlanSpec,
+  type AiAgentTierId,
+  type CalculatorOrderItem,
+  type CalculatorOrderRecord,
+  type CalculatorOrderStatus,
+  type CalculatorStoreSku,
+  type DiscountVoucherRule,
+  type GradedQuestionDetail,
+  type MoetExamTemplate,
+  type OnlineExamAssignment,
+  type OnlineExamQuestionItem,
+  type StudentExamSubmission,
+  type TeacherAgentLicense,
+} from './src/types/examStudioAndCommerce.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -6444,6 +6464,1109 @@ app.post('/api/principal/observations', (req: Request, res: Response) => {
   principalObservationsStore = [record, ...principalObservationsStore.slice(0, 99)];
   saveJsonFile(PRINCIPAL_OBS_FILE, principalObservationsStore);
   res.status(201).json({ ok: true, observation: record });
+});
+
+// =============================================================================
+// 23. MATH EXAM STUDIO, AI AGENT WHOLESALE/RETAIL SAAS, ONLINE GRADING & POS STORE
+// =============================================================================
+const MOET_TEMPLATES_FILE = path.resolve(__dirname, '.tks-moet-templates.json');
+const AI_LICENSES_FILE = path.resolve(__dirname, '.tks-ai-agent-licenses.json');
+const AI_PLANS_FILE = path.resolve(__dirname, '.tks-ai-agent-plans.json');
+const ONLINE_ASSIGNMENTS_FILE = path.resolve(__dirname, '.tks-online-assignments.json');
+const ONLINE_SUBMISSIONS_FILE = path.resolve(__dirname, '.tks-online-submissions.json');
+const CALC_SKUS_FILE = path.resolve(__dirname, '.tks-calc-store-skus.json');
+const CALC_ORDERS_FILE = path.resolve(__dirname, '.tks-calc-store-orders.json');
+const CALC_AFFILIATES_FILE = path.resolve(__dirname, '.tks-calc-affiliates.json');
+const CALC_VOUCHERS_FILE = path.resolve(__dirname, '.tks-calc-vouchers.json');
+
+let moetTemplatesStore: MoetExamTemplate[] = loadJsonFile(
+  MOET_TEMPLATES_FILE,
+  DEFAULT_MOET_EXAM_TEMPLATES
+);
+let aiAgentPlansStore: AiAgentPlanSpec[] = loadJsonFile(
+  AI_PLANS_FILE,
+  DEFAULT_AI_AGENT_PLANS
+);
+let teacherAgentLicensesStore: Record<string, TeacherAgentLicense> = loadJsonFile(
+  AI_LICENSES_FILE,
+  {
+    'thaykhoi.tks@gmail.com': {
+      teacherEmail: 'thaykhoi.tks@gmail.com',
+      teacherName: 'ThS. Nguyễn Minh Khôi',
+      planId: 'teacher_pro_annual',
+      status: 'active',
+      quotaMonthly: 100,
+      quotaUsedThisMonth: 14,
+      personaPrompt:
+        'Ưu tiên phương pháp Khai Sáng Vygotsky ZPD, diễn giải bản chất hình học – đại số rõ ràng, luôn gắn bối cảnh thực tiễn Việt Nam và thang điểm chi tiết.',
+      preferredCircularCode: 'MOET-THPT-2025',
+      activatedAt: new Date(Date.now() - 20 * 86400_000).toISOString(),
+      expiresAt: new Date(Date.now() + 345 * 86400_000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+    'phamthuha.tks@gmail.com': {
+      teacherEmail: 'phamthuha.tks@gmail.com',
+      teacherName: 'Cô Phạm Thu Hà',
+      planId: 'free_basic',
+      status: 'pending_approval',
+      quotaMonthly: 5,
+      quotaUsedThisMonth: 4,
+      personaPrompt: 'Chuyên đề Hình học không gian & ôn thi vào 10 có sơ đồ phân tích ngược.',
+      preferredCircularCode: 'MOET-VAO10-2025',
+      requestedPlanId: 'teacher_pro_monthly',
+      requestedNote: 'Đăng ký gói Tháng để soạn bộ đề thi thử vào 10 cho nhóm 9A.',
+      activatedAt: new Date(Date.now() - 10 * 86400_000).toISOString(),
+      expiresAt: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+  }
+);
+
+let onlineAssignmentsStore: OnlineExamAssignment[] = loadJsonFile(ONLINE_ASSIGNMENTS_FILE, [
+  {
+    id: 'assign-seed-1',
+    resourceId: 'lib-center-exam-01',
+    title: 'Đề Chẩn Đoán ZPD: Phương Trình & Hàm Số (Online · Tự chấm AI + Thầy duyệt)',
+    grade: 'Lớp 8',
+    groupName: 'Nhóm Đa Cấp ZPD Tối Thứ 5 (Lớp 8)',
+    teacherEmail: 'thaykhoi.tks@gmail.com',
+    teacherName: 'ThS. Nguyễn Minh Khôi',
+    durationMinutes: 45,
+    dueDateLabel: '21:00 Chủ nhật tuần này',
+    gradingMode: 'ai_then_teacher_approve',
+    questions: [
+      {
+        id: 'q1',
+        label: 'Câu 1 (2,5đ)',
+        promptText: 'Giải phương trình bậc nhất: 3x - 9 = 0 và nêu ý nghĩa hình học của nghiệm.',
+        latex: '3x - 9 = 0',
+        maxPoints: 2.5,
+        questionType: 'short_answer',
+        expectedAnswer: 'x = 3; là hoành độ giao điểm của đường thẳng y = 3x - 9 với trục hoành Ox.',
+        topicTag: 'Phương trình bậc nhất',
+      },
+      {
+        id: 'q2',
+        label: 'Câu 2 (3,5đ)',
+        promptText:
+          'Một bể đang có 120 lít nước, mở vòi chảy thêm 15 lít/phút. Lập công thức V(t) và tìm t để bể đạt 345 lít.',
+        latex: 'V(t) = 15t + 120',
+        maxPoints: 3.5,
+        questionType: 'essay',
+        expectedAnswer: 'V(t) = 15t + 120; giải 15t + 120 = 345 suy ra t = 15 phút.',
+        topicTag: 'Mô hình hóa hàm số bậc nhất',
+      },
+      {
+        id: 'q3',
+        label: 'Câu 3 (4,0đ)',
+        promptText:
+          'Tìm tham số m để hai đường thẳng y = (m - 1)x + 3 và y = 2x - 1 cắt nhau tại điểm có hoành độ dương.',
+        latex: 'x_0 = \\frac{-4}{m - 3} > 0',
+        maxPoints: 4.0,
+        questionType: 'essay',
+        expectedAnswer: 'Điều kiện cắt nhau m != 3. Phương trình hoành độ giao điểm (m - 3)x = -4 => x = -4/(m - 3) > 0 => m < 3.',
+        topicTag: 'Tham số & Tương giao đường thẳng',
+      },
+    ],
+    createdAt: new Date(Date.now() - 86400_000).toISOString(),
+  },
+]);
+
+let onlineSubmissionsStore: StudentExamSubmission[] = loadJsonFile(ONLINE_SUBMISSIONS_FILE, [
+  {
+    id: 'sub-seed-1',
+    assignmentId: 'assign-seed-1',
+    studentName: 'Trần Minh Quân',
+    studentEmail: 'minhquan.lop8@gmail.com',
+    grade: 'Lớp 8',
+    submittedAt: new Date(Date.now() - 7200_000).toISOString(),
+    answers: {
+      q1: '3x = 9 => x = 3. Đây là điểm cắt trục Ox tại (3;0).',
+      q2: 'V(t) = 15t + 120. Khi V = 345 => 15t = 225 => t = 15 phút.',
+      q3: 'Em giải (m-1)x + 3 = 2x - 1 => (m-3)x = -4 => x = -4/(m-3) > 0 => m - 3 > 0 => m > 3.',
+    },
+    status: 'ai_graded',
+    aiSuggestedScore: 7.5,
+    finalApprovedScore: 7.5,
+    maxScore: 10,
+    details: [
+      {
+        questionId: 'q1',
+        studentAnswer: '3x = 9 => x = 3. Đây là điểm cắt trục Ox tại (3;0).',
+        isCorrect: true,
+        awardedPoints: 2.5,
+        maxPoints: 2.5,
+        aiExplanation: 'Chính xác tuyệt đối cả phép giải đại số và ý nghĩa hình học giao trục Ox.',
+        knowledgeGapTag: 'Vững nền tảng',
+      },
+      {
+        questionId: 'q2',
+        studentAnswer: 'V(t) = 15t + 120. Khi V = 345 => 15t = 225 => t = 15 phút.',
+        isCorrect: true,
+        awardedPoints: 3.5,
+        maxPoints: 3.5,
+        aiExplanation: 'Lập đúng hàm số tuyến tính mô hình hóa thực tế và tính chuẩn t = 15 phút.',
+        knowledgeGapTag: 'Vững nền tảng',
+      },
+      {
+        questionId: 'q3',
+        studentAnswer:
+          'Em giải (m-1)x + 3 = 2x - 1 => (m-3)x = -4 => x = -4/(m-3) > 0 => m - 3 > 0 => m > 3.',
+        isCorrect: false,
+        awardedPoints: 1.5,
+        maxPoints: 4.0,
+        aiExplanation:
+          'Em lập đúng phương trình hoành độ và rút được x = -4/(m-3), nhưng nhầm dấu bất đẳng thức phân thức: vì tử số -4 < 0 nên để phân số > 0 thì mẫu số (m - 3) phải ÂM (m - 3 < 0 ⇔ m < 3).',
+        knowledgeGapTag: 'Xét dấu phân thức chứa tử số âm',
+      },
+    ],
+    aiSummaryReport:
+      'Minh Quân nắm rất chắc giải phương trình và mô hình hóa bài toán thực tế (6,0/6,0đ). Điểm cần bổ túc duy nhất nằm ở bước xét dấu phân thức có tử âm (-4/(m-3) > 0).',
+    remedialPlan: [
+      'Ôn quy tắc dấu thương hai số: Tử âm / Mẫu âm = Dương (thử thay m = 2 vào kiểm chứng nhanh).',
+      'Luyện thêm 3 câu tìm tham số m để nghiệm dương / nằm góc phần tư thứ I trên bảng đồ thị Mafs.',
+    ],
+    teacherNote: 'Chờ Thầy Khôi xem lại điểm gợi ý AI và nhấn Phê duyệt gửi về cho em & phụ huynh.',
+  },
+]);
+
+let calcSkusStore: CalculatorStoreSku[] = loadJsonFile(
+  CALC_SKUS_FILE,
+  DEFAULT_CALCULATOR_STORE_SKUS
+);
+let calcVouchersStore: DiscountVoucherRule[] = loadJsonFile(
+  CALC_VOUCHERS_FILE,
+  DEFAULT_DISCOUNT_VOUCHERS
+);
+let calcAffiliatesStore: AffiliatePartnerRecord[] = loadJsonFile(CALC_AFFILIATES_FILE, [
+  {
+    code: 'AFF-THAYKHOI',
+    ownerName: 'ThS. Nguyễn Minh Khôi',
+    ownerEmail: 'thaykhoi.tks@gmail.com',
+    ownerRole: 'teacher',
+    commissionRatePercent: 8,
+    clicksCount: 38,
+    ordersCount: 4,
+    totalRevenueVnd: 2680000,
+    totalCommissionVnd: 214400,
+    paidCommissionVnd: 120000,
+    createdAt: new Date(Date.now() - 15 * 86400_000).toISOString(),
+  },
+  {
+    code: 'AFF-MINHQUAN',
+    ownerName: 'Trần Minh Quân (HS Tiêu Biểu ZPD)',
+    ownerEmail: 'minhquan.lop8@gmail.com',
+    ownerRole: 'student',
+    commissionRatePercent: 5,
+    clicksCount: 14,
+    ordersCount: 1,
+    totalRevenueVnd: 695000,
+    totalCommissionVnd: 34750,
+    paidCommissionVnd: 0,
+    createdAt: new Date(Date.now() - 6 * 86400_000).toISOString(),
+  },
+]);
+
+let calcOrdersStore: CalculatorOrderRecord[] = loadJsonFile(CALC_ORDERS_FILE, [
+  {
+    id: 'ord-seed-1',
+    orderCode: 'TKS-POS-2601',
+    buyerName: 'Phụ huynh em Lê Minh Châu (Lớp 8)',
+    buyerRole: 'parent',
+    buyerEmail: 'phuhuynh.minhchau@gmail.com',
+    buyerPhone: '0912345678',
+    shippingMethod: 'home_delivery',
+    shippingAddress: '45 Nguyễn Văn Trỗi, Quận Phú Nhuận, TP.HCM',
+    paymentMethod: 'cod',
+    items: [
+      {
+        skuId: 'sku-casio-580vnx',
+        skuName: 'Casio fx-580VN X ClassWiz Chính Hãng (Tem Bitex)',
+        quantity: 1,
+        unitRetailVnd: 695000,
+        unitWholesaleVnd: 540000,
+      },
+    ],
+    subtotalVnd: 695000,
+    discountCode: 'HS-GIOI12',
+    discountPercent: 12,
+    discountVnd: 83400,
+    shippingFeeVnd: 30000,
+    totalVnd: 641600,
+    estimatedGrossProfitVnd: 71600,
+    affiliateCode: 'AFF-THAYKHOI',
+    affiliateOwnerName: 'ThS. Nguyễn Minh Khôi',
+    affiliateCommissionVnd: 48928,
+    affiliatePaid: false,
+    status: 'pending_confirm',
+    adminNote: 'Khách đặt từ giao diện Máy tính trong lớp #zpd — chờ gọi xác nhận giao tận nhà.',
+    createdAt: new Date(Date.now() - 3600_000).toISOString(),
+    updatedAt: new Date(Date.now() - 3600_000).toISOString(),
+  },
+]);
+
+function getOrCreateTeacherLicense(emailRaw: string, nameRaw?: string): TeacherAgentLicense {
+  const email = cleanText(emailRaw, 120).toLowerCase() || 'thaykhoi.tks@gmail.com';
+  const existing = teacherAgentLicensesStore[email];
+  if (existing) return existing;
+  const nowIso = new Date().toISOString();
+  const created: TeacherAgentLicense = {
+    teacherEmail: email,
+    teacherName: cleanText(nameRaw, 100) || email.split('@')[0] || 'Giáo viên TKS',
+    planId: 'free_basic',
+    status: 'active',
+    quotaMonthly: 5,
+    quotaUsedThisMonth: 0,
+    personaPrompt:
+      'Soạn đề chuẩn cấu trúc Bộ GD&ĐT mới nhất, câu hỏi rõ ràng, có lời giải bản chất và mẹo tránh lỗi sai.',
+    preferredCircularCode: 'MOET-THPT-2025',
+    activatedAt: nowIso,
+    expiresAt: new Date(Date.now() + 365 * 86400_000).toISOString(),
+    updatedAt: nowIso,
+  };
+  teacherAgentLicensesStore[email] = created;
+  saveJsonFile(AI_LICENSES_FILE, teacherAgentLicensesStore);
+  return created;
+}
+
+// --- 23A. MOET Official Exam Templates ---
+app.get('/api/exam-studio/templates', (_req: Request, res: Response) => {
+  res.json({ templates: moetTemplatesStore });
+});
+
+app.post('/api/exam-studio/templates', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<MoetExamTemplate>;
+  const title = cleanText(body.title, 180);
+  if (!title) {
+    res.status(400).json({ error: 'Vui lòng nhập tiêu đề biểu mẫu đề chuẩn Bộ GD&ĐT.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const nb = Math.max(0, Math.min(100, Number(body.cognitiveMatrix?.nhanBiet ?? 30)));
+  const th = Math.max(0, Math.min(100, Number(body.cognitiveMatrix?.thongHieu ?? 40)));
+  const vd = Math.max(0, Math.min(100, Number(body.cognitiveMatrix?.vanDung ?? 20)));
+  const vdc = Math.max(0, Math.min(100, Number(body.cognitiveMatrix?.vanDungCao ?? 10)));
+
+  const existingIdx = body.id ? moetTemplatesStore.findIndex((t) => t.id === body.id) : -1;
+  const template: MoetExamTemplate = {
+    id:
+      existingIdx >= 0
+        ? moetTemplatesStore[existingIdx].id
+        : `moet-tpl-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    code: cleanText(body.code, 40) || `MOET-${new Date().getFullYear()}`,
+    title,
+    circularRef: cleanText(body.circularRef, 160) || 'Cập nhật chuẩn Bộ GD&ĐT mới nhất',
+    updatedYear: cleanText(body.updatedYear, 20) || '2025–2026',
+    gradeScope: cleanText(body.gradeScope, 40) || 'Lớp 12',
+    durationMinutes: Math.max(15, Math.min(180, Number(body.durationMinutes) || 90)),
+    summary: cleanText(body.summary, 400) || 'Biểu mẫu đề thi chuẩn hóa mới nhất từ Ban Chuyên môn.',
+    isOfficialLatest: body.isOfficialLatest !== false,
+    cognitiveMatrix: { nhanBiet: nb, thongHieu: th, vanDung: vd, vanDungCao: vdc },
+    sections:
+      Array.isArray(body.sections) && body.sections.length > 0
+        ? body.sections.slice(0, 8)
+        : DEFAULT_MOET_EXAM_TEMPLATES[0].sections,
+    scaffoldMarkdown:
+      cleanText(body.scaffoldMarkdown, 12000) || DEFAULT_MOET_EXAM_TEMPLATES[0].scaffoldMarkdown,
+    sampleLatexSnippets: Array.isArray(body.sampleLatexSnippets)
+      ? body.sampleLatexSnippets.map((s) => cleanText(s, 300)).filter(Boolean).slice(0, 12)
+      : [],
+    updatedAt: nowIso,
+  };
+
+  if (existingIdx >= 0) {
+    moetTemplatesStore[existingIdx] = template;
+  } else {
+    moetTemplatesStore = [template, ...moetTemplatesStore];
+  }
+  saveJsonFile(MOET_TEMPLATES_FILE, moetTemplatesStore);
+  res.status(existingIdx >= 0 ? 200 : 201).json({ ok: true, template, templates: moetTemplatesStore });
+});
+
+// --- 23B. AI Agent Plans, Wholesale-to-Retail Licensing & Teacher Quota ---
+app.get('/api/exam-studio/agent-state', (req: Request, res: Response) => {
+  const teacherEmail = cleanText(req.query.teacherEmail, 120).toLowerCase();
+  const teacherName = cleanText(req.query.teacherName, 100);
+  const license = teacherEmail ? getOrCreateTeacherLicense(teacherEmail, teacherName) : null;
+  const allLicenses = Object.values(teacherAgentLicensesStore);
+
+  let totalRetailVnd = 0;
+  let totalWholesaleVnd = 0;
+  for (const lic of allLicenses) {
+    if (lic.status !== 'active') continue;
+    const plan = aiAgentPlansStore.find((p) => p.id === lic.planId);
+    if (plan) {
+      totalRetailVnd += plan.retailPriceVnd;
+      totalWholesaleVnd += plan.wholesaleApiCostVnd;
+    }
+  }
+
+  res.json({
+    plans: aiAgentPlansStore,
+    license,
+    allLicenses,
+    economics: {
+      activeLicensesCount: allLicenses.filter((l) => l.status === 'active').length,
+      pendingApprovalsCount: allLicenses.filter((l) => l.status === 'pending_approval').length,
+      totalRetailRevenueVnd: totalRetailVnd,
+      totalWholesaleApiCostVnd: totalWholesaleVnd,
+      estimatedGrossMarginVnd: totalRetailVnd - totalWholesaleVnd,
+    },
+  });
+});
+
+app.post('/api/exam-studio/agent-request-upgrade', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    teacherEmail?: string;
+    teacherName?: string;
+    requestedPlanId?: AiAgentTierId;
+    personaPrompt?: string;
+    preferredCircularCode?: string;
+    requestedNote?: string;
+  };
+  const lic = getOrCreateTeacherLicense(body.teacherEmail || '', body.teacherName);
+  if (typeof body.personaPrompt === 'string') {
+    lic.personaPrompt = cleanText(body.personaPrompt, 800);
+  }
+  if (typeof body.preferredCircularCode === 'string') {
+    lic.preferredCircularCode = cleanText(body.preferredCircularCode, 40);
+  }
+  if (body.requestedPlanId && aiAgentPlansStore.some((p) => p.id === body.requestedPlanId)) {
+    lic.requestedPlanId = body.requestedPlanId;
+    lic.requestedNote = cleanText(body.requestedNote, 300);
+    if (body.requestedPlanId !== lic.planId) {
+      lic.status = 'pending_approval';
+    }
+  }
+  lic.updatedAt = new Date().toISOString();
+  teacherAgentLicensesStore[lic.teacherEmail] = lic;
+  saveJsonFile(AI_LICENSES_FILE, teacherAgentLicensesStore);
+  res.json({ ok: true, license: lic });
+});
+
+app.post('/api/exam-studio/agent-approve', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    teacherEmail?: string;
+    teacherName?: string;
+    planId?: AiAgentTierId;
+    customMonthlyQuota?: number;
+    resetUsage?: boolean;
+  };
+  const lic = getOrCreateTeacherLicense(body.teacherEmail || '', body.teacherName);
+  const targetPlan =
+    aiAgentPlansStore.find((p) => p.id === (body.planId || lic.requestedPlanId || lic.planId)) ||
+    aiAgentPlansStore[0];
+  const now = Date.now();
+  const durationDays = targetPlan.billingCycle === 'annual' ? 365 : 30;
+
+  lic.planId = targetPlan.id;
+  lic.status = 'active';
+  lic.quotaMonthly =
+    Number.isFinite(Number(body.customMonthlyQuota)) && Number(body.customMonthlyQuota) > 0
+      ? Math.min(2000, Math.round(Number(body.customMonthlyQuota)))
+      : targetPlan.monthlyQuota;
+  if (body.resetUsage) {
+    lic.quotaUsedThisMonth = 0;
+  }
+  lic.requestedPlanId = undefined;
+  lic.requestedNote = undefined;
+  lic.activatedAt = new Date(now).toISOString();
+  lic.expiresAt = new Date(now + durationDays * 86400_000).toISOString();
+  lic.updatedAt = new Date(now).toISOString();
+
+  teacherAgentLicensesStore[lic.teacherEmail] = lic;
+  saveJsonFile(AI_LICENSES_FILE, teacherAgentLicensesStore);
+  res.json({ ok: true, license: lic });
+});
+
+// --- 23C. Real Server-Side Gemini AI Exam Authoring Agent ---
+app.post('/api/exam-studio/ai-generate-exam', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    teacherEmail?: string;
+    teacherName?: string;
+    templateId?: string;
+    grade?: string;
+    topic?: string;
+    difficultyFocus?: string;
+    mode?: 'full_exam' | 'contextual_hint' | 'shuffle_variant';
+    currentDraft?: string;
+    personaOverride?: string;
+  };
+
+  const lic = getOrCreateTeacherLicense(body.teacherEmail || '', body.teacherName);
+  if (lic.quotaUsedThisMonth >= lic.quotaMonthly) {
+    res.status(402).json({
+      error: `Tài khoản đã hết ${lic.quotaMonthly} lượt AI Soạn Đề trong tháng (${lic.planId}). Vui lòng nâng cấp lên Gói AI Agent Giáo Viên Pro (Tháng/Năm) để tiếp tục không giới hạn sáng tạo.`,
+      quotaExceeded: true,
+      license: lic,
+    });
+    return;
+  }
+
+  const template =
+    moetTemplatesStore.find((t) => t.id === body.templateId) || moetTemplatesStore[0];
+  const grade = cleanText(body.grade, 40) || template.gradeScope || 'Lớp 12';
+  const topic = cleanText(body.topic, 180) || 'Hàm số, Phương trình & Ứng dụng thực tế';
+  const difficultyFocus = cleanText(body.difficultyFocus, 140) || 'Bám chuẩn tỷ trọng ma trận Bộ GD&ĐT';
+  const mode = body.mode || 'full_exam';
+  const persona = cleanText(body.personaOverride, 600) || lic.personaPrompt;
+  const isProAgent = lic.planId !== 'free_basic' && lic.status === 'active';
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ để chạy AI Agent Soạn Đề.',
+    });
+    return;
+  }
+
+  try {
+    const prompt =
+      mode === 'contextual_hint'
+        ? `Bạn là AI Chuyên gia Sư phạm Toán học Việt Nam (Toán Học Khai Sáng).
+Giáo viên đang soạn đề theo chuẩn: ${template.title} (${template.circularRef}).
+Khối lớp: ${grade}. Chuyên đề: ${topic}.
+Bản nháp hiện tại:
+${cleanText(body.currentDraft, 3000) || '(chưa có nội dung)'}
+Hãy trả về JSON gồm:
+- suggestedTitle (tiêu đề đề chuẩn)
+- summary (tóm tắt ngắn 1-2 câu)
+- contentMarkdown (3 câu hỏi bổ sung hay nhất hoặc đoạn chỉnh sửa nâng cao độ phân hóa + hướng dẫn chấm ngắn)
+- latexSnippets (mảng 3-4 công thức LaTeX thuần không kèm $ để hiển thị KaTeX)
+- contextualTips (mảng 3 gợi ý sư phạm trực tiếp theo đúng tỷ trọng Bộ GD&ĐT)
+- onlineQuestions (mảng 3 câu hỏi cấu trúc sẵn để giao bài Online)`
+        : `Bạn là ${isProAgent ? 'AI Agent Chuyên Gia Huấn Luyện Soạn Đề Chuẩn Bộ GD&ĐT (Bản Pro Cá Nhân Hóa)' : 'Trợ lý AI Soạn Đề Toán Miễn Phí'} của nền tảng Toán Học Khai Sáng.
+PHONG CÁCH GIÁO VIÊN: ${persona}
+BIỂU MẪU CHUẨN: ${template.title} (${template.circularRef}, ${template.durationMinutes} phút).
+TỶ TRỌNG MA TRẬN: Nhận biết ${template.cognitiveMatrix.nhanBiet}%, Thông hiểu ${template.cognitiveMatrix.thongHieu}%, Vận dụng ${template.cognitiveMatrix.vanDung}%, Vận dụng cao ${template.cognitiveMatrix.vanDungCao}%.
+CẤU TRÚC CÁC PHẦN:
+${template.sections.map((s) => `- ${s.title}: ${s.questionCount} câu, ${s.points}đ (${s.weightPercent}%) — ${s.contextualGuidance}`).join('\n')}
+KHỐI LỚP: ${grade}
+CHUYÊN ĐỀ TRỌNG TÂM: ${topic}
+YÊU CẦU ĐẶC BIỆT: ${difficultyFocus}
+${mode === 'shuffle_variant' ? 'HÃY TẠO MÃ ĐỀ BIẾN THỂ MỚI (thay số liệu, giữ nguyên cấu trúc và độ khó) dựa trên bản nháp sau:\n' + cleanText(body.currentDraft, 2500) : ''}
+
+Hãy soạn một đề thi Toán hoàn chỉnh, chính xác 100% về mặt Toán học, lời văn chuẩn mực tiếng Việt, kèm ĐÁP ÁN CHI TIẾT & THANG ĐIỂM ở cuối. Trả về JSON đúng schema.`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            suggestedTitle: { type: Type.STRING },
+            summary: { type: Type.STRING },
+            contentMarkdown: { type: Type.STRING },
+            latexSnippets: { type: Type.ARRAY, items: { type: Type.STRING } },
+            contextualTips: { type: Type.ARRAY, items: { type: Type.STRING } },
+            onlineQuestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  label: { type: Type.STRING },
+                  promptText: { type: Type.STRING },
+                  latex: { type: Type.STRING },
+                  maxPoints: { type: Type.NUMBER },
+                  questionType: { type: Type.STRING },
+                  expectedAnswer: { type: Type.STRING },
+                  topicTag: { type: Type.STRING },
+                },
+                required: ['label', 'promptText', 'maxPoints', 'expectedAnswer', 'topicTag'],
+              },
+            },
+          },
+          required: ['suggestedTitle', 'summary', 'contentMarkdown', 'latexSnippets', 'contextualTips'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text || '{}').trim()) as {
+      suggestedTitle?: string;
+      summary?: string;
+      contentMarkdown?: string;
+      latexSnippets?: string[];
+      contextualTips?: string[];
+      onlineQuestions?: Array<Partial<OnlineExamQuestionItem>>;
+    };
+
+    lic.quotaUsedThisMonth += 1;
+    lic.updatedAt = new Date().toISOString();
+    teacherAgentLicensesStore[lic.teacherEmail] = lic;
+    saveJsonFile(AI_LICENSES_FILE, teacherAgentLicensesStore);
+
+    const normalizedQuestions: OnlineExamQuestionItem[] = (parsed.onlineQuestions || [])
+      .slice(0, 10)
+      .map((q, idx): OnlineExamQuestionItem => ({
+        id: `q-${Date.now()}-${idx + 1}`,
+        label: cleanText(q.label, 40) || `Câu ${idx + 1}`,
+        promptText: cleanText(q.promptText, 600),
+        latex: cleanText(q.latex, 240) || undefined,
+        maxPoints: Number.isFinite(Number(q.maxPoints)) ? Number(q.maxPoints) : 2.0,
+        questionType:
+          q.questionType === 'multiple_choice' ||
+          q.questionType === 'true_false' ||
+          q.questionType === 'short_answer'
+            ? q.questionType
+            : 'essay',
+        expectedAnswer: cleanText(q.expectedAnswer, 500),
+        topicTag: cleanText(q.topicTag, 80) || topic,
+      }))
+      .filter((q) => Boolean(q.promptText));
+
+    res.json({
+      ok: true,
+      agentTierUsed: isProAgent ? 'pro_personalized_agent' : 'free_basic',
+      license: lic,
+      result: {
+        suggestedTitle: cleanText(parsed.suggestedTitle, 180) || `Đề ${topic} (${grade})`,
+        summary: cleanText(parsed.summary, 400),
+        contentMarkdown: cleanText(parsed.contentMarkdown, 18000),
+        latexSnippets: (parsed.latexSnippets || []).map((s) => cleanText(s, 300)).filter(Boolean),
+        contextualTips: (parsed.contextualTips || []).map((s) => cleanText(s, 300)).filter(Boolean),
+        onlineQuestions: normalizedQuestions,
+      },
+    });
+  } catch (err) {
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? `AI Agent Soạn Đề gặp lỗi từ dịch vụ Gemini: ${err.message}`
+          : 'Không thể tạo đề bằng AI lúc này. Vui lòng thử lại.',
+    });
+  }
+});
+
+// --- 23D. Online Exam Assignments & AI + Teacher Hybrid Grading ---
+app.get('/api/exam-studio/assignments', (_req: Request, res: Response) => {
+  res.json({
+    assignments: onlineAssignmentsStore,
+    submissions: onlineSubmissionsStore,
+  });
+});
+
+app.post('/api/exam-studio/assignments', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<OnlineExamAssignment>;
+  const title = cleanText(body.title, 180);
+  if (!title) {
+    res.status(400).json({ error: 'Thiếu tiêu đề bài kiểm tra Online.' });
+    return;
+  }
+  const questions: OnlineExamQuestionItem[] =
+    Array.isArray(body.questions) && body.questions.length > 0
+      ? body.questions.slice(0, 20).map((q, idx) => ({
+          id: cleanText(q.id, 40) || `q-${idx + 1}`,
+          label: cleanText(q.label, 40) || `Câu ${idx + 1}`,
+          promptText: cleanText(q.promptText, 600) || `Câu hỏi ${idx + 1}`,
+          latex: cleanText(q.latex, 240) || undefined,
+          maxPoints: Math.max(0.25, Math.min(10, Number(q.maxPoints) || 2.5)),
+          questionType:
+            q.questionType === 'multiple_choice' ||
+            q.questionType === 'true_false' ||
+            q.questionType === 'short_answer'
+              ? q.questionType
+              : 'essay',
+          expectedAnswer: cleanText(q.expectedAnswer, 500) || 'Chấm theo hướng dẫn của giáo viên.',
+          topicTag: cleanText(q.topicTag, 80) || 'Kiến thức cốt lõi',
+        }))
+      : [
+          {
+            id: 'q-1',
+            label: 'Câu 1 (5,0đ)',
+            promptText: 'Trình bày lời giải chi tiết Phần I & Phần II của đề bài vừa giao.',
+            maxPoints: 5,
+            questionType: 'essay',
+            expectedAnswer: 'Đúng phương pháp, lập luận rõ ràng và tính toán chính xác.',
+            topicTag: 'Nền tảng & Thông hiểu',
+          },
+          {
+            id: 'q-2',
+            label: 'Câu 2 (5,0đ)',
+            promptText: 'Trình bày lời giải Phần III (Vận dụng thực tế / Nâng cao ZPD).',
+            maxPoints: 5,
+            questionType: 'essay',
+            expectedAnswer: 'Mô hình hóa chính xác và kiểm chứng kết quả.',
+            topicTag: 'Vận dụng & ZPD',
+          },
+        ];
+
+  const assignment: OnlineExamAssignment = {
+    id: `assign-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    resourceId: cleanText(body.resourceId, 80) || 'custom-exam',
+    title,
+    grade: cleanText(body.grade, 40) || 'Lớp 8',
+    groupName: cleanText(body.groupName, 120) || 'Nhóm học ZPD Khai Sáng',
+    teacherEmail: cleanText(body.teacherEmail, 120).toLowerCase() || 'thaykhoi.tks@gmail.com',
+    teacherName: cleanText(body.teacherName, 100) || 'ThS. Nguyễn Minh Khôi',
+    durationMinutes: Math.max(10, Math.min(180, Number(body.durationMinutes) || 45)),
+    dueDateLabel: cleanText(body.dueDateLabel, 80) || 'Cuối tuần này',
+    gradingMode:
+      body.gradingMode === 'teacher_manual' ? 'teacher_manual' : 'ai_then_teacher_approve',
+    questions,
+    createdAt: new Date().toISOString(),
+  };
+
+  onlineAssignmentsStore = [assignment, ...onlineAssignmentsStore.slice(0, 49)];
+  saveJsonFile(ONLINE_ASSIGNMENTS_FILE, onlineAssignmentsStore);
+  res.status(201).json({ ok: true, assignment });
+});
+
+app.post('/api/exam-studio/submissions', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    assignmentId?: string;
+    studentName?: string;
+    studentEmail?: string;
+    grade?: string;
+    answers?: Record<string, string>;
+  };
+  const assignment = onlineAssignmentsStore.find((a) => a.id === body.assignmentId);
+  if (!assignment) {
+    res.status(404).json({ error: 'Không tìm thấy bài kiểm tra được giao.' });
+    return;
+  }
+
+  const cleanAnswers: Record<string, string> = {};
+  for (const q of assignment.questions) {
+    cleanAnswers[q.id] = cleanText(body.answers?.[q.id], 2000);
+  }
+  const maxScore = assignment.questions.reduce((acc, q) => acc + q.maxPoints, 0);
+
+  let details: GradedQuestionDetail[] = assignment.questions.map((q) => ({
+    questionId: q.id,
+    studentAnswer: cleanAnswers[q.id] || '(Chưa làm)',
+    isCorrect: false,
+    awardedPoints: 0,
+    maxPoints: q.maxPoints,
+    aiExplanation: 'Đã nộp bài — chờ giáo viên chấm tay.',
+    knowledgeGapTag: q.topicTag,
+  }));
+  let aiSuggestedScore = 0;
+  let aiSummaryReport = 'Bài làm đã được ghi nhận, đang chờ giáo viên chấm và phê duyệt.';
+  let remedialPlan: string[] = ['Ôn lại các câu còn bỏ trống trong đề trước buổi học tới.'];
+  let status: StudentExamSubmission['status'] = 'submitted';
+
+  if (assignment.gradingMode === 'ai_then_teacher_approve') {
+    const ai = getAiClient();
+    if (ai) {
+      try {
+        const qaBlock = assignment.questions
+          .map(
+            (q) =>
+              `[${q.id}] ${q.label} (Tối đa ${q.maxPoints}đ · Chủ đề: ${q.topicTag})\nĐề: ${q.promptText}\nĐáp án chuẩn: ${q.expectedAnswer}\nBài làm học sinh: ${cleanAnswers[q.id] || '(Bỏ trống)'}`
+          )
+          .join('\n\n');
+
+        const aiResp = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Bạn là AI Giám khảo Toán Học Khai Sáng (chấm chuẩn xác, nhân văn, phân tích rõ đúng/sai và lỗ hổng kiến thức).
+Hãy chấm bài làm của học sinh sau đây và trả về JSON theo đúng schema:
+${qaBlock}`,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                details: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      questionId: { type: Type.STRING },
+                      isCorrect: { type: Type.BOOLEAN },
+                      awardedPoints: { type: Type.NUMBER },
+                      aiExplanation: { type: Type.STRING },
+                      knowledgeGapTag: { type: Type.STRING },
+                    },
+                    required: ['questionId', 'isCorrect', 'awardedPoints', 'aiExplanation', 'knowledgeGapTag'],
+                  },
+                },
+                aiSummaryReport: { type: Type.STRING },
+                remedialPlan: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: ['details', 'aiSummaryReport', 'remedialPlan'],
+            },
+          },
+        });
+
+        const parsed = JSON.parse((aiResp.text || '{}').trim()) as {
+          details?: Array<Partial<GradedQuestionDetail>>;
+          aiSummaryReport?: string;
+          remedialPlan?: string[];
+        };
+
+        details = assignment.questions.map((q) => {
+          const found = parsed.details?.find((d) => d.questionId === q.id);
+          const pts = Math.max(0, Math.min(q.maxPoints, Number(found?.awardedPoints ?? 0)));
+          return {
+            questionId: q.id,
+            studentAnswer: cleanAnswers[q.id] || '(Bỏ trống)',
+            isCorrect: Boolean(found?.isCorrect),
+            awardedPoints: Math.round(pts * 4) / 4,
+            maxPoints: q.maxPoints,
+            aiExplanation: cleanText(found?.aiExplanation, 500) || 'Đã chấm theo hướng dẫn chuẩn.',
+            knowledgeGapTag: cleanText(found?.knowledgeGapTag, 100) || q.topicTag,
+          };
+        });
+        aiSuggestedScore =
+          Math.round(details.reduce((acc, d) => acc + d.awardedPoints, 0) * 4) / 4;
+        aiSummaryReport =
+          cleanText(parsed.aiSummaryReport, 600) ||
+          'AI đã hoàn tất phân tích từng câu và đề xuất điểm số chờ thầy cô phê duyệt.';
+        remedialPlan = (parsed.remedialPlan || [])
+          .map((s) => cleanText(s, 240))
+          .filter(Boolean)
+          .slice(0, 5);
+        status = 'ai_graded';
+      } catch {
+        // Keep submitted status if AI temporarily unavailable
+      }
+    }
+  }
+
+  const submission: StudentExamSubmission = {
+    id: `sub-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    assignmentId: assignment.id,
+    studentName: cleanText(body.studentName, 100) || 'Học sinh TKS',
+    studentEmail: cleanText(body.studentEmail, 120).toLowerCase() || 'student@toankhaisang.app',
+    grade: cleanText(body.grade, 40) || assignment.grade,
+    submittedAt: new Date().toISOString(),
+    answers: cleanAnswers,
+    status,
+    aiSuggestedScore,
+    finalApprovedScore: aiSuggestedScore,
+    maxScore,
+    details,
+    aiSummaryReport,
+    remedialPlan,
+    teacherNote: '',
+  };
+
+  onlineSubmissionsStore = [submission, ...onlineSubmissionsStore.slice(0, 99)];
+  saveJsonFile(ONLINE_SUBMISSIONS_FILE, onlineSubmissionsStore);
+  res.status(201).json({ ok: true, submission });
+});
+
+app.put('/api/exam-studio/submissions/:id/approve', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const idx = onlineSubmissionsStore.findIndex((s) => s.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy bài nộp.' });
+    return;
+  }
+  const body = (req.body || {}) as {
+    finalApprovedScore?: number;
+    teacherNote?: string;
+    approvedBy?: string;
+    remedialPlan?: string[];
+  };
+  const sub = onlineSubmissionsStore[idx];
+  const score = Number.isFinite(Number(body.finalApprovedScore))
+    ? Math.max(0, Math.min(sub.maxScore, Math.round(Number(body.finalApprovedScore) * 4) / 4))
+    : sub.aiSuggestedScore;
+
+  const updated: StudentExamSubmission = {
+    ...sub,
+    status: 'teacher_approved',
+    finalApprovedScore: score,
+    teacherNote: cleanText(body.teacherNote, 600) || sub.teacherNote,
+    remedialPlan:
+      Array.isArray(body.remedialPlan) && body.remedialPlan.length > 0
+        ? body.remedialPlan.map((r) => cleanText(r, 240)).filter(Boolean)
+        : sub.remedialPlan,
+    approvedBy: cleanText(body.approvedBy, 100) || 'Giáo viên TKS',
+    approvedAt: new Date().toISOString(),
+  };
+
+  onlineSubmissionsStore[idx] = updated;
+  saveJsonFile(ONLINE_SUBMISSIONS_FILE, onlineSubmissionsStore);
+  res.json({ ok: true, submission: updated });
+});
+
+// --- 23E. Calculator POS Store, Role/Merit Discounts & Affiliate Program ---
+app.get('/api/commerce/store', (_req: Request, res: Response) => {
+  const pendingOrdersCount = calcOrdersStore.filter((o) => o.status === 'pending_confirm').length;
+  const totalRevenueVnd = calcOrdersStore
+    .filter((o) => o.status !== 'cancelled')
+    .reduce((acc, o) => acc + o.totalVnd, 0);
+  const totalProfitVnd = calcOrdersStore
+    .filter((o) => o.status !== 'cancelled')
+    .reduce((acc, o) => acc + o.estimatedGrossProfitVnd, 0);
+
+  res.json({
+    skus: calcSkusStore,
+    vouchers: calcVouchersStore,
+    affiliates: calcAffiliatesStore,
+    orders: calcOrdersStore,
+    summary: {
+      pendingOrdersCount,
+      totalOrdersCount: calcOrdersStore.length,
+      totalRevenueVnd,
+      totalProfitVnd,
+      totalAffiliateCommissionVnd: calcOrdersStore
+        .filter((o) => o.status !== 'cancelled')
+        .reduce((acc, o) => acc + o.affiliateCommissionVnd, 0),
+    },
+  });
+});
+
+app.post('/api/commerce/orders', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    buyerName?: string;
+    buyerRole?: 'student' | 'teacher' | 'parent';
+    buyerEmail?: string;
+    buyerPhone?: string;
+    shippingMethod?: 'home_delivery' | 'center_pickup';
+    shippingAddress?: string;
+    paymentMethod?: 'cod' | 'bank_transfer_qr';
+    items?: Array<{ skuId: string; quantity: number }>;
+    discountCode?: string;
+    affiliateCode?: string;
+  };
+
+  const buyerName = cleanText(body.buyerName, 100);
+  const buyerPhone = cleanText(body.buyerPhone, 20).replace(/[^0-9+]/g, '');
+  if (!buyerName || buyerPhone.length < 9) {
+    res.status(400).json({ error: 'Vui lòng nhập đầy đủ Họ tên và Số điện thoại hợp lệ.' });
+    return;
+  }
+
+  const shippingMethod = body.shippingMethod === 'center_pickup' ? 'center_pickup' : 'home_delivery';
+  const shippingAddress =
+    shippingMethod === 'center_pickup'
+      ? 'Nhận trực tiếp tại Trung tâm Toán Học Khai Sáng'
+      : cleanText(body.shippingAddress, 260);
+  if (shippingMethod === 'home_delivery' && shippingAddress.length < 6) {
+    res.status(400).json({ error: 'Vui lòng nhập địa chỉ giao hàng tận nhà chi tiết.' });
+    return;
+  }
+
+  // Strictly recalculate pricing & stock on server (NEVER trust client amounts)
+  const rawItems = Array.isArray(body.items) ? body.items.slice(0, 10) : [];
+  const resolvedItems: CalculatorOrderItem[] = [];
+  let totalQty = 0;
+
+  for (const row of rawItems) {
+    const sku = calcSkusStore.find((s) => s.id === row.skuId);
+    const qty = Math.max(1, Math.min(50, Math.round(Number(row.quantity) || 0)));
+    if (!sku || !sku.inStock) continue;
+    resolvedItems.push({
+      skuId: sku.id,
+      skuName: sku.name,
+      quantity: qty,
+      unitRetailVnd: sku.retailPriceVnd,
+      unitWholesaleVnd: sku.wholesaleCostVnd,
+    });
+    totalQty += qty;
+  }
+
+  if (resolvedItems.length === 0) {
+    res.status(400).json({ error: 'Giỏ hàng chưa có máy tính hợp lệ.' });
+    return;
+  }
+
+  const subtotalVnd = resolvedItems.reduce((acc, it) => acc + it.unitRetailVnd * it.quantity, 0);
+  const totalWholesaleVnd = resolvedItems.reduce(
+    (acc, it) => acc + it.unitWholesaleVnd * it.quantity,
+    0
+  );
+
+  // Validate discount voucher on server
+  const requestedCode = cleanText(body.discountCode, 32).toUpperCase();
+  const voucher = calcVouchersStore.find(
+    (v) => v.active && v.code.toUpperCase() === requestedCode && totalQty >= v.minQty
+  );
+  const discountPercent = voucher ? voucher.percentOff : 0;
+  const discountVnd = Math.round((subtotalVnd * discountPercent) / 100);
+  const afterDiscountVnd = Math.max(0, subtotalVnd - discountVnd);
+
+  // Home delivery shipping fee: 30,000đ (Free for >= 2 machines or >= 1,200,000đ or center pickup)
+  const shippingFeeVnd =
+    shippingMethod === 'center_pickup' || totalQty >= 2 || afterDiscountVnd >= 1200000 ? 0 : 30000;
+  const totalVnd = afterDiscountVnd + shippingFeeVnd;
+
+  // Validate affiliate code
+  const reqAffCode = cleanText(body.affiliateCode, 40).toUpperCase();
+  const affPartner = calcAffiliatesStore.find((a) => a.code.toUpperCase() === reqAffCode);
+  const affiliateCommissionVnd = affPartner
+    ? Math.round((afterDiscountVnd * affPartner.commissionRatePercent) / 100)
+    : 0;
+  const estimatedGrossProfitVnd = afterDiscountVnd - totalWholesaleVnd - affiliateCommissionVnd;
+
+  const nowIso = new Date().toISOString();
+  const orderCode = `TKS-POS-${String(2600 + calcOrdersStore.length + 1)}`;
+  const order: CalculatorOrderRecord = {
+    id: `ord-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    orderCode,
+    buyerName,
+    buyerRole:
+      body.buyerRole === 'teacher' || body.buyerRole === 'parent' ? body.buyerRole : 'student',
+    buyerEmail: cleanText(body.buyerEmail, 120).toLowerCase(),
+    buyerPhone,
+    shippingMethod,
+    shippingAddress,
+    paymentMethod: body.paymentMethod === 'bank_transfer_qr' ? 'bank_transfer_qr' : 'cod',
+    items: resolvedItems,
+    subtotalVnd,
+    discountCode: voucher ? voucher.code : '',
+    discountPercent,
+    discountVnd,
+    shippingFeeVnd,
+    totalVnd,
+    estimatedGrossProfitVnd,
+    affiliateCode: affPartner ? affPartner.code : '',
+    affiliateOwnerName: affPartner ? affPartner.ownerName : '',
+    affiliateCommissionVnd,
+    affiliatePaid: false,
+    status: 'pending_confirm',
+    adminNote: 'Đơn mới gửi từ Cửa hàng Máy tính trong ứng dụng.',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  // Decrement stock & credit affiliate stats
+  for (const item of resolvedItems) {
+    const sku = calcSkusStore.find((s) => s.id === item.skuId);
+    if (sku) {
+      sku.stockQty = Math.max(0, sku.stockQty - item.quantity);
+    }
+  }
+  if (affPartner) {
+    affPartner.ordersCount += 1;
+    affPartner.totalRevenueVnd += afterDiscountVnd;
+    affPartner.totalCommissionVnd += affiliateCommissionVnd;
+    saveJsonFile(CALC_AFFILIATES_FILE, calcAffiliatesStore);
+  }
+
+  calcOrdersStore = [order, ...calcOrdersStore.slice(0, 199)];
+  saveJsonFile(CALC_SKUS_FILE, calcSkusStore);
+  saveJsonFile(CALC_ORDERS_FILE, calcOrdersStore);
+  res.status(201).json({ ok: true, order });
+});
+
+app.patch('/api/commerce/orders/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const idx = calcOrdersStore.findIndex((o) => o.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy đơn hàng POS.' });
+    return;
+  }
+  const body = (req.body || {}) as {
+    status?: CalculatorOrderStatus;
+    adminNote?: string;
+    affiliatePaid?: boolean;
+  };
+  const validStatuses: CalculatorOrderStatus[] = [
+    'pending_confirm',
+    'packing',
+    'shipping_cod',
+    'delivered',
+    'cancelled',
+  ];
+  const current = calcOrdersStore[idx];
+  const nextStatus =
+    body.status && validStatuses.includes(body.status) ? body.status : current.status;
+  const nextAffiliatePaid =
+    typeof body.affiliatePaid === 'boolean' ? body.affiliatePaid : current.affiliatePaid;
+
+  // Update affiliate paid tally if toggled to paid
+  if (!current.affiliatePaid && nextAffiliatePaid && current.affiliateCode) {
+    const aff = calcAffiliatesStore.find((a) => a.code === current.affiliateCode);
+    if (aff) {
+      aff.paidCommissionVnd += current.affiliateCommissionVnd;
+      saveJsonFile(CALC_AFFILIATES_FILE, calcAffiliatesStore);
+    }
+  }
+
+  const updated: CalculatorOrderRecord = {
+    ...current,
+    status: nextStatus,
+    adminNote: typeof body.adminNote === 'string' ? cleanText(body.adminNote, 400) : current.adminNote,
+    affiliatePaid: nextAffiliatePaid,
+    updatedAt: new Date().toISOString(),
+  };
+
+  calcOrdersStore[idx] = updated;
+  saveJsonFile(CALC_ORDERS_FILE, calcOrdersStore);
+  res.json({ ok: true, order: updated });
+});
+
+app.post('/api/commerce/affiliates/register', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    ownerName?: string;
+    ownerEmail?: string;
+    ownerRole?: 'teacher' | 'student';
+  };
+  const email = cleanText(body.ownerEmail, 120).toLowerCase();
+  const name = cleanText(body.ownerName, 100);
+  if (!email || !name) {
+    res.status(400).json({ error: 'Vui lòng cung cấp Họ tên và Email để tạo mã Affiliate.' });
+    return;
+  }
+  const existing = calcAffiliatesStore.find((a) => a.ownerEmail === email);
+  if (existing) {
+    res.json({ ok: true, affiliate: existing });
+    return;
+  }
+  const role: 'teacher' | 'student' = body.ownerRole === 'teacher' ? 'teacher' : 'student';
+  const slug = email
+    .split('@')[0]
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 10);
+  const code = `AFF-${slug || crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const created: AffiliatePartnerRecord = {
+    code,
+    ownerName: name,
+    ownerEmail: email,
+    ownerRole: role,
+    commissionRatePercent: role === 'teacher' ? 8 : 5,
+    clicksCount: 0,
+    ordersCount: 0,
+    totalRevenueVnd: 0,
+    totalCommissionVnd: 0,
+    paidCommissionVnd: 0,
+    createdAt: new Date().toISOString(),
+  };
+  calcAffiliatesStore = [created, ...calcAffiliatesStore];
+  saveJsonFile(CALC_AFFILIATES_FILE, calcAffiliatesStore);
+  res.status(201).json({ ok: true, affiliate: created });
+});
+
+app.put('/api/commerce/skus/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 60);
+  const idx = calcSkusStore.findIndex((s) => s.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy dòng máy tính.' });
+    return;
+  }
+  const body = (req.body || {}) as Partial<CalculatorStoreSku>;
+  const curr = calcSkusStore[idx];
+  const safeExtUrl = cleanText(body.externalAffiliateUrl, 400);
+  const validatedExtUrl =
+    safeExtUrl && /^https?:\/\//i.test(safeExtUrl) ? safeExtUrl : curr.externalAffiliateUrl;
+
+  const updated: CalculatorStoreSku = {
+    ...curr,
+    retailPriceVnd:
+      Number.isFinite(Number(body.retailPriceVnd)) && Number(body.retailPriceVnd) > 50000
+        ? Math.round(Number(body.retailPriceVnd))
+        : curr.retailPriceVnd,
+    wholesaleCostVnd:
+      Number.isFinite(Number(body.wholesaleCostVnd)) && Number(body.wholesaleCostVnd) > 50000
+        ? Math.round(Number(body.wholesaleCostVnd))
+        : curr.wholesaleCostVnd,
+    stockQty:
+      Number.isFinite(Number(body.stockQty)) && Number(body.stockQty) >= 0
+        ? Math.min(5000, Math.round(Number(body.stockQty)))
+        : curr.stockQty,
+    inStock: typeof body.inStock === 'boolean' ? body.inStock : curr.inStock,
+    externalAffiliateUrl: validatedExtUrl,
+  };
+  calcSkusStore[idx] = updated;
+  saveJsonFile(CALC_SKUS_FILE, calcSkusStore);
+  res.json({ ok: true, sku: updated });
 });
 
 async function startServer() {

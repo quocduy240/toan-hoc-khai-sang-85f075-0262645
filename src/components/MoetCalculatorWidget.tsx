@@ -14,12 +14,14 @@ import {
   Radio,
   Send,
   ShieldCheck,
+  ShoppingBag,
   Sigma,
   Sparkles,
   Table2,
   X,
   Zap,
 } from 'lucide-react';
+import { CalculatorStoreModal } from './CalculatorStoreModal';
 import {
   createInitialPlatformGovernanceConfig,
   type MoetCalculatorModel,
@@ -110,6 +112,7 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   const [mirrorBroadcastOn, setMirrorBroadcastOn] = useState<boolean>(false);
   const [broadcastSeq, setBroadcastSeq] = useState<string[]>([]);
   const [highlightedMirrorKey, setHighlightedMirrorKey] = useState<string>('');
+  const [storeOpen, setStoreOpen] = useState<boolean>(false);
 
   // Floating draggable & corner-dock minimize state (preserves 100% calculation memory!)
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
@@ -1441,16 +1444,26 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
             </div>
           )}
 
-          {/* MOET Regulation Footnote */}
-          <div className="text-[11px] text-slate-500 bg-white border border-slate-200 rounded-lg px-3 py-2">
-            <strong className="text-slate-700">{activeModel.moetCircularRef}</strong> · Phiên bản{' '}
-            <span className="font-mono">{activeModel.versionTag}</span> (Quản trị viên có thể bật/tắt hoặc nâng cấp danh mục máy tính mới trong Cổng Quản Trị).
+          {/* MOET Regulation Footnote + Direct Purchase Entry */}
+          <div className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong className="text-slate-800">{activeModel.moetCircularRef}</strong> ·{' '}
+              <span className="font-mono">{activeModel.versionTag}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStoreOpen(true)}
+              className="text-[11px] font-bold text-[#C8102E] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>Đặt mua máy thật giao tận nhà (Ưu đãi GV/HS)</span>
+            </button>
           </div>
         </div>
 
         {/* Bottom Action Bar */}
         <div className="px-4 py-2.5 bg-white border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap shrink-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={handleCopyResult}
@@ -1458,6 +1471,14 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
             >
               {copiedNotice ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedNotice || 'Sao chép kết quả'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStoreOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F2D52] hover:bg-[#193E6E] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>Mua máy tính</span>
             </button>
             {onInsertResult && (
               <button
@@ -1470,23 +1491,32 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
               </button>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setIsMinimized(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-100 hover:bg-slate-200 text-[#0F2D52] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Minimize2 className="w-3.5 h-3.5" />
-            <span>Thu gọn góc</span>
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <span>Đóng máy tính</span>
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsMinimized(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-100 hover:bg-slate-200 text-[#0F2D52] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Thu gọn góc</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>Đóng máy tính</span>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
+
+        <CalculatorStoreModal
+          isOpen={storeOpen}
+          onClose={() => setStoreOpen(false)}
+          highlightModelName={activeModel.name}
+          buyerRole={role === 'teacher' ? 'teacher' : role === 'parent' ? 'parent' : 'student'}
+        />
     </div>
   );
 };
