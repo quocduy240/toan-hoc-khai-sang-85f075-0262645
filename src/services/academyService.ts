@@ -14,6 +14,7 @@ import {
   createInitialAcademySnapshot,
   type AcademySnapshot,
   type ClassScheduleItem,
+  type ParentRosterItem,
   type StudentRosterItem,
   type StudyGroupItem,
   type TeacherRosterItem,
@@ -419,6 +420,32 @@ export async function deleteStudentFirestore(studentId: string): Promise<void> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return;
   await deleteDoc(doc(db, 'students_roster', safeDocId(studentId, 'st')));
+}
+
+export async function upsertParentFirestore(parent: ParentRosterItem): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const id = safeDocId(parent.id, 'par');
+  await setDoc(doc(db, 'academy_parents', id), {
+    fullName: parent.fullName.trim().slice(0, 80),
+    email: normalizeEmail(parent.email).slice(0, 160),
+    phoneMasked: (parent.phoneMasked || '').slice(0, 32),
+    relationship: parent.relationship,
+    linkedStudentIds: parent.linkedStudentIds.slice(0, 10),
+    linkedStudentEmails: parent.linkedStudentEmails.map(normalizeEmail).slice(0, 10),
+    observerAllowed: Boolean(parent.observerAllowed),
+    zaloContact: (parent.zaloContact || '').slice(0, 64),
+    notes: (parent.notes || '').slice(0, 320),
+    status: parent.status === 'paused' ? 'paused' : 'active',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteParentFirestore(parentId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  await deleteDoc(doc(db, 'academy_parents', safeDocId(parentId, 'par')));
 }
 
 export async function upsertStudyGroupFirestore(group: StudyGroupItem): Promise<void> {

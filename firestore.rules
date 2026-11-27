@@ -543,6 +543,58 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPlatformGovernanceConfig(data) {
+      return data.keys().hasAll([
+          'enabledCalculatorIds', 'examModeLockEnabled', 'moetRegulationRef',
+          'studentMaxConcurrent', 'parentMaxConcurrentPerStudent', 'studentDuplicateAction',
+          'socialShareEnabled', 'allowResourceShare', 'allowAchievementCards',
+          'allowCenterActivitiesShare', 'defaultHashtags', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'enabledCalculatorIds', 'examModeLockEnabled', 'moetRegulationRef',
+          'studentMaxConcurrent', 'parentMaxConcurrentPerStudent', 'studentDuplicateAction',
+          'socialShareEnabled', 'allowResourceShare', 'allowAchievementCards',
+          'allowCenterActivitiesShare', 'defaultHashtags', 'updatedAt'
+        ]) &&
+        isBoundedStringList(data.enabledCalculatorIds, 20) &&
+        data.examModeLockEnabled is bool &&
+        isValidString(data.moetRegulationRef, 2, 160) &&
+        data.studentMaxConcurrent is int && data.studentMaxConcurrent >= 1 && data.studentMaxConcurrent <= 2 &&
+        data.parentMaxConcurrentPerStudent is int && data.parentMaxConcurrentPerStudent >= 1 && data.parentMaxConcurrentPerStudent <= 4 &&
+        data.studentDuplicateAction in ['block_second', 'kick_previous'] &&
+        data.socialShareEnabled is bool &&
+        data.allowResourceShare is bool &&
+        data.allowAchievementCards is bool &&
+        data.allowCenterActivitiesShare is bool &&
+        isValidString(data.defaultHashtags, 0, 200) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidParentRoster(data) {
+      return data.keys().hasAll([
+          'fullName', 'email', 'phoneMasked', 'relationship',
+          'linkedStudentIds', 'linkedStudentEmails', 'observerAllowed',
+          'zaloContact', 'notes', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'fullName', 'email', 'phoneMasked', 'relationship',
+          'linkedStudentIds', 'linkedStudentEmails', 'observerAllowed',
+          'zaloContact', 'notes', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.fullName, 2, 80) &&
+        isValidString(data.email, 5, 160) &&
+        isValidString(data.phoneMasked, 0, 32) &&
+        data.relationship in ['father', 'mother', 'guardian'] &&
+        isBoundedStringList(data.linkedStudentIds, 10) &&
+        isBoundedStringList(data.linkedStudentEmails, 10) &&
+        data.observerAllowed is bool &&
+        isValidString(data.zaloContact, 0, 64) &&
+        isValidString(data.notes, 0, 320) &&
+        data.status in ['active', 'paused'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Startup Connection Check Document (Non-sensitive probe)
     match /test/{docId} {
       allow get: if isValidId(docId) && docId == 'connection';
@@ -1097,6 +1149,41 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isSuperAdmin();
       allow delete: if isValidId(configId) && isSuperAdmin();
+    }
+
+    // 22. Platform Governance (MOET Calculators, Anti-Sharing Security, Social Share)
+    match /platform_governance/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isVerifiedUser() &&
+        isValidId(configId) &&
+        isValidPlatformGovernanceConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(configId) && isSuperAdmin();
+    }
+
+    // 23. Parent / Guardian CRM Roster (PII-isolated: Parent self-read or Admin only)
+    match /academy_parents/{parentId} {
+      allow get: if isVerifiedUser() && isValidId(parentId) && (
+        existing().email == request.auth.token.email || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.email == request.auth.token.email || isBootstrappedAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(parentId) &&
+        isValidParentRoster(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(parentId) &&
+        isValidParentRoster(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(parentId) && isAdmin();
     }
   }
 }

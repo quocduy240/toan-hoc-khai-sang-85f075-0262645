@@ -18,6 +18,7 @@ import {
   Calendar,
   BookOpen,
   Zap,
+  Share2,
 } from 'lucide-react';
 import {
   ASSET_IMAGES,
@@ -48,6 +49,7 @@ import { ClassScheduleHub } from './components/ClassScheduleHub';
 import { ResourceLibraryHub } from './components/ResourceLibraryHub';
 import { ClassRecordingsArchive } from './components/ClassRecordingsArchive';
 import { QuickJoinModal } from './components/QuickJoinModal';
+import { SocialShareKitModal, type SocialSharePayload } from './components/SocialShareKitModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 import { auth } from './firebase';
@@ -97,6 +99,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaqId, setOpenFaqId] = useState<string | null>(FALLBACK_CMS.faqs[0]?.id ?? null);
   const [readingArticle, setReadingArticle] = useState<CmsArticle | null>(null);
+  const [publicSharePayload, setPublicSharePayload] = useState<SocialSharePayload | null>(null);
   const [previewCertificateCourse, setPreviewCertificateCourse] = useState<CmsCourse | null>(null);
   const [certificateModalOpen, setCertificateModalOpen] = useState(false);
   const [certificateModalTab, setCertificateModalTab] = useState<'preview' | 'verify'>('preview');
@@ -1513,11 +1516,34 @@ export default function App() {
                 })}
               </div>
 
-              <p className="font-mono text-xs text-slate-500 tabular-nums">
-                {lang === 'vi'
-                  ? `Hiển thị ${filteredOutcomes.length} / ${OUTCOME_STORIES.length} hồ sơ tiêu biểu`
-                  : `Showing ${filteredOutcomes.length} of ${OUTCOME_STORIES.length} stories`}
-              </p>
+              <div className="flex items-center gap-3 flex-wrap">
+                <p className="font-mono text-xs text-slate-500 tabular-nums">
+                  {lang === 'vi'
+                    ? `Hiển thị ${filteredOutcomes.length} / ${OUTCOME_STORIES.length} hồ sơ tiêu biểu`
+                    : `Showing ${filteredOutcomes.length} of ${OUTCOME_STORIES.length} stories`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPublicSharePayload({
+                      kind: 'center_activity',
+                      title: `${activeStory.student} (${activeStory.grade}) — ${
+                        lang === 'vi' ? activeStory.metricVi : activeStory.metricEn
+                      }`,
+                      subtitle: lang === 'vi' ? activeStory.quoteVi : activeStory.quoteEn,
+                      highlightStat: `${activeStory.grade} · ${
+                        lang === 'vi' ? activeStory.durationVi : activeStory.durationEn
+                      } tại Toán Học Khai Sáng`,
+                      studentOrAuthorName: activeStory.student,
+                      gradeLabel: `${activeStory.grade} · Thành quả Toán Học Khai Sáng`,
+                    })
+                  }
+                  className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#173d6b] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Chia sẻ Thành tích / Hoạt động TKS' : 'Share Highlight'}</span>
+                </button>
+              </div>
             </div>
 
             {/* Interactive Student Story Card Grid */}
@@ -2220,20 +2246,38 @@ export default function App() {
               ))}
             </div>
 
-            <div className="px-6 py-4 border-t border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-3">
+            <div className="px-6 py-4 border-t border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-500">
                 {lang === 'vi' ? 'Toán Học Khai Sáng · Học thuật & Sư phạm' : 'Toán Học Khai Sáng Editorial'}
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setReadingArticle(null);
-                  scrollToSection('dang-ky');
-                }}
-                className="min-h-[40px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold cursor-pointer"
-              >
-                {lang === 'vi' ? 'Đặt lịch đánh giá năng lực 1-1' : 'Book 1-on-1 Diagnostic'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPublicSharePayload({
+                      kind: 'center_activity',
+                      title: lang === 'vi' ? readingArticle.titleVi : readingArticle.titleEn,
+                      subtitle: lang === 'vi' ? readingArticle.excerptVi : readingArticle.excerptEn,
+                      highlightStat: 'Chuyên mục Học thuật & Sư phạm · Toán Học Khai Sáng',
+                      gradeLabel: 'Tạp chí Giáo dục TKS',
+                    })
+                  }
+                  className="min-h-[40px] px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#173d6b] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Chia sẻ bài viết (MXH)' : 'Share Article'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReadingArticle(null);
+                    scrollToSection('dang-ky');
+                  }}
+                  className="min-h-[40px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold cursor-pointer"
+                >
+                  {lang === 'vi' ? 'Đặt lịch đánh giá năng lực 1-1' : 'Book 1-on-1 Diagnostic'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2277,6 +2321,11 @@ export default function App() {
         onJumpToBooking={() => scrollToSection('dang-ky')}
       />
       {quickJoinModalEl}
+      <SocialShareKitModal
+        isOpen={Boolean(publicSharePayload)}
+        onClose={() => setPublicSharePayload(null)}
+        payload={publicSharePayload}
+      />
       </div>
     </ErrorBoundary>
   );

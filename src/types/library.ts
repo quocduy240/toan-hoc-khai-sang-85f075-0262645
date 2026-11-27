@@ -53,6 +53,8 @@ export interface LibraryResourceItem {
   downloadsCount: number;
   viewsCount: number;
   clonedFromId: string;
+  /** Admin-controlled permission: allow students/parents to share this resource on social media. */
+  allowPublicShare?: boolean;
   createdAt: string;
   updatedAt: string;
 }

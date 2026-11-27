@@ -80,6 +80,9 @@ import { MultimodalQuestionHub } from './MultimodalQuestionHub';
 import { ParentObserverAndPrincipalPanel } from './ParentObserverAndPrincipalPanel';
 import { ClassroomSmartCultureDock } from './ClassroomSmartCultureDock';
 import { ClassroomEngagementAndAnalyticsBar } from './ClassroomEngagementAndAnalyticsBar';
+import { ClassroomSecurityBar } from './ClassroomSecurityBar';
+import { MoetCalculatorWidget } from './MoetCalculatorWidget';
+import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
 import type { ClassroomActivityLogEntry } from '../types/recordings';
 
 interface ZpdMultiBoardClassroomProps {
@@ -329,6 +332,8 @@ export function ZpdMultiBoardClassroom({
   const [boardZooms, setBoardZooms] = useState<Record<string, number>>({});
   const [expandedStage, setExpandedStage] = useState<boolean>(false);
   const [teacherFocusMode, setTeacherFocusMode] = useState<boolean>(false);
+  const [showMoetCalculator, setShowMoetCalculator] = useState<boolean>(false);
+  const [socialSharePayload, setSocialSharePayload] = useState<SocialSharePayload | null>(null);
   const [activityLog, setActivityLog] = useState<ClassroomActivityLogEntry[]>(() => {
     const now = Date.now();
     const fmt = (ms: number) =>
@@ -1607,7 +1612,58 @@ export function ZpdMultiBoardClassroom({
         unreadQuestions={unreadQuestions}
         onOpenQuestionPopup={handleOpenQuestionPopup}
         onOpenLibrary={() => onOpenLibrary?.()}
+        onOpenCalculator={() => setShowMoetCalculator(true)}
+        onOpenSocialShare={() =>
+          setSocialSharePayload({
+            kind: 'achievement',
+            title: `${activeStudent.name} (${activeStudent.grade}) hoàn thành buổi học tư duy ZPD`,
+            subtitle: `Chủ đề: ${
+              (roleView === 'student'
+                ? studentResolvedBoard
+                : boards.find((b) => b.id === focusedBoardId) || boards[0]
+              ).topicVi
+            } · Cùng ThS. Nguyễn Minh Khôi tại Toán Học Khai Sáng`,
+            highlightStat: `Tiến bộ ZPD: Đã tự tin làm chủ bài toán bản chất · #ToanHocKhaiSang`,
+            studentOrAuthorName: activeStudent.name,
+            gradeLabel: `${activeStudent.grade} · Lớp Trực tuyến ZPD`,
+            shareUrl:
+              typeof window !== 'undefined'
+                ? `${window.location.origin}/#zpd`
+                : 'https://toankhaisang.app/#zpd',
+          })
+        }
       />
+
+      {/* ANTI-ACCOUNT-SHARING STUDENT SECURITY (1/1) & PARENT OBSERVER CONCURRENCY (MAX 2: CHA & MẸ) */}
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
+        <ClassroomSecurityBar
+          roomId={roomId}
+          role={
+            roleView === 'parent'
+              ? 'parent'
+              : roleView === 'student'
+              ? 'student'
+              : 'teacher'
+          }
+          accountEmail={
+            roleView === 'student'
+              ? `${activeStudent.id}@toankhaisang.app`
+              : roleView === 'parent'
+              ? `phuhuynh.${activeStudent.id}@toankhaisang.app`
+              : 'toankhaisang@gmail.com'
+          }
+          displayName={
+            roleView === 'student'
+              ? activeStudent.name
+              : roleView === 'parent'
+              ? `Phụ huynh em ${activeStudent.name}`
+              : currentDisplayName
+          }
+          targetStudentEmail={`${activeStudent.id}@toankhaisang.app`}
+          targetStudentName={activeStudent.name}
+          isTeacherOrAdmin={roleView === 'teacher' || roleView === 'principal'}
+        />
+      </div>
 
       {/* FACEBOOK-STYLE WARM REACTIONS, STRUCTURED SESSION LOG & AI TEACHER/STUDENT ANALYTICS */}
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
@@ -3045,6 +3101,45 @@ export function ZpdMultiBoardClassroom({
           </div>
         </div>
       )}
+
+      {/* VIETNAMESE MOET-APPROVED SCIENTIFIC CALCULATORS (TEACHER & STUDENT SMART BOARD / SCRATCHPAD) */}
+      <MoetCalculatorWidget
+        isOpen={showMoetCalculator}
+        onClose={() => setShowMoetCalculator(false)}
+        contextLabel={
+          roleView === 'student'
+            ? `Nháp Toán của ${activeStudent.name} (${activeStudent.grade})`
+            : `Bảng Giảng dạy Thầy (${(focusedBoardId || 'board-1').toUpperCase()})`
+        }
+        onInsertResult={(resultText) => {
+          const targetBoardId =
+            roleView === 'student' ? studentResolvedBoard.id : focusedBoardId || 'board-1';
+          handleAddWhiteboardNote(targetBoardId, {
+            id: `calc-note-${Date.now()}`,
+            text: `Máy tính GD&ĐT: ${resultText}`,
+            x: 80 + Math.round(Math.random() * 140),
+            y: 70 + Math.round(Math.random() * 120),
+            color: '#0F2D52',
+            authorName: currentDisplayName,
+            authorRole: roleView === 'teacher' ? 'teacher' : 'student',
+            createdAt: Date.now(),
+          });
+          appendActivityLog({
+            category: roleView === 'student' ? 'student_activity' : 'teacher_action',
+            actorName: roleView === 'student' ? activeStudent.name : currentDisplayName,
+            actorRole: roleView === 'student' ? 'student' : 'teacher',
+            boardLabel: targetBoardId.toUpperCase(),
+            summary: `Dùng Máy tính chuẩn Bộ GD&ĐT chèn kết quả lên bảng: ${resultText}`,
+          });
+        }}
+      />
+
+      {/* VIRAL ACHIEVEMENT CARD & SOCIAL SHARING MODAL */}
+      <SocialShareKitModal
+        isOpen={Boolean(socialSharePayload)}
+        onClose={() => setSocialSharePayload(null)}
+        payload={socialSharePayload}
+      />
     </div>
   );
 }

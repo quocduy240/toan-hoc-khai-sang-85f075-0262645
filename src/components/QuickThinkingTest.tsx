@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { ArrowRight, CheckCircle2, RotateCcw } from 'lucide-react';
+import { ArrowRight, Calculator, CheckCircle2, RotateCcw, Share2 } from 'lucide-react';
 import type { Lang } from '../types/app';
+import { MoetCalculatorWidget } from './MoetCalculatorWidget';
+import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
 
 interface QuickThinkingTestProps {
   lang: Lang;
@@ -315,6 +317,8 @@ const QUIZ_BY_LEVEL: Record<
 export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThinkingTestProps) {
   const [level, setLevel] = useState<TrackLevel>('secondary');
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [showCalc, setShowCalc] = useState(false);
+  const [sharePayload, setSharePayload] = useState<SocialSharePayload | null>(null);
 
   const config = QUIZ_BY_LEVEL[level];
   const answeredCount = config.questions.filter((q) => Boolean(answers[q.id])).length;
@@ -356,14 +360,24 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setAnswers({})}
-          className="h-8 px-2.5 rounded-md border border-white/15 text-xs text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{lang === 'vi' ? 'Làm lại' : 'Restart'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCalc(true)}
+            className="h-8 px-2.5 rounded-md bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Calculator className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{lang === 'vi' ? 'Máy tính GD&ĐT' : 'MOET Calc'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAnswers({})}
+            className="h-8 px-2.5 rounded-md border border-white/15 text-xs text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{lang === 'vi' ? 'Làm lại' : 'Restart'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Questions List */}
@@ -438,29 +452,64 @@ export function QuickThinkingTest({ lang, onSendDiagnosticToBooking }: QuickThin
                 : `Recommended focus skills: ${weakestSkills.join(', ')}. A 1-on-1 diagnostic will map a tailored recovery plan.`}
             </p>
 
-            <button
-              type="button"
-              onClick={() =>
-                onSendDiagnosticToBooking(
-                  optimalCount <= 1 ? 'mentoring-1on1' : config.packageId,
-                  config.defaultGrade,
-                  lang === 'vi'
-                    ? `Test tư duy nhanh (${config.labelVi}): ${optimalCount}/3 câu chuẩn bản chất.${weakestSkills.length ? ` Cần củng cố: ${weakestSkills.join(', ')}.` : ''}`
-                    : `Quick Diagnostic (${config.labelEn}): ${optimalCount}/3 optimal.${weakestSkills.length ? ` Focus: ${weakestSkills.join(', ')}.` : ''}`
-                )
-              }
-              className="w-full min-h-[42px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <span>
-                {lang === 'vi'
-                  ? 'Gửi kết quả này đặt lịch đánh giá 1-1 miễn phí'
-                  : 'Send Profile to Free 1-on-1 Diagnostic'}
-              </span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onSendDiagnosticToBooking(
+                    optimalCount <= 1 ? 'mentoring-1on1' : config.packageId,
+                    config.defaultGrade,
+                    lang === 'vi'
+                      ? `Test tư duy nhanh (${config.labelVi}): ${optimalCount}/3 câu chuẩn bản chất.${weakestSkills.length ? ` Cần củng cố: ${weakestSkills.join(', ')}.` : ''}`
+                      : `Quick Diagnostic (${config.labelEn}): ${optimalCount}/3 optimal.${weakestSkills.length ? ` Focus: ${weakestSkills.join(', ')}.` : ''}`
+                  )
+                }
+                className="min-h-[42px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>
+                  {lang === 'vi'
+                    ? 'Đặt lịch đánh giá 1-1 miễn phí'
+                    : 'Free 1-on-1 Diagnostic'}
+                </span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setSharePayload({
+                    kind: 'achievement',
+                    title: `Hoàn thành Test Tư duy Toán bản chất (${config.labelVi})`,
+                    subtitle:
+                      optimalCount === 3
+                        ? 'Đạt tuyệt đối 3/3 câu tư duy chuẩn bản chất không học vẹt tại Toán Học Khai Sáng!'
+                        : `Đạt ${optimalCount}/3 câu tư duy bản chất và nhận lộ trình tối ưu ZPD tại Toán Học Khai Sáng.`,
+                    highlightStat: `Điểm tư duy bản chất: ${optimalCount}/3 · ${config.labelVi}`,
+                    gradeLabel: `${config.labelVi} · Chẩn đoán Tư duy TKS`,
+                  })
+                }
+                className="min-h-[42px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#173d6b] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" aria-hidden="true" />
+                <span>{lang === 'vi' ? 'Chia sẻ Thành tích (MXH)' : 'Share Result Card'}</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
+
+      <MoetCalculatorWidget
+        isOpen={showCalc}
+        onClose={() => setShowCalc(false)}
+        examMode={true}
+        contextLabel={`Môi trường làm bài kiểm tra (${config.labelVi})`}
+      />
+
+      <SocialShareKitModal
+        isOpen={Boolean(sharePayload)}
+        onClose={() => setSharePayload(null)}
+        payload={sharePayload}
+      />
     </div>
   );
 }

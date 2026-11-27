@@ -26,8 +26,10 @@ import {
   GraduationCap,
   Youtube,
   Bot,
+  Calculator,
 } from 'lucide-react';
 import { AdminAcademyManager } from './AdminAcademyManager';
+import { AdminPlatformGovernancePanel } from './AdminPlatformGovernancePanel';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import type { CmsArticle, CmsCourse, CmsData, CmsFaculty, CmsFaq, Lang } from '../types/app';
@@ -73,6 +75,7 @@ export type BackendTab =
   | 'promo_seo'
   | 'academy_roster'
   | 'academy_schedule'
+  | 'platform_controls'
   | 'youtube_archive'
   | 'governance';
 
@@ -601,8 +604,9 @@ export function BackendCmsPortal({
     { id: 'brand', label: 'Thương hiệu & Hero', icon: Sparkles },
     { id: 'courses', label: `Chương trình (${draft.courses.length})`, icon: BookOpen },
     { id: 'faculty', label: `Giáo viên CMS (${facultyList.length})`, icon: Users },
-    { id: 'academy_roster', label: 'DS Giáo viên · HS · Nhóm', icon: GraduationCap },
+    { id: 'academy_roster', label: 'DS GV · HS · Phụ huynh', icon: GraduationCap },
     { id: 'academy_schedule', label: 'Lịch học & Nhắc 10p', icon: Calendar },
+    { id: 'platform_controls', label: 'Máy tính GD&ĐT · Bảo mật · MXH', icon: Calculator },
     { id: 'youtube_archive', label: 'Kênh YouTube & AI Duyệt', icon: Youtube },
     { id: 'articles', label: `Bài viết (${draft.articles.length})`, icon: FileText },
     { id: 'faqs', label: `FAQ (${draft.faqs.length})`, icon: HelpCircle },
@@ -1672,6 +1676,8 @@ export function BackendCmsPortal({
               </div>
             </section>
           )}
+
+          {activeTab === 'platform_controls' && <AdminPlatformGovernancePanel />}
         </main>
       </div>
     </div>

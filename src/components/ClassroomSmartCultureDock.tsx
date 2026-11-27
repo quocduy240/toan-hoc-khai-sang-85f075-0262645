@@ -25,6 +25,8 @@ import {
   Send,
   Users,
   Eye,
+  Calculator,
+  Share2,
 } from 'lucide-react';
 import type { ClassroomRole, MediaQuestionItem } from '../types/zpdWhiteboard';
 import type { ZpdBoardConfig, ZpdClassroomStudent, ZpdZone } from '../data/zpdClassroomData';
@@ -74,6 +76,8 @@ interface ClassroomSmartCultureDockProps {
   unreadQuestions: MediaQuestionItem[];
   onOpenQuestionPopup: (q: MediaQuestionItem) => void;
   onOpenLibrary: () => void;
+  onOpenCalculator?: () => void;
+  onOpenSocialShare?: () => void;
 }
 
 const ZOOM_PRESETS = [85, 100, 115, 130, 150] as const;
@@ -93,6 +97,8 @@ export function ClassroomSmartCultureDock({
   unreadQuestions,
   onOpenQuestionPopup,
   onOpenLibrary,
+  onOpenCalculator,
+  onOpenSocialShare,
 }: ClassroomSmartCultureDockProps) {
   const [libraryItems, setLibraryItems] = useState<LibraryResourceItem[]>(
     () => createInitialLibrarySnapshot().resources
@@ -185,6 +191,17 @@ export function ClassroomSmartCultureDock({
     window.addEventListener('wheel', onWheel, { passive: false });
     return () => window.removeEventListener('wheel', onWheel);
   }, [loupeMode, stageZoom, onChangeStageZoom]);
+
+  useEffect(() => {
+    if (!loupeMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLoupeMode(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [loupeMode]);
 
   function notify(text: string) {
     setFeedbackToast(text);
@@ -353,6 +370,30 @@ export function ClassroomSmartCultureDock({
             <Eye className="w-3.5 h-3.5 text-[#C8102E]" />
             <span>Phóng to Đề & Đáp án</span>
           </button>
+
+          {onOpenCalculator && (
+            <button
+              type="button"
+              onClick={onOpenCalculator}
+              title="Mở máy tính cầm tay chuẩn Bộ GD&ĐT (Casio fx-580VN X, fx-880BTG, Vinacal 680EX Plus, Flexio Fx799VN)"
+              className="h-9 px-3 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-[#0F2D52] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Calculator className="w-3.5 h-3.5 text-[#0F2D52]" />
+              <span>Máy tính GD&ĐT</span>
+            </button>
+          )}
+
+          {onOpenSocialShare && (
+            <button
+              type="button"
+              onClick={onOpenSocialShare}
+              title="Tạo thẻ ảnh thành tích PNG & chia sẻ lan tỏa lên Facebook / Zalo"
+              className="h-9 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Chia sẻ Thành tích</span>
+            </button>
+          )}
         </div>
 
         {/* Right: Teacher Focus Shield, Pre-Staged Materials & Civilized Culture */}
@@ -932,10 +973,12 @@ export function ClassroomSmartCultureDock({
                 <button
                   type="button"
                   onClick={() => setLoupeMode(null)}
-                  aria-label="Đóng trình chiếu"
-                  className="h-8 w-8 rounded-md hover:bg-white/15 inline-flex items-center justify-center cursor-pointer"
+                  aria-label="Đóng cửa sổ phóng to"
+                  title="Đóng cửa sổ phóng to (Nhấn Esc)"
+                  className="h-9 px-3.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-extrabold shadow-md border border-red-300/60 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <span>Đóng</span>
+                  <X className="w-4 h-4 stroke-[2.5]" />
                 </button>
               </div>
             </div>
@@ -1047,6 +1090,33 @@ export function ClassroomSmartCultureDock({
                     )}
                   </>
                 )}
+              </div>
+            </div>
+
+            {/* Bottom Sticky Bar with Obvious Red Close Action + Calculator Shortcut */}
+            <div className="px-4 py-2.5 bg-slate-100 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-xs text-slate-600">
+                Mẹo: Nhấn phím <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-300 font-mono text-[11px] font-bold">Esc</kbd> hoặc nút đỏ bên phải để đóng nhanh.
+              </span>
+              <div className="flex items-center gap-2">
+                {onOpenCalculator && (
+                  <button
+                    type="button"
+                    onClick={onOpenCalculator}
+                    className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#0F2D52] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Calculator className="w-3.5 h-3.5" />
+                    <span>Mở Máy tính GD&ĐT</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLoupeMode(null)}
+                  className="h-9 px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <span>Đóng cửa sổ phóng to</span>
+                  <X className="w-4 h-4 stroke-[2.5]" />
+                </button>
               </div>
             </div>
           </div>

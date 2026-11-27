@@ -45,6 +45,14 @@ import {
   type LibrarySnapshot,
 } from './src/types/library.ts';
 import {
+  createInitialPlatformGovernanceConfig,
+  type ActiveClassroomSessionRecord,
+  type ClassroomSecurityAlert,
+  type PlatformGovernanceConfig,
+  type SessionCheckinPayload,
+  type SessionCheckinResponse,
+} from './src/types/platformGovernance.ts';
+import {
   createInitialExplanationThreads,
   createInitialRecordingsSnapshot,
   type AiModerationReport,
@@ -2558,6 +2566,7 @@ app.put('/api/academy', (req: Request, res: Response) => {
   academyState = {
     teachers: Array.isArray(body.teachers) ? body.teachers.slice(0, 60) : academyState.teachers,
     students: Array.isArray(body.students) ? body.students.slice(0, 200) : academyState.students,
+    parents: Array.isArray(body.parents) ? body.parents.slice(0, 300) : academyState.parents || [],
     groups: Array.isArray(body.groups) ? body.groups.slice(0, 80) : academyState.groups,
     schedules: Array.isArray(body.schedules) ? body.schedules.slice(0, 120) : academyState.schedules,
     updatedAt: nowIso,
@@ -4026,6 +4035,488 @@ app.get('/api/zpd/rooms/:roomId', (req: Request, res: Response) => {
     state: room.state,
     peers: getRoomPeers(room),
   });
+});
+
+// ============================================================================
+// PLATFORM GOVERNANCE (MOET CALCULATORS · ANTI-SHARING SECURITY · SOCIAL SHARE)
+// ============================================================================
+let platformGovernanceState: PlatformGovernanceConfig = createInitialPlatformGovernanceConfig();
+const activeClassroomSessions = new Map<string, ActiveClassroomSessionRecord>();
+let classroomSecurityAlerts: ClassroomSecurityAlert[] = [];
+
+function maskClientIp(rawIp: string): string {
+  const cleaned = rawIp.replace(/^::ffff:/, '').trim();
+  if (!cleaned || cleaned === '::1' || cleaned === '127.0.0.1') {
+    return '127.0.*.* (Local)';
+  }
+  const v4Parts = cleaned.split('.');
+  if (v4Parts.length === 4) {
+    return `${v4Parts[0]}.${v4Parts[1]}.*.*`;
+  }
+  const v6Parts = cleaned.split(':').filter(Boolean);
+  if (v6Parts.length >= 2) {
+    return `${v6Parts[0]}:${v6Parts[1]}:*:*`;
+  }
+  return '103.0.*.*';
+}
+
+function extractRequestMaskedIp(req: Request, overrideRaw?: string): string {
+  if (overrideRaw && typeof overrideRaw === 'string' && overrideRaw.trim()) {
+    return maskClientIp(cleanText(overrideRaw, 48));
+  }
+  const xff = req.headers['x-forwarded-for'];
+  const firstForwarded = Array.isArray(xff)
+    ? xff[0]
+    : typeof xff === 'string'
+    ? xff.split(',')[0]
+    : '';
+  const raw = firstForwarded?.trim() || req.socket.remoteAddress || '127.0.0.1';
+  return maskClientIp(raw);
+}
+
+function pruneStaleClassroomSessions(): void {
+  const timeoutSec = Math.max(30, platformGovernanceState.securityPolicy.sessionHeartbeatTimeoutSec || 90);
+  const cutoffMs = Date.now() - timeoutSec * 1000;
+  for (const [id, sess] of activeClassroomSessions.entries()) {
+    const lastMs = new Date(sess.lastHeartbeatAt).getTime();
+    if (sess.status === 'revoked' || Number.isNaN(lastMs) || lastMs < cutoffMs) {
+      activeClassroomSessions.delete(id);
+    }
+  }
+}
+
+app.get('/api/platform/config', (_req: Request, res: Response) => {
+  res.json(platformGovernanceState);
+});
+
+app.put('/api/platform/config', (req: Request, res: Response) => {
+  const body = req.body as Partial<PlatformGovernanceConfig> | null;
+  if (!body || typeof body !== 'object') {
+    res.status(400).json({ error: 'Dữ liệu cấu hình nền tảng không hợp lệ.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const nextCalculators = Array.isArray(body.calculators) && body.calculators.length > 0
+    ? body.calculators.slice(0, 16).map((c) => ({
+        id: cleanText(c.id, 60) || `calc-${crypto.randomBytes(3).toString('hex')}`,
+        name: cleanText(c.name, 100) || 'Máy tính Bộ GD&ĐT',
+        brand: cleanText(c.brand, 60) || 'MOET',
+        engineProfile: c.engineProfile || 'custom_moet',
+        moetCircularRef: cleanText(c.moetCircularRef, 180) || platformGovernanceState.moetRegulationRef,
+        approvedForExams: cleanText(c.approvedForExams, 100) || 'THCS & THPT',
+        enabledOnFrontend: Boolean(c.enabledOnFrontend),
+        allowedInExamMode: Boolean(c.allowedInExamMode),
+        themeAccent: /^#[0-9A-Fa-f]{6}$/.test(c.themeAccent || '') ? c.themeAccent : '#0F2D52',
+        badgeLabel: cleanText(c.badgeLabel, 48) || 'Chuẩn Bộ GD&ĐT',
+        features: Array.isArray(c.features)
+          ? c.features.slice(0, 8).map((f) => cleanText(f, 140)).filter(Boolean)
+          : [],
+        notes: cleanText(c.notes, 280),
+        versionTag: cleanText(c.versionTag, 32) || 'v2.4-MOET',
+        updatedAt: nowIso,
+      }))
+    : platformGovernanceState.calculators;
+
+  const secIn = body.securityPolicy;
+  const socialIn = body.socialSharePolicy;
+
+  platformGovernanceState = {
+    moetRegulationRef:
+      cleanText(body.moetRegulationRef, 200) || platformGovernanceState.moetRegulationRef,
+    examModeLockEnabled:
+      typeof body.examModeLockEnabled === 'boolean'
+        ? body.examModeLockEnabled
+        : platformGovernanceState.examModeLockEnabled,
+    calculators: nextCalculators,
+    securityPolicy: {
+      studentMaxConcurrent: Math.max(
+        1,
+        Math.min(2, Number(secIn?.studentMaxConcurrent ?? platformGovernanceState.securityPolicy.studentMaxConcurrent) || 1)
+      ),
+      parentMaxConcurrentPerStudent: Math.max(
+        1,
+        Math.min(4, Number(secIn?.parentMaxConcurrentPerStudent ?? platformGovernanceState.securityPolicy.parentMaxConcurrentPerStudent) || 2)
+      ),
+      studentDuplicateAction:
+        secIn?.studentDuplicateAction === 'kick_previous' ? 'kick_previous' : 'block_second',
+      detectIpAndDeviceFingerprint:
+        typeof secIn?.detectIpAndDeviceFingerprint === 'boolean'
+          ? secIn.detectIpAndDeviceFingerprint
+          : platformGovernanceState.securityPolicy.detectIpAndDeviceFingerprint,
+      allowTeacherDeviceOverride:
+        typeof secIn?.allowTeacherDeviceOverride === 'boolean'
+          ? secIn.allowTeacherDeviceOverride
+          : platformGovernanceState.securityPolicy.allowTeacherDeviceOverride,
+      sessionHeartbeatTimeoutSec: Math.max(
+        30,
+        Math.min(300, Number(secIn?.sessionHeartbeatTimeoutSec ?? 90) || 90)
+      ),
+    },
+    socialSharePolicy: {
+      enabled:
+        typeof socialIn?.enabled === 'boolean'
+          ? socialIn.enabled
+          : platformGovernanceState.socialSharePolicy.enabled,
+      allowResourceShare:
+        typeof socialIn?.allowResourceShare === 'boolean'
+          ? socialIn.allowResourceShare
+          : platformGovernanceState.socialSharePolicy.allowResourceShare,
+      allowAchievementCards:
+        typeof socialIn?.allowAchievementCards === 'boolean'
+          ? socialIn.allowAchievementCards
+          : platformGovernanceState.socialSharePolicy.allowAchievementCards,
+      allowCenterActivitiesShare:
+        typeof socialIn?.allowCenterActivitiesShare === 'boolean'
+          ? socialIn.allowCenterActivitiesShare
+          : platformGovernanceState.socialSharePolicy.allowCenterActivitiesShare,
+      defaultHashtags: Array.isArray(socialIn?.defaultHashtags)
+        ? socialIn.defaultHashtags.slice(0, 10).map((h) => cleanText(h, 40)).filter(Boolean)
+        : platformGovernanceState.socialSharePolicy.defaultHashtags,
+      referralUtmSource:
+        cleanText(socialIn?.referralUtmSource, 64) ||
+        platformGovernanceState.socialSharePolicy.referralUtmSource,
+      centerShareTagline:
+        cleanText(socialIn?.centerShareTagline, 200) ||
+        platformGovernanceState.socialSharePolicy.centerShareTagline,
+    },
+    updatedAt: nowIso,
+  };
+
+  res.json(platformGovernanceState);
+});
+
+app.post('/api/classroom/session/checkin', (req: Request, res: Response) => {
+  pruneStaleClassroomSessions();
+  const body = (req.body || {}) as Partial<SessionCheckinPayload>;
+  const roomId = cleanText(body.roomId, 64) || 'tks-zpd-room-1';
+  const role =
+    body.role === 'teacher' || body.role === 'parent' || body.role === 'admin'
+      ? body.role
+      : 'student';
+  const accountEmail = (cleanText(body.accountEmail, 160) || 'student@toankhaisang.app').toLowerCase();
+  const displayName = cleanText(body.displayName, 80) || accountEmail.split('@')[0];
+  const deviceFingerprint = cleanText(body.deviceFingerprint, 96) || `dev-${crypto.randomBytes(4).toString('hex')}`;
+  const deviceSummary = cleanText(body.deviceSummary, 120) || 'Trình duyệt Web';
+  const maskedIp = extractRequestMaskedIp(req, body.simulatedIpOverride);
+  const locationHint = cleanText(body.simulatedLocationHint, 80) || `Mạng ${maskedIp}`;
+  const nowIso = new Date().toISOString();
+
+  // Check if exact same device + account + room already has an active session -> refresh it cleanly
+  for (const sess of activeClassroomSessions.values()) {
+    if (
+      sess.status === 'active' &&
+      sess.roomId === roomId &&
+      sess.role === role &&
+      sess.accountEmail === accountEmail &&
+      sess.deviceFingerprint === deviceFingerprint
+    ) {
+      sess.lastHeartbeatAt = nowIso;
+      sess.maskedIp = maskedIp;
+      const resp: SessionCheckinResponse = {
+        allowed: true,
+        sessionId: sess.sessionId,
+        status: role === 'parent' ? 'parent_slot_assigned' : 'ok',
+        parentSlot: sess.parentSlot,
+        maskedIp,
+        messageVi:
+          role === 'parent'
+            ? `Đã xác thực Phụ huynh dự thính (Suất ${sess.parentSlot || 1}/${platformGovernanceState.securityPolicy.parentMaxConcurrentPerStudent}).`
+            : 'Phiên học chính chủ đã được xác thực liên tục.',
+      };
+      res.json(resp);
+      return;
+    }
+  }
+
+  // RULE 1: STUDENT ANTI-ACCOUNT-SHARING (MAX 1 CONCURRENT SESSION PER STUDENT ACCOUNT)
+  if (role === 'student') {
+    const existingStudentSessions = Array.from(activeClassroomSessions.values()).filter(
+      (s) => s.status === 'active' && s.roomId === roomId && s.role === 'student' && s.accountEmail === accountEmail
+    );
+    const maxStudent = platformGovernanceState.securityPolicy.studentMaxConcurrent || 1;
+    if (existingStudentSessions.length >= maxStudent) {
+      const firstExisting = existingStudentSessions[0];
+      const isDifferentLocationOrDevice =
+        firstExisting.deviceFingerprint !== deviceFingerprint || firstExisting.maskedIp !== maskedIp;
+
+      if (isDifferentLocationOrDevice) {
+        const actionMode = platformGovernanceState.securityPolicy.studentDuplicateAction;
+        const alert: ClassroomSecurityAlert = {
+          id: `sec-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          roomId,
+          type: 'student_duplicate_login',
+          severity: 'high',
+          accountEmail,
+          displayName,
+          existingMaskedIp: firstExisting.maskedIp,
+          existingDeviceSummary: firstExisting.deviceSummary,
+          incomingMaskedIp: maskedIp,
+          incomingDeviceSummary: deviceSummary,
+          incomingDeviceFingerprint: deviceFingerprint,
+          actionTaken:
+            actionMode === 'kick_previous'
+              ? 'Đã đăng xuất phiên cũ và chuyển quyền cho thiết bị mới (cảnh báo Giáo viên).'
+              : 'Đã chặn thiết bị thứ 2 để chống dùng chung tài khoản.',
+          messageVi: `Phát hiện tài khoản học sinh ${displayName} (${accountEmail}) đăng nhập đồng thời từ 2 thiết bị/vị trí khác nhau (${firstExisting.maskedIp} vs ${maskedIp}).`,
+          resolved: false,
+          createdAt: nowIso,
+        };
+        classroomSecurityAlerts = [alert, ...classroomSecurityAlerts].slice(0, 60);
+
+        if (actionMode === 'block_second') {
+          const resp: SessionCheckinResponse = {
+            allowed: false,
+            status: 'blocked_duplicate_student',
+            maskedIp,
+            messageVi: `Tài khoản ${accountEmail} đang học trên thiết bị khác (${firstExisting.deviceSummary} · IP ${firstExisting.maskedIp}). Hệ thống chỉ cho phép 1 học sinh đăng nhập/tài khoản để chống chia sẻ tài khoản. Nhờ thầy/cô bấm "Chấp thuận chuyển thiết bị" nếu em vừa đổi máy!`,
+            conflictAlert: alert,
+          };
+          res.json(resp);
+          return;
+        }
+
+        // kick_previous policy: revoke older session and admit the new device
+        for (const oldSess of existingStudentSessions) {
+          oldSess.status = 'revoked';
+        }
+        const newSessionId = `sess-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        activeClassroomSessions.set(newSessionId, {
+          sessionId: newSessionId,
+          roomId,
+          role: 'student',
+          accountEmail,
+          displayName,
+          deviceFingerprint,
+          deviceSummary,
+          maskedIp,
+          locationHint,
+          status: 'active',
+          joinedAt: nowIso,
+          lastHeartbeatAt: nowIso,
+        });
+        const resp: SessionCheckinResponse = {
+          allowed: true,
+          sessionId: newSessionId,
+          status: 'kicked_previous_student',
+          maskedIp,
+          messageVi: `Đã chuyển phiên học sang thiết bị này và tự động đăng xuất thiết bị cũ (${firstExisting.maskedIp}). Giáo viên đã nhận cảnh báo để theo dõi.`,
+          conflictAlert: alert,
+        };
+        res.json(resp);
+        return;
+      }
+    }
+  }
+
+  // RULE 2: PARENT OBSERVER CONCURRENCY (MAX 2 PER STUDENT — CHA & MẸ AT 2 DIFFERENT LOCATIONS)
+  if (role === 'parent') {
+    const targetStudentEmail = (
+      cleanText(body.targetStudentEmail, 160) || accountEmail
+    ).toLowerCase();
+    const targetStudentName = cleanText(body.targetStudentName, 80) || 'Học sinh của gia đình';
+    const maxParents = platformGovernanceState.securityPolicy.parentMaxConcurrentPerStudent || 2;
+
+    const existingParentsForStudent = Array.from(activeClassroomSessions.values()).filter(
+      (s) =>
+        s.status === 'active' &&
+        s.roomId === roomId &&
+        s.role === 'parent' &&
+        (s.targetStudentEmail || '').toLowerCase() === targetStudentEmail
+    );
+
+    if (existingParentsForStudent.length >= maxParents) {
+      const alert: ClassroomSecurityAlert = {
+        id: `sec-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        roomId,
+        type: 'parent_limit_exceeded',
+        severity: 'medium',
+        accountEmail,
+        targetStudentEmail,
+        displayName,
+        existingMaskedIp: existingParentsForStudent.map((p) => p.maskedIp).join(', '),
+        existingDeviceSummary: existingParentsForStudent.map((p) => p.displayName).join(' & '),
+        incomingMaskedIp: maskedIp,
+        incomingDeviceSummary: deviceSummary,
+        incomingDeviceFingerprint: deviceFingerprint,
+        actionTaken: `Đã chặn thiết bị dự thính thứ ${existingParentsForStudent.length + 1} (đã đủ ${maxParents}/${maxParents} suất Cha & Mẹ).`,
+        messageVi: `Phụ huynh của em ${targetStudentName} đã đủ ${maxParents}/${maxParents} suất dự thính đồng thời (Cha & Mẹ). Lượt truy cập thứ ${existingParentsForStudent.length + 1} (${maskedIp}) đã được tạm dừng.`,
+        resolved: false,
+        createdAt: nowIso,
+      };
+      classroomSecurityAlerts = [alert, ...classroomSecurityAlerts].slice(0, 60);
+
+      const resp: SessionCheckinResponse = {
+        allowed: false,
+        status: 'blocked_parent_limit',
+        activeParentCount: existingParentsForStudent.length,
+        maxParentAllowed: maxParents,
+        maskedIp,
+        messageVi: `Buổi học của em ${targetStudentName} hiện đã đủ ${maxParents}/${maxParents} Phụ huynh dự thính đồng thời (Cha & Mẹ). Vui lòng thoát bớt 1 thiết bị hoặc xem lại Video lưu trữ cuối buổi.`,
+        conflictAlert: alert,
+      };
+      res.json(resp);
+      return;
+    }
+
+    const usedSlots = new Set(existingParentsForStudent.map((p) => p.parentSlot));
+    const assignedSlot: 1 | 2 = usedSlots.has(1) ? 2 : 1;
+    const newSessionId = `sess-par-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    activeClassroomSessions.set(newSessionId, {
+      sessionId: newSessionId,
+      roomId,
+      role: 'parent',
+      accountEmail,
+      displayName,
+      targetStudentEmail,
+      targetStudentName,
+      parentSlot: assignedSlot,
+      parentRelationshipLabel:
+        cleanText(body.parentRelationshipLabel, 40) ||
+        (assignedSlot === 1 ? 'Phụ huynh 1 (Cha/Mẹ)' : 'Phụ huynh 2 (Cha/Mẹ)'),
+      deviceFingerprint,
+      deviceSummary,
+      maskedIp,
+      locationHint,
+      status: 'active',
+      joinedAt: nowIso,
+      lastHeartbeatAt: nowIso,
+    });
+
+    const resp: SessionCheckinResponse = {
+      allowed: true,
+      sessionId: newSessionId,
+      status: 'parent_slot_assigned',
+      parentSlot: assignedSlot,
+      activeParentCount: existingParentsForStudent.length + 1,
+      maxParentAllowed: maxParents,
+      maskedIp,
+      messageVi:
+        assignedSlot === 2
+          ? `Chào mừng Phụ huynh thứ 2 dự thính song song (Suất 2/${maxParents} — hỗ trợ Cha & Mẹ xem con từ 2 vị trí khác nhau).`
+          : `Chào mừng Phụ huynh dự thính (Suất 1/${maxParents} — Cha/Mẹ thứ hai vẫn có thể vào cùng lúc từ nơi khác).`,
+    };
+    res.json(resp);
+    return;
+  }
+
+  // Standard admit for Student (first device) or Teacher/Admin
+  const newSessionId = `sess-${role}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  activeClassroomSessions.set(newSessionId, {
+    sessionId: newSessionId,
+    roomId,
+    role,
+    accountEmail,
+    displayName,
+    deviceFingerprint,
+    deviceSummary,
+    maskedIp,
+    locationHint,
+    status: 'active',
+    joinedAt: nowIso,
+    lastHeartbeatAt: nowIso,
+  });
+
+  const resp: SessionCheckinResponse = {
+    allowed: true,
+    sessionId: newSessionId,
+    status: 'ok',
+    maskedIp,
+    messageVi:
+      role === 'student'
+        ? `Xác thực thành công: 1/1 thiết bị chính chủ đang học (${maskedIp}).`
+        : 'Đã xác thực phiên điều phối lớp học.',
+  };
+  res.json(resp);
+});
+
+app.post('/api/classroom/session/heartbeat', (req: Request, res: Response) => {
+  pruneStaleClassroomSessions();
+  const body = (req.body || {}) as { sessionId?: string };
+  const sid = cleanText(body.sessionId, 80);
+  const sess = activeClassroomSessions.get(sid);
+  if (!sess) {
+    res.json({ active: false, revokedReason: 'Phiên học đã hết hạn hoặc bị thay thế.' });
+    return;
+  }
+  if (sess.status === 'revoked') {
+    activeClassroomSessions.delete(sid);
+    res.json({
+      active: false,
+      revokedReason: 'Tài khoản này đã được đăng nhập hoặc chuyển quyền trên thiết bị khác.',
+    });
+    return;
+  }
+  sess.lastHeartbeatAt = new Date().toISOString();
+  res.json({ active: true });
+});
+
+app.post('/api/classroom/session/checkout', (req: Request, res: Response) => {
+  const body = (req.body || {}) as { sessionId?: string };
+  const sid = cleanText(body.sessionId, 80);
+  if (sid) activeClassroomSessions.delete(sid);
+  res.json({ ok: true });
+});
+
+app.get('/api/classroom/security/monitor', (req: Request, res: Response) => {
+  pruneStaleClassroomSessions();
+  const roomId = typeof req.query.roomId === 'string' ? cleanText(req.query.roomId, 64) : '';
+  const sessions = Array.from(activeClassroomSessions.values()).filter(
+    (s) => s.status === 'active' && (!roomId || s.roomId === roomId)
+  );
+  const alerts = classroomSecurityAlerts.filter((a) => !roomId || a.roomId === roomId);
+  res.json({ sessions, alerts });
+});
+
+app.post('/api/classroom/security/resolve', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    alertId?: string;
+    action?: 'approve_device_switch' | 'keep_blocked' | 'revoke_session';
+    sessionId?: string;
+    reviewerName?: string;
+  };
+  const reviewerName = cleanText(body.reviewerName, 80) || 'Giáo viên / Quản trị';
+  const action = body.action || 'keep_blocked';
+
+  if (action === 'revoke_session' && body.sessionId) {
+    const sess = activeClassroomSessions.get(cleanText(body.sessionId, 80));
+    if (sess) {
+      sess.status = 'revoked';
+      activeClassroomSessions.delete(sess.sessionId);
+    }
+    res.json({ ok: true, messageVi: 'Đã thu hồi phiên đăng nhập khỏi phòng học.' });
+    return;
+  }
+
+  const alertId = cleanText(body.alertId, 80);
+  const targetAlert = classroomSecurityAlerts.find((a) => a.id === alertId);
+  if (!targetAlert) {
+    res.status(404).json({ error: 'Không tìm thấy cảnh báo bảo mật cần xử lý.' });
+    return;
+  }
+
+  targetAlert.resolved = true;
+  targetAlert.resolvedBy = reviewerName;
+
+  if (action === 'approve_device_switch' && targetAlert.type === 'student_duplicate_login') {
+    for (const sess of activeClassroomSessions.values()) {
+      if (
+        sess.roomId === targetAlert.roomId &&
+        sess.role === 'student' &&
+        sess.accountEmail === targetAlert.accountEmail
+      ) {
+        sess.status = 'revoked';
+      }
+    }
+    targetAlert.actionTaken = `Đã được ${reviewerName} chấp thuận chuyển sang thiết bị mới (${targetAlert.incomingMaskedIp}).`;
+    res.json({
+      ok: true,
+      messageVi: `Đã giải phóng phiên thiết bị cũ cho ${targetAlert.displayName} — học sinh có thể bấm "Vào lại lớp" ngay trên thiết bị mới.`,
+    });
+    return;
+  }
+
+  targetAlert.actionTaken = `Đã được ${reviewerName} xác nhận giữ nguyên trạng thái chặn bảo vệ tài khoản.`;
+  res.json({ ok: true, messageVi: 'Đã ghi nhận xử lý và giữ nguyên khóa bảo mật.' });
 });
 
 async function startServer() {

@@ -911,6 +911,72 @@
         "uploadEngine",
         "updatedAt"
       ]
+    },
+    "PlatformGovernanceConfig": {
+      "title": "Platform Governance Config",
+      "description": "Backend governance for MOET-approved scientific calculators, anti-account-sharing student login & parent observer limits, and controlled social sharing.",
+      "type": "object",
+      "properties": {
+        "enabledCalculatorIds": { "type": "array", "items": { "type": "string" } },
+        "examModeLockEnabled": { "type": "boolean" },
+        "moetRegulationRef": { "type": "string" },
+        "studentMaxConcurrent": { "type": "integer" },
+        "parentMaxConcurrentPerStudent": { "type": "integer" },
+        "studentDuplicateAction": { "type": "string", "enum": ["block_second", "kick_previous"] },
+        "socialShareEnabled": { "type": "boolean" },
+        "allowResourceShare": { "type": "boolean" },
+        "allowAchievementCards": { "type": "boolean" },
+        "allowCenterActivitiesShare": { "type": "boolean" },
+        "defaultHashtags": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "enabledCalculatorIds",
+        "examModeLockEnabled",
+        "moetRegulationRef",
+        "studentMaxConcurrent",
+        "parentMaxConcurrentPerStudent",
+        "studentDuplicateAction",
+        "socialShareEnabled",
+        "allowResourceShare",
+        "allowAchievementCards",
+        "allowCenterActivitiesShare",
+        "defaultHashtags",
+        "updatedAt"
+      ]
+    },
+    "ParentRoster": {
+      "title": "Parent Roster",
+      "description": "Managed parent/guardian CRM directory linked 1-to-many with students, supporting up to 2 concurrent observers (Cha & Mẹ) from different locations.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phoneMasked": { "type": "string" },
+        "relationship": { "type": "string", "enum": ["father", "mother", "guardian"] },
+        "linkedStudentIds": { "type": "array", "items": { "type": "string" } },
+        "linkedStudentEmails": { "type": "array", "items": { "type": "string" } },
+        "observerAllowed": { "type": "boolean" },
+        "zaloContact": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "paused"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fullName",
+        "email",
+        "phoneMasked",
+        "relationship",
+        "linkedStudentIds",
+        "linkedStudentEmails",
+        "observerAllowed",
+        "zaloContact",
+        "notes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -981,6 +1047,14 @@
     "/youtube_publish_config/{configId}": {
       "schema": { "$ref": "#/entities/YoutubePublishConfig" },
       "description": "SuperAdmin YouTube channel and AI publishing governance configuration."
+    },
+    "/platform_governance/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformGovernanceConfig" },
+      "description": "Backend governance for MOET calculators, classroom anti-sharing security, and controlled social sharing."
+    },
+    "/academy_parents/{parentId}": {
+      "schema": { "$ref": "#/entities/ParentRoster" },
+      "description": "Dedicated Parent/Guardian CRM directory supporting up to 2 concurrent parent observers per student."
     }
   }
 }

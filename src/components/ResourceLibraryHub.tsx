@@ -37,7 +37,10 @@ import {
   ChevronRight,
   Eye,
   Tag,
+  Calculator,
 } from 'lucide-react';
+import { MoetCalculatorWidget } from './MoetCalculatorWidget';
+import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import type { Lang } from '../types/app';
@@ -188,6 +191,8 @@ export function ResourceLibraryHub({
   const [showReaderNotes, setShowReaderNotes] = useState(true);
   const [noteDraft, setNoteDraft] = useState('');
   const [shareCopied, setShareCopied] = useState<'link' | 'zalo' | null>(null);
+  const [showReaderCalculator, setShowReaderCalculator] = useState(false);
+  const [socialSharePayload, setSocialSharePayload] = useState<SocialSharePayload | null>(null);
 
   // New Folder inline modal state
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -1775,10 +1780,77 @@ export function ResourceLibraryHub({
                 )}
                 <button
                   type="button"
+                  onClick={() => setShowReaderCalculator(true)}
+                  title="Mở máy tính cầm tay chuẩn Bộ GD&ĐT khi làm đề / tự ôn"
+                  className="h-8 px-2.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Calculator className="w-3.5 h-3.5" />
+                  <span>Máy tính GD&ĐT</span>
+                </button>
+                {readingItem.allowPublicShare !== false && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSocialSharePayload({
+                        kind: 'resource',
+                        title: readingItem.title,
+                        subtitle: readingItem.summary,
+                        highlightStat: `${LIBRARY_TYPE_META[readingItem.type].labelVi} · ${readingItem.grade} · Miễn phí tại Toán Học Khai Sáng`,
+                        studentOrAuthorName: readingItem.ownerName,
+                        gradeLabel: `${readingItem.grade} · Thư viện TKS`,
+                        shareUrl: buildLibraryShareLink(readingItem),
+                      })
+                    }
+                    className="h-8 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Chia sẻ MXH</span>
+                  </button>
+                )}
+                {canPublishToCenter && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextAllowed = readingItem.allowPublicShare === false;
+                      const updated: LibraryResourceItem = {
+                        ...readingItem,
+                        allowPublicShare: nextAllowed,
+                        updatedAt: new Date().toISOString(),
+                      };
+                      setResources((prev) =>
+                        prev.map((r) => (r.id === updated.id ? updated : r))
+                      );
+                      try {
+                        await updateLibraryResourceApi(readingItem.id, {
+                          allowPublicShare: nextAllowed,
+                        });
+                      } catch {
+                        // Local state updated cleanly
+                      }
+                      showToast(
+                        nextAllowed
+                          ? 'Đã bật cho phép học sinh/phụ huynh chia sẻ tài liệu này lên MXH.'
+                          : 'Đã tắt quyền chia sẻ công khai MXH cho tài liệu này.'
+                      );
+                    }}
+                    className="h-8 px-2.5 rounded-md bg-white/15 hover:bg-white/25 text-amber-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    title="Quản trị viên bật/tắt quyền chia sẻ MXH cho tài liệu này"
+                  >
+                    {readingItem.allowPublicShare !== false ? (
+                      <Globe className="w-3.5 h-3.5" />
+                    ) : (
+                      <Lock className="w-3.5 h-3.5" />
+                    )}
+                    <span>{readingItem.allowPublicShare !== false ? 'Cho phép MXH' : 'Khóa MXH'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
                   onClick={() => setReadingItemId(null)}
                   aria-label="Đóng trình đọc"
-                  className="h-8 w-8 rounded-md hover:bg-white/15 inline-flex items-center justify-center text-white cursor-pointer"
+                  className="h-8 px-3 rounded-md bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-extrabold shadow-md inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
+                  <span>Đóng</span>
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -2715,6 +2787,25 @@ export function ResourceLibraryHub({
           </div>
         </div>
       )}
+
+      {/* MOET SCIENTIFIC CALCULATOR FOR EXAM / SELF-STUDY WORKSPACE */}
+      <MoetCalculatorWidget
+        isOpen={showReaderCalculator}
+        onClose={() => setShowReaderCalculator(false)}
+        examMode={readingItem?.type === 'exam'}
+        contextLabel={
+          readingItem
+            ? `Đang làm đề / đọc: ${readingItem.title.slice(0, 42)}`
+            : 'Thư viện Học liệu & Đề thi TKS'
+        }
+      />
+
+      {/* CONTROLLED SOCIAL SHARE KIT MODAL (ADMIN-APPROVED RESOURCES) */}
+      <SocialShareKitModal
+        isOpen={Boolean(socialSharePayload)}
+        onClose={() => setSocialSharePayload(null)}
+        payload={socialSharePayload}
+      />
     </div>
   );
 }
