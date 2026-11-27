@@ -31,13 +31,32 @@ import {
   Inbox,
   Lightbulb,
   ShoppingBag,
+  Bell,
+  LayoutDashboard,
+  ShoppingCart,
+  Wallet,
+  Briefcase,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Copy,
+  X,
 } from 'lucide-react';
 import { AdminAcademyManager } from './AdminAcademyManager';
 import { AdminPlatformGovernancePanel } from './AdminPlatformGovernancePanel';
 import { AdminCommerceAndAiAgentPanel } from './AdminCommerceAndAiAgentPanel';
+import { ErpExecutiveOverviewPanel } from './ErpExecutiveOverviewPanel';
+import { ErpPosTerminalPanel } from './ErpPosTerminalPanel';
+import { ErpAccountingTaxPanel } from './ErpAccountingTaxPanel';
+import { ErpMarketingAffiliatePanel } from './ErpMarketingAffiliatePanel';
+import { ErpTeacherProSuitePanel } from './ErpTeacherProSuitePanel';
 import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
 import { SuperAdminUpgradeInbox } from './SuperAdminUpgradeInbox';
 import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
+import type {
+  ErpSystemState,
+  ErpTaxRegime,
+  ErpTaxReportSummary,
+} from '../types/erpPosSystem';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import type { CmsArticle, CmsCourse, CmsData, CmsFaculty, CmsFaq, Lang } from '../types/app';
@@ -75,6 +94,11 @@ interface BackendCmsPortalProps {
 }
 
 export type BackendTab =
+  | 'erp_overview'
+  | 'erp_pos'
+  | 'erp_accounting'
+  | 'erp_marketing'
+  | 'erp_teacher_saas'
   | 'brand'
   | 'courses'
   | 'faculty'
@@ -108,7 +132,16 @@ export function BackendCmsPortal({
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<BackendTab>(initialTab || 'brand');
+  const [activeTab, setActiveTab] = useState<BackendTab>(initialTab || 'erp_overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [erpData, setErpData] = useState<
+    (ErpSystemState & { taxReport: ErpTaxReportSummary; unreadNotificationsCount: number }) | null
+  >(null);
+  const [erpTaxRegime, setErpTaxRegime] = useState<ErpTaxRegime>('enterprise_vat_cit');
+  const [erpTaxPeriod, setErpTaxPeriod] = useState<'all' | 'this_month' | 'this_quarter'>('all');
+  const [erpSeeding, setErpSeeding] = useState(false);
+
   const [ytConfig, setYtConfig] = useState<YoutubePublishConfig>(createInitialYoutubeConfig);
   const [ytEmailsInput, setYtEmailsInput] = useState<string>(
     createInitialYoutubeConfig().reportRecipientEmails.join(', ')
@@ -131,6 +164,65 @@ export function BackendCmsPortal({
   const isSuperAdmin = isSuperAdminUser(authUser);
   const isOfficialAdmin = isBootstrappedAdminUser(authUser) || profile?.role === 'admin';
   const hasBackendAccess = isSuperAdmin || isOfficialAdmin;
+
+  async function refreshErpBootstrap(
+    nextRegime: ErpTaxRegime = erpTaxRegime,
+    nextPeriod: 'all' | 'this_month' | 'this_quarter' = erpTaxPeriod
+  ) {
+    try {
+      const res = await fetch(
+        `/api/erp/bootstrap?regime=${encodeURIComponent(nextRegime)}&period=${encodeURIComponent(nextPeriod)}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setErpData(data);
+      }
+    } catch {
+      // Keep previous ERP state on transient error
+    }
+  }
+
+  async function handleResetFullErpSeed() {
+    setErpSeeding(true);
+    setSaveBanner(null);
+    try {
+      const res = await fetch('/api/erp/seed-reset', { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setErpData(data);
+        setSaveBanner({
+          type: 'ok',
+          text: 'Đã nạp đầy đủ Bộ Dữ Liệu Kiểm Thử Chuẩn (17 sản phẩm 4 nhóm, 12 đơn hàng 5 cổng thanh toán VN, 16 bút toán Sổ Quỹ, 5 chiến dịch Flash Sale/Lễ Tết & 4 đối tác Affiliate)!',
+        });
+      }
+    } finally {
+      setErpSeeding(false);
+    }
+  }
+
+  async function handleMarkNotificationsRead(id?: string, markAll = false) {
+    const res = await fetch('/api/erp/notifications/read', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(markAll ? { markAll: true } : { id }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setErpData((prev) =>
+        prev
+          ? {
+              ...prev,
+              notifications: data.notifications,
+              unreadNotificationsCount: data.unreadNotificationsCount,
+            }
+          : prev
+      );
+    }
+  }
+
+  useEffect(() => {
+    void refreshErpBootstrap(erpTaxRegime, erpTaxPeriod);
+  }, [erpTaxRegime, erpTaxPeriod]);
 
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
@@ -610,110 +702,254 @@ export function BackendCmsPortal({
   }
 
   // =========================================================================
-  // AUTHENTICATED / PREVIEW BACKEND CMS WORKSPACE
+  // AUTHENTICATED / PREVIEW BACKEND ERP & CMS WORKSPACE (KIOTVIET 5-GROUP SHELL)
   // =========================================================================
-  const navItems: Array<{ id: BackendTab; label: string; icon: typeof Layers }> = [
-    { id: 'brand', label: 'Thương hiệu & Hero', icon: Sparkles },
-    { id: 'courses', label: `Chương trình (${draft.courses.length})`, icon: BookOpen },
-    { id: 'faculty', label: `Giáo viên CMS (${facultyList.length})`, icon: Users },
-    { id: 'academy_roster', label: 'DS GV · HS · Phụ huynh', icon: GraduationCap },
-    { id: 'academy_schedule', label: 'Lịch học & Nhắc 10p', icon: Calendar },
-    { id: 'platform_controls', label: 'Máy tính GD&ĐT · Bảo mật · MXH', icon: Calculator },
-    { id: 'pos_ai_commerce', label: 'POS Máy tính · Affiliate & AI Agent', icon: ShoppingBag },
-    { id: 'youtube_archive', label: 'Kênh YouTube & AI Duyệt', icon: Youtube },
-    { id: 'articles', label: `Bài viết (${draft.articles.length})`, icon: FileText },
-    { id: 'faqs', label: `FAQ (${draft.faqs.length})`, icon: HelpCircle },
-    { id: 'promo_seo', label: 'Ưu đãi & SEO', icon: Megaphone },
-    { id: 'governance', label: 'Phân quyền & Mockdata', icon: UserCog },
-    { id: 'backend_handbook', label: 'Cẩm nang Quản trị 4 Cấp', icon: BookMarked },
-    { id: 'upgrade_inbox', label: 'Hộp thư Đề xuất (.md AI)', icon: Inbox },
+  const navGroups: Array<{
+    groupId: string;
+    groupTitle: string;
+    items: Array<{ id: BackendTab; label: string; icon: typeof Layers }>;
+  }> = [
+    {
+      groupId: 'pos',
+      groupTitle: '1. Tổng quan & POS KiotViet',
+      items: [
+        { id: 'erp_overview', label: 'Tổng quan Kinh doanh', icon: LayoutDashboard },
+        { id: 'erp_pos', label: 'Quầy POS & Đơn hàng', icon: ShoppingCart },
+      ],
+    },
+    {
+      groupId: 'finance',
+      groupTitle: '2. Tài chính · Kế toán & Thuế',
+      items: [{ id: 'erp_accounting', label: 'Sổ Quỹ · Lãi Lỗ · Thuế VN', icon: Wallet }],
+    },
+    {
+      groupId: 'academy',
+      groupTitle: '3. Đào tạo & SaaS Giáo viên',
+      items: [
+        { id: 'erp_teacher_saas', label: 'SaaS GV · Giáo án · Báo cáo', icon: Briefcase },
+        { id: 'pos_ai_commerce', label: 'AI Agent · Mẫu đề Bộ GD&ĐT', icon: Bot },
+        { id: 'academy_roster', label: 'DS GV · HS · Phụ huynh', icon: GraduationCap },
+        { id: 'academy_schedule', label: 'Lịch học & Nhắc 10p', icon: Calendar },
+        { id: 'platform_controls', label: 'Máy tính · Bảo mật · MXH', icon: Calculator },
+        { id: 'youtube_archive', label: 'Kênh YouTube & AI Duyệt', icon: Youtube },
+      ],
+    },
+    {
+      groupId: 'marketing',
+      groupTitle: '4. Marketing & Affiliate',
+      items: [
+        { id: 'erp_marketing', label: 'Flash Sale · Lễ Tết · Affiliate', icon: Megaphone },
+        { id: 'promo_seo', label: 'Ưu đãi trang chủ & SEO', icon: ShoppingBag },
+      ],
+    },
+    {
+      groupId: 'cms',
+      groupTitle: '5. Nội dung CMS & Hệ thống',
+      items: [
+        { id: 'brand', label: 'Thương hiệu & Hero', icon: Sparkles },
+        { id: 'courses', label: `Chương trình (${draft.courses.length})`, icon: BookOpen },
+        { id: 'faculty', label: `Giảng viên (${facultyList.length})`, icon: Users },
+        { id: 'articles', label: `Bài viết (${draft.articles.length})`, icon: FileText },
+        { id: 'faqs', label: `FAQ (${draft.faqs.length})`, icon: HelpCircle },
+        { id: 'governance', label: 'Phân quyền & Mockdata', icon: UserCog },
+        { id: 'upgrade_inbox', label: 'Hộp thư Đề xuất (.md AI)', icon: Inbox },
+        { id: 'backend_handbook', label: 'Cẩm nang Quản trị 4 Cấp', icon: BookMarked },
+      ],
+    },
   ];
 
+  const allNavItems = navGroups.flatMap((g) => g.items);
+  const activeGroup = navGroups.find((g) => g.items.some((i) => i.id === activeTab));
   const activeTabLabel =
-    navItems.find((item) => item.id === activeTab)?.label || 'Cổng Quản trị Backend';
+    allNavItems.find((item) => item.id === activeTab)?.label || 'Tổng quan Kinh doanh';
+  const unreadNotifCount = erpData?.unreadNotificationsCount || 0;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
-      {/* Top Backend Bar */}
+      {/* Top Enterprise Header Bar (Clean 1-row Breadcrumb + Notification Bell + Primary Action) */}
       <header className="sticky top-0 z-30 bg-[#0F2D52] text-white border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
+        <div className="max-w-[1480px] mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              title={sidebarCollapsed ? 'Mở rộng menu trái' : 'Thu gọn menu trái'}
+              className="hidden lg:inline-flex w-9 h-9 rounded-lg border border-white/15 hover:bg-white/10 items-center justify-center text-slate-200 shrink-0 cursor-pointer"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
             <button
               type="button"
               onClick={onBackToHome}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>Trang chủ TKS</span>
+              <span>Trang chủ</span>
             </button>
             <span aria-hidden="true" className="text-white/25">
               /
             </span>
-            <div className="min-w-0">
-              <p className="font-display text-sm font-bold text-white truncate">
-                TKS Backend CMS · Giai đoạn 2
-              </p>
-              <p className="font-mono text-[11px] text-slate-300 truncate">
-                {hasBackendAccess
-                  ? `${isSuperAdmin ? 'SuperAdmin' : 'Admin'} · ${authUser?.email}`
-                  : 'Chế độ Chạy thử Mockdata (Local Preview)'}
-              </p>
+            <div className="min-w-0 flex items-center gap-2 text-xs">
+              <span className="hidden sm:inline text-slate-300 truncate">
+                {activeGroup?.groupTitle || 'TKS ERP'}
+              </span>
+              <span className="hidden sm:inline text-white/25">/</span>
+              <span className="font-display font-bold text-white truncate">{activeTabLabel}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            {onOpenLibrary && (
-              <button
-                type="button"
-                onClick={onOpenLibrary}
-                className="hidden md:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Thư viện TKS</span>
-              </button>
-            )}
+          <div className="flex items-center gap-2 shrink-0 relative">
+            <button
+              type="button"
+              disabled={erpSeeding}
+              onClick={() => void handleResetFullErpSeed()}
+              title="Nạp lại toàn bộ dữ liệu mẫu chuẩn để kiểm thử POS, Kế toán, Thuế, Flash Sale & Affiliate"
+              className="hidden md:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/20 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{erpSeeding ? 'Đang nạp...' : 'Nạp Mockdata Test'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => onOpenZpdClassroom()}
-              className="hidden md:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden xl:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/20 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Lớp học Đa bảng ZPD</span>
+              <span>Lớp học ZPD</span>
             </button>
+
             <button
               type="button"
-              onClick={() => setUpgradeProposalCtx(`Backend CMS → ${activeTabLabel}`)}
-              className="h-9 px-3 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              title="Góp ý cải tiến hoặc nâng cấp ngay tại mục đang xem — AI tự chuyển sang file .md cho AI Studio"
+              onClick={() => setUpgradeProposalCtx(`Backend ERP → ${activeTabLabel}`)}
+              className="hidden sm:inline-flex h-9 px-3 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Góp ý cải tiến ngay tại mục đang xem"
             >
               <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Đề xuất nâng cấp</span>
+              <span className="hidden lg:inline">Góp ý AI .md</span>
             </button>
-            <button
-              type="button"
-              onClick={onOpenOperationsPortal}
-              className="hidden lg:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span>Cổng SLA 5 Vai trò</span>
-            </button>
+
+            {/* Realtime Multi-Channel Notification Bell */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((v) => !v)}
+                aria-label="Trung tâm thông báo"
+                className="relative h-9 px-2.5 rounded-lg border border-white/20 hover:bg-white/10 inline-flex items-center gap-1.5 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotifCount > 0 && (
+                  <span className="font-mono text-[11px] font-bold bg-[#C8102E] text-white px-1.5 py-0.5 rounded leading-none">
+                    {unreadNotifCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-[360px] max-w-[92vw] bg-white text-[#0F2D52] rounded-xl border border-slate-200 shadow-2xl z-50 overflow-hidden">
+                  <div className="px-4 py-3 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-display text-xs font-bold text-[#0F2D52]">
+                        Trung Tâm Thông Báo Đa Kênh ({unreadNotifCount} mới)
+                      </p>
+                      <p className="text-[10px] text-slate-500">
+                        Đơn hàng POS · Đối soát VietQR · Công nợ · Báo cáo GV
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {unreadNotifCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkNotificationsRead(undefined, true)}
+                          className="text-[11px] font-semibold text-[#0F2D52] hover:text-[#C8102E] underline cursor-pointer"
+                        >
+                          Đọc hết
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="w-6 h-6 rounded bg-[#C8102E] text-white inline-flex items-center justify-center cursor-pointer"
+                        aria-label="Đóng thông báo"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                    {(erpData?.notifications || []).map((n) => (
+                      <div
+                        key={n.id}
+                        className={`p-3.5 text-xs space-y-1.5 ${
+                          n.read ? 'bg-white' : 'bg-sky-50/60'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-bold text-[#0F2D52] leading-snug">{n.title}</p>
+                          <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                            {n.createdAt.slice(5, 10)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">{n.message}</p>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleMarkNotificationsRead(n.id);
+                              setActiveTab(n.targetTab as BackendTab);
+                              setNotifOpen(false);
+                            }}
+                            className="text-[11px] font-semibold text-[#0F2D52] hover:text-[#C8102E] underline cursor-pointer"
+                          >
+                            Mở xử lý ngay
+                          </button>
+                          {n.zaloTemplateText && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(n.zaloTemplateText || '').catch(() => {});
+                                setSaveBanner({
+                                  type: 'ok',
+                                  text: 'Đã sao chép tin nhắn mẫu Zalo/Email từ thông báo để gửi ngay!',
+                                });
+                              }}
+                              className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1 hover:underline cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>Copy mẫu Zalo</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               disabled={saving}
               onClick={() => void handleSaveAll()}
-              className="h-9 px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 px-3.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {saving ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
               ) : (
                 <Save className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>{hasBackendAccess ? 'Xuất bản lên Firestore' : 'Áp dụng thử nghiệm'}</span>
+              <span>{hasBackendAccess ? 'Lưu CMS' : 'Áp dụng'}</span>
             </button>
+
             {authUser ? (
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                title="Đăng xuất"
+                title={`Đăng xuất (${authUser.email})`}
                 className="h-9 w-9 rounded-lg border border-white/20 hover:bg-white/10 inline-flex items-center justify-center text-slate-200 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
@@ -725,60 +961,91 @@ export function BackendCmsPortal({
                 className="h-9 px-3 rounded-lg bg-white text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Đăng nhập Google</span>
+                <span className="hidden sm:inline">Đăng nhập</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      {/* Main Backend Layout */}
-      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
-        {/* Left Navigation Sidebar */}
-        <aside className="lg:col-span-3 space-y-4">
-          <nav className="bg-white border border-slate-200 rounded-xl p-2 space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer text-left ${
-                    active
-                      ? 'bg-[#0F2D52] text-white'
-                      : 'text-[#0F2D52] hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
+      {/* Main KiotViet-Style Enterprise Layout */}
+      <div className="max-w-[1480px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col lg:flex-row gap-5 flex-1">
+        {/* Standardized 5-Group Left Navigation Sidebar */}
+        <aside
+          className={`shrink-0 space-y-4 transition-all ${
+            sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-[260px]'
+          }`}
+        >
+          <nav className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-4">
+            {navGroups.map((group) => (
+              <div key={group.groupId} className="space-y-1">
+                {!sidebarCollapsed && (
+                  <p className="px-2.5 pt-1 text-[10px] font-bold tracking-wide text-slate-400">
+                    {group.groupTitle}
+                  </p>
+                )}
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.label}
+                      onClick={() => setActiveTab(item.id)}
+                      className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer text-left ${
+                        active
+                          ? 'bg-[#0F2D52] text-white'
+                          : 'text-[#0F2D52] hover:bg-slate-100'
+                      } ${sidebarCollapsed ? 'justify-center' : ''}`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
-            <p className="font-semibold text-[#0F2D52]">Trạng thái Xuất bản</p>
-            <p className="text-slate-600 leading-relaxed">
-              {hasBackendAccess
-                ? 'Kết nối trực tiếp Cloud Firestore (/site_cms/main). Mọi chỉnh sửa sẽ cập nhật ngay trên toankhaisang.app.'
-                : 'Đang chỉnh sửa ở chế độ Mockdata cục bộ. Đăng nhập Google bằng SuperAdmin hoặc Admin để xuất bản chính thức.'}
-            </p>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleResetMockdataPhase2()}
-              className="w-full h-9 px-3 rounded-lg border border-slate-300 hover:border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Database className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Nạp Mockdata Chuẩn TKS</span>
-            </button>
-          </div>
+          {!sidebarCollapsed && (
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[#0F2D52]">Trạng thái Hệ thống</span>
+                <span className="font-mono text-[10px] text-emerald-700 font-semibold">
+                  {hasBackendAccess ? 'Firestore' : 'Mockdata'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                {hasBackendAccess
+                  ? `${isSuperAdmin ? 'SuperAdmin' : 'Admin'} · ${authUser?.email}`
+                  : 'Đang dùng chế độ thử nghiệm đầy đủ POS, Kế toán Thuế & CMS.'}
+              </p>
+              <div className="grid grid-cols-1 gap-1.5">
+                {onOpenLibrary && (
+                  <button
+                    type="button"
+                    onClick={onOpenLibrary}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-200 hover:border-[#0F2D52] text-[#0F2D52] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Mở Thư viện & Soạn đề</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenOperationsPortal}
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-200 hover:border-[#0F2D52] text-[#0F2D52] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <span>Cổng SLA 5 Vai trò</span>
+                </button>
+              </div>
+            </div>
+          )}
         </aside>
 
-        {/* Right Editor Canvas */}
-        <main className="lg:col-span-9 space-y-5">
+        {/* Right Main Viewport */}
+        <main className="flex-1 min-w-0 space-y-5">
           {saveBanner && (
             <div
               className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
@@ -1702,6 +1969,62 @@ export function BackendCmsPortal({
                 </button>
               </div>
             </section>
+          )}
+
+          {activeTab === 'erp_overview' && erpData && (
+            <ErpExecutiveOverviewPanel
+              taxReport={erpData.taxReport}
+              orders={erpData.orders}
+              campaigns={erpData.campaigns}
+              workLogs={erpData.teacherWorkLogs}
+              lastSeededAt={erpData.lastSeededAt}
+              seeding={erpSeeding}
+              onResetFullSeed={handleResetFullErpSeed}
+              onJumpTab={(t) => setActiveTab(t as BackendTab)}
+            />
+          )}
+
+          {activeTab === 'erp_pos' && erpData && (
+            <ErpPosTerminalPanel
+              catalog={erpData.catalog}
+              orders={erpData.orders}
+              campaigns={erpData.campaigns}
+              taxConfig={erpData.taxConfig}
+              actorName={authUser?.displayName || profile?.displayName || 'Admin Quầy POS'}
+              onRefresh={() => refreshErpBootstrap()}
+            />
+          )}
+
+          {activeTab === 'erp_accounting' && erpData && (
+            <ErpAccountingTaxPanel
+              cashbook={erpData.cashbook}
+              taxConfig={erpData.taxConfig}
+              taxReport={erpData.taxReport}
+              regime={erpTaxRegime}
+              period={erpTaxPeriod}
+              onChangeRegime={(next) => setErpTaxRegime(next)}
+              onChangePeriod={(next) => setErpTaxPeriod(next)}
+              onRefresh={() => refreshErpBootstrap()}
+            />
+          )}
+
+          {activeTab === 'erp_marketing' && erpData && (
+            <ErpMarketingAffiliatePanel
+              campaigns={erpData.campaigns}
+              affiliates={erpData.affiliates}
+              onRefresh={() => refreshErpBootstrap()}
+            />
+          )}
+
+          {activeTab === 'erp_teacher_saas' && erpData && (
+            <ErpTeacherProSuitePanel
+              saasProducts={erpData.catalog.filter((p) => p.category === 'teacher_saas')}
+              lessonPlans={erpData.teacherLessonPlans}
+              workLogs={erpData.teacherWorkLogs}
+              onRefresh={() => refreshErpBootstrap()}
+              onOpenAiAgentManager={() => setActiveTab('pos_ai_commerce')}
+              onOpenLibraryStudio={onOpenLibrary}
+            />
           )}
 
           {activeTab === 'platform_controls' && <AdminPlatformGovernancePanel />}

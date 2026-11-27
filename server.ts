@@ -104,6 +104,27 @@ import {
   type StudentExamSubmission,
   type TeacherAgentLicense,
 } from './src/types/examStudioAndCommerce.ts';
+import {
+  ERP_CATEGORY_LABELS,
+  createFullStandardizedErpSeed,
+  type ErpAffiliatePartner,
+  type ErpCashbookCategory,
+  type ErpCashbookEntry,
+  type ErpFulfillmentStatus,
+  type ErpMarketingCampaign,
+  type ErpNotificationItem,
+  type ErpOrderLineItem,
+  type ErpPaymentStatus,
+  type ErpPosOrder,
+  type ErpProductCategory,
+  type ErpProductItem,
+  type ErpSystemState,
+  type ErpTaxRegime,
+  type ErpTaxReportSummary,
+  type TeacherDailyWorkLog,
+  type TeacherLessonPlanItem,
+  type VnPaymentMethod,
+} from './src/types/erpPosSystem.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -7567,6 +7588,1042 @@ app.put('/api/commerce/skus/:id', (req: Request, res: Response) => {
   calcSkusStore[idx] = updated;
   saveJsonFile(CALC_SKUS_FILE, calcSkusStore);
   res.json({ ok: true, sku: updated });
+});
+
+// ============================================================================
+// 24. UNIFIED ERP POS (KIOTVIET-STYLE) · VIETNAM PAYMENTS · ACCOUNTING & TAX
+//     MARKETING / FLASH SALES / AFFILIATE · TEACHER SAAS WORKLOGS · NOTIFICATIONS
+// ============================================================================
+const ERP_STATE_FILE = path.resolve(__dirname, '.tks-erp-pos-state.json');
+
+function loadErpState(): ErpSystemState {
+  const loaded = loadJsonFile<ErpSystemState | null>(ERP_STATE_FILE, null);
+  if (loaded && Array.isArray(loaded.catalog) && loaded.catalog.length > 0) {
+    return loaded;
+  }
+  const seeded = createFullStandardizedErpSeed();
+  saveJsonFile(ERP_STATE_FILE, seeded);
+  return seeded;
+}
+
+let erpStateStore: ErpSystemState = loadErpState();
+
+function persistErpState() {
+  saveJsonFile(ERP_STATE_FILE, erpStateStore);
+}
+
+function pushErpNotification(
+  partial: Omit<ErpNotificationItem, 'id' | 'read' | 'createdAt'>
+): ErpNotificationItem {
+  const item: ErpNotificationItem = {
+    ...partial,
+    id: `ntf-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    read: false,
+    createdAt: new Date().toISOString(),
+  };
+  erpStateStore.notifications = [item, ...erpStateStore.notifications.slice(0, 99)];
+  return item;
+}
+
+function computeErpTaxReport(
+  state: ErpSystemState,
+  regime: ErpTaxRegime,
+  period: 'all' | 'this_month' | 'this_quarter'
+): ErpTaxReportSummary {
+  const now = new Date();
+  const curYear = now.getFullYear();
+  const curMonth = now.getMonth();
+  const curQuarter = Math.floor(curMonth / 3);
+
+  const inPeriod = (iso: string): boolean => {
+    if (period === 'all') return true;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return true;
+    if (period === 'this_month') {
+      return d.getFullYear() === curYear && d.getMonth() === curMonth;
+    }
+    return d.getFullYear() === curYear && Math.floor(d.getMonth() / 3) === curQuarter;
+  };
+
+  const periodLabel =
+    period === 'this_month'
+      ? `Tháng ${curMonth + 1}/${curYear}`
+      : period === 'this_quarter'
+      ? `Quý ${curQuarter + 1}/${curYear}`
+      : 'Toàn kỳ (3 tháng gần nhất)';
+
+  const activeOrders = state.orders.filter(
+    (o) => o.fulfillmentStatus !== 'cancelled' && o.paymentStatus !== 'refunded' && inPeriod(o.createdAt)
+  );
+  const periodCashbook = state.cashbook.filter((c) => inPeriod(c.occurredAt));
+
+  let grossSalesVnd = 0;
+  let collectedCashVnd = 0;
+  let pendingDebtVnd = 0;
+  let educationExemptRevenueVnd = 0;
+  let vat8RevenueVnd = 0;
+  let vat10RevenueVnd = 0;
+  let outputVatVnd = 0;
+  let cogsVnd = 0;
+
+  const catMap: Record<
+    ErpProductCategory,
+    { ordersSet: Set<string>; revenueVnd: number; costVnd: number; vatVnd: number }
+  > = {
+    course: { ordersSet: new Set(), revenueVnd: 0, costVnd: 0, vatVnd: 0 },
+    material: { ordersSet: new Set(), revenueVnd: 0, costVnd: 0, vatVnd: 0 },
+    calculator: { ordersSet: new Set(), revenueVnd: 0, costVnd: 0, vatVnd: 0 },
+    teacher_saas: { ordersSet: new Set(), revenueVnd: 0, costVnd: 0, vatVnd: 0 },
+  };
+
+  for (const ord of activeOrders) {
+    grossSalesVnd += ord.grandTotalVnd;
+    collectedCashVnd += ord.paidAmountVnd;
+    pendingDebtVnd += ord.debtAmountVnd;
+    cogsVnd += ord.wholesaleCostTotalVnd;
+
+    const discountRatio =
+      ord.subtotalVnd > 0 ? Math.max(0, 1 - ord.discountVnd / ord.subtotalVnd) : 1;
+
+    for (const line of ord.items) {
+      const netLineRev = Math.round(line.lineSubtotalVnd * discountRatio);
+      const netLineVat = Math.round((netLineRev * line.vatRatePercent) / 100);
+      if (line.vatRatePercent === 0) {
+        educationExemptRevenueVnd += netLineRev;
+      } else if (line.vatRatePercent <= 8) {
+        vat8RevenueVnd += netLineRev;
+      } else {
+        vat10RevenueVnd += netLineRev;
+      }
+      outputVatVnd += netLineVat;
+
+      const bucket = catMap[line.category];
+      if (bucket) {
+        bucket.ordersSet.add(ord.id);
+        bucket.revenueVnd += netLineRev;
+        bucket.costVnd += line.unitCostVnd * line.quantity;
+        bucket.vatVnd += netLineVat;
+      }
+    }
+  }
+
+  // Operating expenses from cashbook (excluding inventory_purchase already in COGS for clean P&L)
+  const operatingExpenseVnd = periodCashbook
+    .filter((c) => c.type === 'expense' && c.category !== 'inventory_purchase')
+    .reduce((acc, c) => acc + c.amountVnd, 0);
+
+  const revenueExVatVnd = educationExemptRevenueVnd + vat8RevenueVnd + vat10RevenueVnd;
+  const grossProfitVnd = revenueExVatVnd - cogsVnd;
+  const netProfitBeforeTaxVnd = grossProfitVnd - operatingExpenseVnd;
+
+  let estimatedCitOrPitVnd = 0;
+  let estimatedTotalTaxPayableVnd = 0;
+
+  if (regime === 'enterprise_vat_cit') {
+    const citRate = (state.taxConfig.citRatePercent || 20) / 100;
+    estimatedCitOrPitVnd = netProfitBeforeTaxVnd > 0 ? Math.round(netProfitBeforeTaxVnd * citRate) : 0;
+    estimatedTotalTaxPayableVnd = outputVatVnd + estimatedCitOrPitVnd;
+  } else {
+    // Hộ Kinh Doanh theo Thông tư 40/2021/TT-BTC:
+    // - Đào tạo / Giáo dục (course): Miễn VAT (0%), TNCN 2%
+    // - Thương mại phân phối hàng hóa (calculator + material): VAT 1%, TNCN 0.5%
+    // - Dịch vụ công nghệ / SaaS (teacher_saas): VAT 5% (hoặc miễn phần mềm), TNCN 2%
+    const eduRev = catMap.course.revenueVnd;
+    const retailRev = catMap.calculator.revenueVnd + catMap.material.revenueVnd;
+    const saasRev = catMap.teacher_saas.revenueVnd;
+    const tt40Vat = Math.round(retailRev * 0.01 + saasRev * 0.02);
+    const tt40Pit = Math.round(eduRev * 0.02 + retailRev * 0.005 + saasRev * 0.02);
+    outputVatVnd = tt40Vat;
+    estimatedCitOrPitVnd = tt40Pit;
+    estimatedTotalTaxPayableVnd = tt40Vat + tt40Pit;
+  }
+
+  const netProfitAfterTaxVnd = netProfitBeforeTaxVnd - estimatedCitOrPitVnd;
+
+  // Build 3-month chart series
+  const monthBuckets = new Map<string, { label: string; revenueVnd: number; expenseVnd: number }>();
+  for (let i = 2; i >= 0; i--) {
+    const d = new Date(curYear, curMonth - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    monthBuckets.set(key, {
+      label: `Tháng ${d.getMonth() + 1}/${d.getFullYear()}`,
+      revenueVnd: 0,
+      expenseVnd: 0,
+    });
+  }
+  for (const entry of state.cashbook) {
+    const key = entry.occurredAt.slice(0, 7);
+    const b = monthBuckets.get(key);
+    if (!b) continue;
+    if (entry.type === 'income') b.revenueVnd += entry.amountVnd;
+    else b.expenseVnd += entry.amountVnd;
+  }
+
+  const monthlySeries = Array.from(monthBuckets.entries()).map(([monthKey, v]) => ({
+    monthKey,
+    label: v.label,
+    revenueVnd: v.revenueVnd,
+    expenseVnd: v.expenseVnd,
+    netProfitVnd: v.revenueVnd - v.expenseVnd,
+  }));
+
+  const categories: ErpProductCategory[] = ['course', 'material', 'calculator', 'teacher_saas'];
+  const categoryBreakdown = categories.map((cat) => {
+    const b = catMap[cat];
+    return {
+      category: cat,
+      label: ERP_CATEGORY_LABELS[cat],
+      ordersCount: b.ordersSet.size,
+      revenueVnd: b.revenueVnd,
+      costVnd: b.costVnd,
+      vatVnd: b.vatVnd,
+      grossProfitVnd: b.revenueVnd - b.costVnd,
+    };
+  });
+
+  const einvoiceRows = activeOrders.slice(0, 60).map((o) => ({
+    einvoiceCode: o.einvoiceCode,
+    orderCode: o.orderCode,
+    date: o.createdAt.slice(0, 10),
+    buyerName: o.buyerName,
+    subtotalVnd: Math.max(0, o.subtotalVnd - o.discountVnd),
+    vatVnd: o.vatTotalVnd,
+    totalVnd: o.grandTotalVnd,
+    paymentMethod: o.paymentMethod,
+    paymentStatus: o.paymentStatus,
+  }));
+
+  return {
+    regime,
+    periodLabel,
+    grossSalesVnd,
+    collectedCashVnd,
+    pendingDebtVnd,
+    educationExemptRevenueVnd,
+    vat8RevenueVnd,
+    vat10RevenueVnd,
+    outputVatVnd,
+    cogsVnd,
+    operatingExpenseVnd,
+    grossProfitVnd,
+    netProfitBeforeTaxVnd,
+    estimatedCitOrPitVnd,
+    estimatedTotalTaxPayableVnd,
+    netProfitAfterTaxVnd,
+    categoryBreakdown,
+    monthlySeries,
+    einvoiceRows,
+  };
+}
+
+app.get('/api/erp/bootstrap', (req: Request, res: Response) => {
+  const regimeParam = String(req.query.regime || erpStateStore.taxConfig.defaultRegime);
+  const regime: ErpTaxRegime =
+    regimeParam === 'household_tt40' ? 'household_tt40' : 'enterprise_vat_cit';
+  const periodParam = String(req.query.period || 'all');
+  const period: 'all' | 'this_month' | 'this_quarter' =
+    periodParam === 'this_month' || periodParam === 'this_quarter' ? periodParam : 'all';
+
+  const taxReport = computeErpTaxReport(erpStateStore, regime, period);
+  const unreadNotificationsCount = erpStateStore.notifications.filter((n) => !n.read).length;
+
+  res.json({
+    ...erpStateStore,
+    taxReport,
+    unreadNotificationsCount,
+  });
+});
+
+app.post('/api/erp/seed-reset', (_req: Request, res: Response) => {
+  erpStateStore = createFullStandardizedErpSeed();
+  pushErpNotification({
+    category: 'system',
+    severity: 'success',
+    title: 'Đã nạp lại Bộ Dữ Liệu Kiểm Thử Chuẩn (Full Mockdata)',
+    message:
+      'Toàn bộ 17 sản phẩm 4 nhóm, 12 đơn hàng 5 cổng TT Việt Nam, 16 bút toán Sổ Quỹ, 5 chiến dịch Flash Sale/Lễ Tết và 4 đối tác Affiliate đã sẵn sàng kiểm thử.',
+    targetTab: 'erp_overview',
+  });
+  persistErpState();
+  const taxReport = computeErpTaxReport(
+    erpStateStore,
+    erpStateStore.taxConfig.defaultRegime,
+    'all'
+  );
+  res.json({
+    ok: true,
+    ...erpStateStore,
+    taxReport,
+    unreadNotificationsCount: erpStateStore.notifications.filter((n) => !n.read).length,
+  });
+});
+
+app.get('/api/erp/tax-report', (req: Request, res: Response) => {
+  const regimeParam = String(req.query.regime || erpStateStore.taxConfig.defaultRegime);
+  const regime: ErpTaxRegime =
+    regimeParam === 'household_tt40' ? 'household_tt40' : 'enterprise_vat_cit';
+  const periodParam = String(req.query.period || 'all');
+  const period: 'all' | 'this_month' | 'this_quarter' =
+    periodParam === 'this_month' || periodParam === 'this_quarter' ? periodParam : 'all';
+  res.json({
+    ok: true,
+    taxConfig: erpStateStore.taxConfig,
+    taxReport: computeErpTaxReport(erpStateStore, regime, period),
+  });
+});
+
+app.post('/api/erp/pos/orders', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    channel?: ErpPosOrder['channel'];
+    buyerName?: string;
+    buyerRole?: ErpPosOrder['buyerRole'];
+    buyerPhone?: string;
+    buyerEmail?: string;
+    studentNameForCourse?: string;
+    shippingAddress?: string;
+    items?: Array<{ productId: string; quantity: number }>;
+    campaignCode?: string;
+    affiliateCode?: string;
+    paymentMethod?: VnPaymentMethod;
+    installmentPlan?: ErpPosOrder['installmentPlan'];
+    markPaidImmediately?: boolean;
+    note?: string;
+    createdBy?: string;
+  };
+
+  const buyerName = cleanText(body.buyerName, 100);
+  const buyerPhone = cleanText(body.buyerPhone, 20).replace(/[^0-9+]/g, '');
+  if (!buyerName || buyerPhone.length < 9) {
+    res.status(400).json({ error: 'Vui lòng nhập đầy đủ Họ tên và Số điện thoại khách hàng.' });
+    return;
+  }
+
+  const rawItems = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
+  const resolvedLines: ErpOrderLineItem[] = [];
+  let totalPhysicalQty = 0;
+  let hasCourse = false;
+  let hasPhysical = false;
+
+  for (const row of rawItems) {
+    const prod = erpStateStore.catalog.find((p) => p.id === row.productId && p.active);
+    const qty = Math.max(1, Math.min(50, Math.round(Number(row.quantity) || 0)));
+    if (!prod) continue;
+    if (!prod.isDigital && prod.stockQty < qty) {
+      res.status(400).json({
+        error: `Sản phẩm "${prod.name}" chỉ còn ${prod.stockQty} trong kho.`,
+      });
+      return;
+    }
+    const soldPrice =
+      prod.flashSaleActive && prod.flashSalePriceVnd && prod.flashSalePriceVnd > 0
+        ? prod.flashSalePriceVnd
+        : prod.retailPriceVnd;
+    const lineSubtotal = soldPrice * qty;
+    const lineVat = Math.round((lineSubtotal * prod.vatRatePercent) / 100);
+    resolvedLines.push({
+      productId: prod.id,
+      sku: prod.sku,
+      name: prod.name,
+      category: prod.category,
+      quantity: qty,
+      unitListPriceVnd: prod.retailPriceVnd,
+      unitSoldPriceVnd: soldPrice,
+      unitCostVnd: prod.wholesaleCostVnd,
+      vatRatePercent: prod.vatRatePercent,
+      lineSubtotalVnd: lineSubtotal,
+      lineVatVnd: lineVat,
+    });
+    if (prod.category === 'course') hasCourse = true;
+    if (!prod.isDigital) {
+      hasPhysical = true;
+      totalPhysicalQty += qty;
+    }
+  }
+
+  if (resolvedLines.length === 0) {
+    res.status(400).json({ error: 'Hóa đơn chưa có sản phẩm/khóa học hợp lệ.' });
+    return;
+  }
+
+  const subtotalVnd = resolvedLines.reduce((acc, it) => acc + it.lineSubtotalVnd, 0);
+  const wholesaleCostTotalVnd = resolvedLines.reduce(
+    (acc, it) => acc + it.unitCostVnd * it.quantity,
+    0
+  );
+
+  // Validate marketing campaign / voucher strictly on server
+  const reqCampaignCode = cleanText(body.campaignCode, 40).toUpperCase();
+  const matchedCamp = erpStateStore.campaigns.find(
+    (c) =>
+      c.active &&
+      c.code.toUpperCase() === reqCampaignCode &&
+      c.usedCount < c.maxUses &&
+      subtotalVnd >= c.minOrderVnd
+  );
+  const discountPercent = matchedCamp ? matchedCamp.discountPercent : 0;
+  const discountVnd = Math.round((subtotalVnd * discountPercent) / 100);
+  const discountRatio = subtotalVnd > 0 ? Math.max(0, 1 - discountVnd / subtotalVnd) : 1;
+
+  // Recompute VAT after discount per line
+  const vatTotalVnd = resolvedLines.reduce(
+    (acc, line) =>
+      acc + Math.round((Math.round(line.lineSubtotalVnd * discountRatio) * line.vatRatePercent) / 100),
+    0
+  );
+
+  const netBeforeShip = Math.max(0, subtotalVnd - discountVnd);
+  const channel: ErpPosOrder['channel'] =
+    body.channel === 'online_store' ||
+    body.channel === 'zalo_consult' ||
+    body.channel === 'affiliate_link'
+      ? body.channel
+      : 'pos_counter';
+
+  // Free shipping for POS counter, digital-only, >= 2 physical items, or >= 1.2M VND
+  const shippingFeeVnd =
+    !hasPhysical || channel === 'pos_counter' || totalPhysicalQty >= 2 || netBeforeShip >= 1200000
+      ? 0
+      : 30000;
+  const grandTotalVnd = netBeforeShip + vatTotalVnd + shippingFeeVnd;
+
+  // Affiliate commission strictly calculated on server
+  const reqAffCode = cleanText(body.affiliateCode, 40).toUpperCase();
+  const affPartner = erpStateStore.affiliates.find((a) => a.code.toUpperCase() === reqAffCode);
+  const affiliateCommissionVnd = affPartner
+    ? Math.round((netBeforeShip * affPartner.commissionRatePercent) / 100)
+    : 0;
+
+  const validMethods: VnPaymentMethod[] = ['vietqr', 'vnpay', 'momo', 'zalopay', 'cash_cod'];
+  const paymentMethod: VnPaymentMethod =
+    body.paymentMethod && validMethods.includes(body.paymentMethod) ? body.paymentMethod : 'vietqr';
+
+  const installmentPlan: ErpPosOrder['installmentPlan'] =
+    hasCourse && (body.installmentPlan === 'installment_2' || body.installmentPlan === 'installment_3')
+      ? body.installmentPlan
+      : 'full';
+
+  const isImmediatePaid =
+    Boolean(body.markPaidImmediately) ||
+    (channel === 'pos_counter' && paymentMethod === 'cash_cod');
+
+  let paidAmountVnd = 0;
+  let paymentStatus: ErpPaymentStatus = 'pending_verify';
+  if (isImmediatePaid) {
+    if (installmentPlan === 'installment_2') {
+      paidAmountVnd = Math.round(grandTotalVnd * 0.5);
+      paymentStatus = 'partial_debt';
+    } else if (installmentPlan === 'installment_3') {
+      paidAmountVnd = Math.round(grandTotalVnd * 0.4);
+      paymentStatus = 'partial_debt';
+    } else {
+      paidAmountVnd = grandTotalVnd;
+      paymentStatus = 'paid';
+    }
+  }
+  const debtAmountVnd = Math.max(0, grandTotalVnd - paidAmountVnd);
+  const grossProfitVnd = netBeforeShip - wholesaleCostTotalVnd - affiliateCommissionVnd;
+
+  const nowIso = new Date().toISOString();
+  const seqNum = erpStateStore.orders.length + 101;
+  const orderCode = `TKS-2611-${String(seqNum).padStart(3, '0')}`;
+  const einvoiceCode = `${erpStateStore.taxConfig.einvoiceSeries}-${String(seqNum).padStart(7, '0')}`;
+  const paymentRefCode = `${paymentMethod.toUpperCase().slice(0, 3)}${String(seqNum).padStart(6, '0')}`;
+
+  const fulfillmentStatus: ErpFulfillmentStatus = hasCourse
+    ? isImmediatePaid
+      ? 'enrolled_active'
+      : 'packing'
+    : hasPhysical
+    ? channel === 'pos_counter' && isImmediatePaid
+      ? 'completed'
+      : 'packing'
+    : isImmediatePaid
+    ? 'completed'
+    : 'packing';
+
+  const newOrder: ErpPosOrder = {
+    id: `erp-ord-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    orderCode,
+    einvoiceCode,
+    channel,
+    buyerName,
+    buyerRole:
+      body.buyerRole === 'teacher' || body.buyerRole === 'student' ? body.buyerRole : 'parent',
+    buyerPhone,
+    buyerEmail: cleanText(body.buyerEmail, 120).toLowerCase(),
+    studentNameForCourse: cleanText(body.studentNameForCourse, 120) || undefined,
+    shippingAddress:
+      cleanText(body.shippingAddress, 240) ||
+      (channel === 'pos_counter' ? 'Giao dịch trực tiếp tại Quầy POS TKS' : 'Kích hoạt Online'),
+    items: resolvedLines,
+    subtotalVnd,
+    campaignCode: matchedCamp ? matchedCamp.code : '',
+    discountPercent,
+    discountVnd,
+    vatTotalVnd,
+    shippingFeeVnd,
+    grandTotalVnd,
+    paidAmountVnd,
+    debtAmountVnd,
+    installmentPlan,
+    paymentMethod,
+    paymentRefCode,
+    paymentStatus,
+    fulfillmentStatus,
+    wholesaleCostTotalVnd,
+    affiliateCode: affPartner ? affPartner.code : '',
+    affiliateOwnerName: affPartner ? affPartner.ownerName : '',
+    affiliateCommissionVnd,
+    affiliatePaid: false,
+    grossProfitVnd,
+    note: cleanText(body.note, 320),
+    createdBy: cleanText(body.createdBy, 80) || (channel === 'pos_counter' ? 'Admin Quầy POS' : 'Cửa hàng Online TKS'),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  // Decrement stock & update campaign/affiliate counters
+  for (const line of resolvedLines) {
+    const prod = erpStateStore.catalog.find((p) => p.id === line.productId);
+    if (prod && !prod.isDigital) {
+      prod.stockQty = Math.max(0, prod.stockQty - line.quantity);
+    }
+  }
+  if (matchedCamp) {
+    matchedCamp.usedCount += 1;
+    matchedCamp.attributedRevenueVnd += netBeforeShip;
+  }
+  if (affPartner) {
+    affPartner.ordersCount += 1;
+    affPartner.totalRevenueVnd += netBeforeShip;
+    affPartner.totalCommissionVnd += affiliateCommissionVnd;
+  }
+
+  erpStateStore.orders = [newOrder, ...erpStateStore.orders.slice(0, 299)];
+
+  // Auto-log Cashbook income if money collected immediately
+  if (paidAmountVnd > 0) {
+    const primaryCat = resolvedLines[0].category;
+    const cbCat: ErpCashbookCategory =
+      primaryCat === 'course'
+        ? 'tuition_course'
+        : primaryCat === 'material'
+        ? 'material_sales'
+        : primaryCat === 'teacher_saas'
+        ? 'teacher_saas'
+        : 'calculator_pos';
+    erpStateStore.cashbook = [
+      {
+        id: `cb-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        voucherCode: `PT-2611-${String(erpStateStore.cashbook.length + 1).padStart(3, '0')}`,
+        type: 'income',
+        category: cbCat,
+        paymentMethod,
+        amountVnd: paidAmountVnd,
+        relatedOrderCode: orderCode,
+        counterparty: buyerName,
+        note: `Thu tự động đơn ${orderCode} (${installmentPlan === 'full' ? 'Thanh toán đủ' : 'Thu đợt 1 học phí'}).`,
+        recordedBy: newOrder.createdBy,
+        occurredAt: nowIso,
+      },
+      ...erpStateStore.cashbook.slice(0, 399),
+    ];
+  }
+
+  pushErpNotification({
+    category: paymentStatus === 'pending_verify' ? 'payment' : 'order',
+    severity: paymentStatus === 'pending_verify' ? 'urgent' : 'success',
+    title: `Đơn mới ${orderCode} · ${grandTotalVnd.toLocaleString('vi-VN')}đ`,
+    message: `${buyerName} vừa đặt ${resolvedLines.length} mục qua ${channel === 'pos_counter' ? 'Quầy POS' : 'Cửa hàng Online'} (${paymentMethod.toUpperCase()}).`,
+    targetTab: 'erp_pos',
+    zaloTemplateText: `Chào ${buyerName}, Toán Học Khai Sáng xác nhận đơn ${orderCode} tổng ${grandTotalVnd.toLocaleString('vi-VN')}đ (Mã đối soát: ${paymentRefCode}). Cảm ơn anh/chị đã đồng hành cùng TKS!`,
+  });
+
+  persistErpState();
+  res.status(201).json({ ok: true, order: newOrder });
+});
+
+app.patch('/api/erp/pos/orders/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const idx = erpStateStore.orders.findIndex((o) => o.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy đơn hàng ERP.' });
+    return;
+  }
+  const current = erpStateStore.orders[idx];
+  const body = (req.body || {}) as {
+    action?: 'verify_paid' | 'collect_debt' | 'update_fulfillment' | 'cancel_refund';
+    collectAmountVnd?: number;
+    fulfillmentStatus?: ErpFulfillmentStatus;
+    paymentMethod?: VnPaymentMethod;
+    note?: string;
+  };
+
+  const nowIso = new Date().toISOString();
+  let updated = { ...current, updatedAt: nowIso };
+
+  if (body.action === 'verify_paid' || body.action === 'collect_debt') {
+    const collectAmt =
+      body.action === 'collect_debt' &&
+      Number.isFinite(Number(body.collectAmountVnd)) &&
+      Number(body.collectAmountVnd) > 0
+        ? Math.min(current.debtAmountVnd, Math.round(Number(body.collectAmountVnd)))
+        : current.debtAmountVnd > 0
+        ? current.debtAmountVnd
+        : current.grandTotalVnd - current.paidAmountVnd;
+
+    if (collectAmt > 0) {
+      updated.paidAmountVnd = Math.min(current.grandTotalVnd, current.paidAmountVnd + collectAmt);
+      updated.debtAmountVnd = Math.max(0, current.grandTotalVnd - updated.paidAmountVnd);
+      updated.paymentStatus = updated.debtAmountVnd === 0 ? 'paid' : 'partial_debt';
+      if (updated.fulfillmentStatus === 'packing') {
+        const hasCourse = current.items.some((i) => i.category === 'course');
+        updated.fulfillmentStatus = hasCourse ? 'enrolled_active' : 'completed';
+      }
+
+      const primaryCat = current.items[0]?.category || 'course';
+      const cbCat: ErpCashbookCategory =
+        primaryCat === 'course'
+          ? 'tuition_course'
+          : primaryCat === 'material'
+          ? 'material_sales'
+          : primaryCat === 'teacher_saas'
+          ? 'teacher_saas'
+          : 'calculator_pos';
+
+      erpStateStore.cashbook = [
+        {
+          id: `cb-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          voucherCode: `PT-2611-${String(erpStateStore.cashbook.length + 1).padStart(3, '0')}`,
+          type: 'income',
+          category: cbCat,
+          paymentMethod: body.paymentMethod || current.paymentMethod,
+          amountVnd: collectAmt,
+          relatedOrderCode: current.orderCode,
+          counterparty: current.buyerName,
+          note:
+            body.action === 'collect_debt'
+              ? `Thu công nợ học phí đơn ${current.orderCode}.`
+              : `Xác nhận thanh toán đơn ${current.orderCode} (${current.paymentRefCode}).`,
+          recordedBy: 'Kế toán Backend',
+          occurredAt: nowIso,
+        },
+        ...erpStateStore.cashbook.slice(0, 399),
+      ];
+
+      pushErpNotification({
+        category: 'payment',
+        severity: 'success',
+        title: `Đã ghi nhận thu ${collectAmt.toLocaleString('vi-VN')}đ (${current.orderCode})`,
+        message: `Đơn của ${current.buyerName} đã cập nhật sổ quỹ và trạng thái ${updated.debtAmountVnd === 0 ? 'Đã thanh toán đủ' : `còn nợ ${updated.debtAmountVnd.toLocaleString('vi-VN')}đ`}.`,
+        targetTab: 'erp_accounting',
+      });
+    }
+  } else if (body.action === 'cancel_refund') {
+    updated.paymentStatus = 'refunded';
+    updated.fulfillmentStatus = 'cancelled';
+    updated.debtAmountVnd = 0;
+  } else if (body.fulfillmentStatus) {
+    const allowed: ErpFulfillmentStatus[] = [
+      'completed',
+      'enrolled_active',
+      'packing',
+      'shipping',
+      'cancelled',
+    ];
+    if (allowed.includes(body.fulfillmentStatus)) {
+      updated.fulfillmentStatus = body.fulfillmentStatus;
+    }
+  }
+
+  if (typeof body.note === 'string' && body.note.trim()) {
+    updated.note = cleanText(body.note, 320);
+  }
+
+  erpStateStore.orders[idx] = updated;
+  persistErpState();
+  res.json({ ok: true, order: updated });
+});
+
+app.post('/api/erp/catalog', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<ErpProductItem>;
+  const name = cleanText(body.name, 160);
+  const sku = cleanText(body.sku, 32).toUpperCase();
+  if (!name || !sku) {
+    res.status(400).json({ error: 'Vui lòng nhập Mã SKU và Tên sản phẩm/khóa học.' });
+    return;
+  }
+  const allowedCats: ErpProductCategory[] = ['course', 'material', 'calculator', 'teacher_saas'];
+  const category: ErpProductCategory =
+    body.category && allowedCats.includes(body.category) ? body.category : 'course';
+
+  const retailPriceVnd = Math.max(10000, Math.round(Number(body.retailPriceVnd) || 0));
+  const wholesaleCostVnd = Math.max(0, Math.round(Number(body.wholesaleCostVnd) || 0));
+  const vatRatePercent = [0, 5, 8, 10].includes(Number(body.vatRatePercent))
+    ? Number(body.vatRatePercent)
+    : category === 'course'
+    ? 0
+    : 8;
+
+  const created: ErpProductItem = {
+    id: `prod-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    sku,
+    name,
+    category,
+    shortDesc: cleanText(body.shortDesc, 260) || 'Sản phẩm chính thức Toán Học Khai Sáng.',
+    unitLabel: cleanText(body.unitLabel, 40) || (category === 'course' ? 'Khóa học' : 'Bộ / Chiếc'),
+    retailPriceVnd,
+    wholesaleCostVnd,
+    vatRatePercent,
+    stockQty: Math.max(0, Math.min(9999, Math.round(Number(body.stockQty) || 50))),
+    isDigital: category === 'course' || category === 'teacher_saas' || Boolean(body.isDigital),
+    flashSaleActive: Boolean(body.flashSaleActive),
+    flashSalePriceVnd:
+      Number(body.flashSalePriceVnd) > 0 && Number(body.flashSalePriceVnd) < retailPriceVnd
+        ? Math.round(Number(body.flashSalePriceVnd))
+        : undefined,
+    gradeOrScope: cleanText(body.gradeOrScope, 60) || 'Toàn hệ thống',
+    active: true,
+    updatedAt: new Date().toISOString(),
+  };
+  erpStateStore.catalog = [created, ...erpStateStore.catalog];
+  persistErpState();
+  res.status(201).json({ ok: true, product: created });
+});
+
+app.put('/api/erp/catalog/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const idx = erpStateStore.catalog.findIndex((p) => p.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy sản phẩm trong danh mục.' });
+    return;
+  }
+  const curr = erpStateStore.catalog[idx];
+  const body = (req.body || {}) as Partial<ErpProductItem>;
+  const nextRetail =
+    Number.isFinite(Number(body.retailPriceVnd)) && Number(body.retailPriceVnd) >= 10000
+      ? Math.round(Number(body.retailPriceVnd))
+      : curr.retailPriceVnd;
+  const updated: ErpProductItem = {
+    ...curr,
+    retailPriceVnd: nextRetail,
+    wholesaleCostVnd:
+      Number.isFinite(Number(body.wholesaleCostVnd)) && Number(body.wholesaleCostVnd) >= 0
+        ? Math.round(Number(body.wholesaleCostVnd))
+        : curr.wholesaleCostVnd,
+    stockQty:
+      Number.isFinite(Number(body.stockQty)) && Number(body.stockQty) >= 0
+        ? Math.min(9999, Math.round(Number(body.stockQty)))
+        : curr.stockQty,
+    vatRatePercent: [0, 5, 8, 10].includes(Number(body.vatRatePercent))
+      ? Number(body.vatRatePercent)
+      : curr.vatRatePercent,
+    flashSaleActive:
+      typeof body.flashSaleActive === 'boolean' ? body.flashSaleActive : curr.flashSaleActive,
+    flashSalePriceVnd:
+      Number.isFinite(Number(body.flashSalePriceVnd)) &&
+      Number(body.flashSalePriceVnd) > 0 &&
+      Number(body.flashSalePriceVnd) < nextRetail
+        ? Math.round(Number(body.flashSalePriceVnd))
+        : curr.flashSalePriceVnd,
+    active: typeof body.active === 'boolean' ? body.active : curr.active,
+    updatedAt: new Date().toISOString(),
+  };
+  erpStateStore.catalog[idx] = updated;
+  persistErpState();
+  res.json({ ok: true, product: updated });
+});
+
+app.post('/api/erp/cashbook', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    type?: 'income' | 'expense';
+    category?: ErpCashbookCategory;
+    paymentMethod?: VnPaymentMethod;
+    amountVnd?: number;
+    counterparty?: string;
+    note?: string;
+    recordedBy?: string;
+  };
+  const amountVnd = Math.round(Number(body.amountVnd) || 0);
+  const counterparty = cleanText(body.counterparty, 140);
+  if (amountVnd < 1000 || !counterparty) {
+    res.status(400).json({ error: 'Vui lòng nhập số tiền hợp lệ (>= 1.000đ) và đối tượng thu/chi.' });
+    return;
+  }
+  const type = body.type === 'expense' ? 'expense' : 'income';
+  const entry: ErpCashbookEntry = {
+    id: `cb-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    voucherCode: `${type === 'income' ? 'PT' : 'PC'}-2611-${String(erpStateStore.cashbook.length + 1).padStart(3, '0')}`,
+    type,
+    category: body.category || (type === 'income' ? 'tuition_course' : 'operating_rent'),
+    paymentMethod: body.paymentMethod || 'vietqr',
+    amountVnd,
+    counterparty,
+    note: cleanText(body.note, 280) || 'Ghi nhận bút toán sổ quỹ kế toán.',
+    recordedBy: cleanText(body.recordedBy, 80) || 'Kế toán trưởng',
+    occurredAt: new Date().toISOString(),
+  };
+  erpStateStore.cashbook = [entry, ...erpStateStore.cashbook.slice(0, 399)];
+  persistErpState();
+  res.status(201).json({ ok: true, entry });
+});
+
+app.post('/api/erp/campaigns', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<ErpMarketingCampaign>;
+  const code = cleanText(body.code, 32).toUpperCase().replace(/[^A-Z0-9-_]/g, '');
+  const title = cleanText(body.title, 160);
+  if (!code || !title) {
+    res.status(400).json({ error: 'Vui lòng nhập Mã chiến dịch và Tiêu đề khuyến mãi.' });
+    return;
+  }
+  const created: ErpMarketingCampaign = {
+    id: `camp-${Date.now()}`,
+    code,
+    kind:
+      body.kind === 'holiday_tet' || body.kind === 'ad_banner' || body.kind === 'social_referral'
+        ? body.kind
+        : 'flash_sale',
+    title,
+    subtitle: cleanText(body.subtitle, 240) || 'Chương trình ưu đãi chính thức Toán Học Khai Sáng.',
+    discountPercent: Math.max(1, Math.min(50, Math.round(Number(body.discountPercent) || 10))),
+    minOrderVnd: Math.max(0, Math.round(Number(body.minOrderVnd) || 0)),
+    maxUses: Math.max(1, Math.min(5000, Math.round(Number(body.maxUses) || 100))),
+    usedCount: 0,
+    applicableCategories:
+      Array.isArray(body.applicableCategories) && body.applicableCategories.length > 0
+        ? body.applicableCategories
+        : ['course', 'material', 'calculator', 'teacher_saas'],
+    startsAt: new Date().toISOString(),
+    endsAt: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+    bannerEnabled: Boolean(body.bannerEnabled),
+    active: true,
+    adSpendVnd: Math.max(0, Math.round(Number(body.adSpendVnd) || 0)),
+    attributedRevenueVnd: 0,
+    clicksCount: 0,
+    socialShareCaption:
+      cleanText(body.socialShareCaption, 400) ||
+      `Ưu đãi ${title}: Nhập mã ${code} tại toankhaisang.app!`,
+  };
+  erpStateStore.campaigns = [created, ...erpStateStore.campaigns];
+  pushErpNotification({
+    category: 'marketing',
+    severity: 'info',
+    title: `Khởi chạy chiến dịch ${code} (-${created.discountPercent}%)`,
+    message: created.title,
+    targetTab: 'erp_marketing',
+  });
+  persistErpState();
+  res.status(201).json({ ok: true, campaign: created });
+});
+
+app.patch('/api/erp/campaigns/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 80);
+  const idx = erpStateStore.campaigns.findIndex((c) => c.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy chiến dịch.' });
+    return;
+  }
+  const body = (req.body || {}) as Partial<ErpMarketingCampaign>;
+  const curr = erpStateStore.campaigns[idx];
+  const updated: ErpMarketingCampaign = {
+    ...curr,
+    active: typeof body.active === 'boolean' ? body.active : curr.active,
+    bannerEnabled:
+      typeof body.bannerEnabled === 'boolean' ? body.bannerEnabled : curr.bannerEnabled,
+    discountPercent:
+      Number.isFinite(Number(body.discountPercent)) && Number(body.discountPercent) >= 1
+        ? Math.min(50, Math.round(Number(body.discountPercent)))
+        : curr.discountPercent,
+  };
+  // Keep at most one active top banner at a time for clean storefront UX
+  if (updated.bannerEnabled) {
+    erpStateStore.campaigns = erpStateStore.campaigns.map((c) =>
+      c.id === id ? updated : { ...c, bannerEnabled: false }
+    );
+  } else {
+    erpStateStore.campaigns[idx] = updated;
+  }
+  persistErpState();
+  res.json({ ok: true, campaign: updated });
+});
+
+app.post('/api/erp/affiliates/register', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    ownerName?: string;
+    ownerEmail?: string;
+    ownerPhone?: string;
+    ownerRole?: 'teacher' | 'parent' | 'student';
+  };
+  const ownerName = cleanText(body.ownerName, 100);
+  const ownerEmail = cleanText(body.ownerEmail, 120).toLowerCase();
+  if (!ownerName || !ownerEmail) {
+    res.status(400).json({ error: 'Vui lòng nhập Họ tên và Email đối tác Affiliate.' });
+    return;
+  }
+  const existing = erpStateStore.affiliates.find((a) => a.ownerEmail === ownerEmail);
+  if (existing) {
+    res.json({ ok: true, affiliate: existing });
+    return;
+  }
+  const role: ErpAffiliatePartner['ownerRole'] =
+    body.ownerRole === 'teacher' || body.ownerRole === 'parent' ? body.ownerRole : 'student';
+  const slug = ownerEmail.split('@')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 8);
+  const created: ErpAffiliatePartner = {
+    code: `AFF-${slug || crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    ownerName,
+    ownerEmail,
+    ownerPhone: cleanText(body.ownerPhone, 20),
+    ownerRole: role,
+    commissionRatePercent: role === 'teacher' ? 8 : role === 'parent' ? 6 : 5,
+    clicksCount: 0,
+    ordersCount: 0,
+    totalRevenueVnd: 0,
+    totalCommissionVnd: 0,
+    paidCommissionVnd: 0,
+    createdAt: new Date().toISOString(),
+  };
+  erpStateStore.affiliates = [created, ...erpStateStore.affiliates];
+  persistErpState();
+  res.status(201).json({ ok: true, affiliate: created });
+});
+
+app.patch('/api/erp/affiliates/:code/payout', (req: Request, res: Response) => {
+  const code = cleanText(req.params.code, 40).toUpperCase();
+  const aff = erpStateStore.affiliates.find((a) => a.code.toUpperCase() === code);
+  if (!aff) {
+    res.status(404).json({ error: 'Không tìm thấy đối tác Affiliate.' });
+    return;
+  }
+  const unpaid = Math.max(0, aff.totalCommissionVnd - aff.paidCommissionVnd);
+  if (unpaid <= 0) {
+    res.json({ ok: true, affiliate: aff, paidAmountVnd: 0 });
+    return;
+  }
+  aff.paidCommissionVnd = aff.totalCommissionVnd;
+  const nowIso = new Date().toISOString();
+  erpStateStore.cashbook = [
+    {
+      id: `cb-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      voucherCode: `PC-2611-${String(erpStateStore.cashbook.length + 1).padStart(3, '0')}`,
+      type: 'expense',
+      category: 'affiliate_payout',
+      paymentMethod: 'vietqr',
+      amountVnd: unpaid,
+      counterparty: `${aff.ownerName} (${aff.code})`,
+      note: `Quyết toán hoa hồng giới thiệu cho đối tác ${aff.code}.`,
+      recordedBy: 'Kế toán trưởng',
+      occurredAt: nowIso,
+    },
+    ...erpStateStore.cashbook.slice(0, 399),
+  ];
+  pushErpNotification({
+    category: 'marketing',
+    severity: 'success',
+    title: `Đã quyết toán ${unpaid.toLocaleString('vi-VN')}đ hoa hồng (${aff.code})`,
+    message: `Chuyển khoản thành công cho ${aff.ownerName} và tự động hạch toán Phiếu Chi Sổ Quỹ.`,
+    targetTab: 'erp_accounting',
+  });
+  persistErpState();
+  res.json({ ok: true, affiliate: aff, paidAmountVnd: unpaid });
+});
+
+app.post('/api/erp/teacher-work/plans', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<TeacherLessonPlanItem>;
+  const title = cleanText(body.title, 180);
+  if (!title) {
+    res.status(400).json({ error: 'Vui lòng nhập tiêu đề giáo án.' });
+    return;
+  }
+  const created: TeacherLessonPlanItem = {
+    id: `lp-${Date.now()}`,
+    teacherEmail: cleanText(body.teacherEmail, 120).toLowerCase() || 'thaykhoi.tks@gmail.com',
+    teacherName: cleanText(body.teacherName, 100) || 'ThS. Nguyễn Minh Khôi',
+    title,
+    grade: cleanText(body.grade, 30) || 'Lớp 9',
+    topic: cleanText(body.topic, 100) || 'Chuyên đề ZPD',
+    zpdFocus: cleanText(body.zpdFocus, 260) || 'Phân tầng 3 vùng phát triển gần',
+    sessionsCount: Math.max(1, Math.min(30, Math.round(Number(body.sessionsCount) || 3))),
+    linkedExamTitle: cleanText(body.linkedExamTitle, 140) || undefined,
+    status: body.status === 'published' || body.status === 'teaching' ? body.status : 'draft',
+    updatedAt: new Date().toISOString(),
+  };
+  erpStateStore.teacherLessonPlans = [created, ...erpStateStore.teacherLessonPlans];
+  persistErpState();
+  res.status(201).json({ ok: true, plan: created });
+});
+
+app.post('/api/erp/teacher-work/logs', (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<TeacherDailyWorkLog>;
+  const title = cleanText(body.title, 180);
+  if (!title) {
+    res.status(400).json({ error: 'Vui lòng nhập nội dung công việc thường ngày.' });
+    return;
+  }
+  const created: TeacherDailyWorkLog = {
+    id: `wl-${Date.now()}`,
+    teacherEmail: cleanText(body.teacherEmail, 120).toLowerCase() || 'thaykhoi.tks@gmail.com',
+    teacherName: cleanText(body.teacherName, 100) || 'ThS. Nguyễn Minh Khôi',
+    workDate: cleanText(body.workDate, 20) || new Date().toISOString().slice(0, 10),
+    category:
+      body.category === 'grading' ||
+      body.category === 'parent_report' ||
+      body.category === 'lesson_prep' ||
+      body.category === 'admin_meeting'
+        ? body.category
+        : 'teaching',
+    classGroup: cleanText(body.classGroup, 100) || 'Nhóm ZPD Toán',
+    title,
+    summary: cleanText(body.summary, 360) || 'Đã cập nhật tiến độ công việc lên hệ thống.',
+    studentsImpacted: Math.max(0, Math.min(200, Math.round(Number(body.studentsImpacted) || 12))),
+    durationMinutes: Math.max(10, Math.min(480, Math.round(Number(body.durationMinutes) || 60))),
+    status: body.status === 'done' || body.status === 'in_progress' ? body.status : 'planned',
+    createdAt: new Date().toISOString(),
+  };
+  erpStateStore.teacherWorkLogs = [created, ...erpStateStore.teacherWorkLogs];
+  pushErpNotification({
+    category: 'teaching_report',
+    severity: 'info',
+    title: `Báo cáo công việc GV: ${created.teacherName}`,
+    message: `${created.title} (${created.classGroup})`,
+    targetTab: 'erp_teacher_saas',
+  });
+  persistErpState();
+  res.status(201).json({ ok: true, log: created });
+});
+
+app.patch('/api/erp/teacher-work/logs/:id', (req: Request, res: Response) => {
+  const id = cleanText(req.params.id, 60);
+  const idx = erpStateStore.teacherWorkLogs.findIndex((l) => l.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy đầu việc.' });
+    return;
+  }
+  const body = (req.body || {}) as { status?: TeacherDailyWorkLog['status'] };
+  if (body.status === 'done' || body.status === 'in_progress' || body.status === 'planned') {
+    erpStateStore.teacherWorkLogs[idx] = {
+      ...erpStateStore.teacherWorkLogs[idx],
+      status: body.status,
+    };
+    persistErpState();
+  }
+  res.json({ ok: true, log: erpStateStore.teacherWorkLogs[idx] });
+});
+
+app.patch('/api/erp/notifications/read', (req: Request, res: Response) => {
+  const body = (req.body || {}) as { id?: string; markAll?: boolean };
+  if (body.markAll) {
+    erpStateStore.notifications = erpStateStore.notifications.map((n) => ({ ...n, read: true }));
+  } else if (body.id) {
+    erpStateStore.notifications = erpStateStore.notifications.map((n) =>
+      n.id === body.id ? { ...n, read: true } : n
+    );
+  }
+  persistErpState();
+  res.json({
+    ok: true,
+    unreadNotificationsCount: erpStateStore.notifications.filter((n) => !n.read).length,
+    notifications: erpStateStore.notifications,
+  });
 });
 
 async function startServer() {
