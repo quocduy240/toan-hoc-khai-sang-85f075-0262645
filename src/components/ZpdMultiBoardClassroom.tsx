@@ -41,6 +41,8 @@ import {
   RotateCcw,
   Lock,
   Focus,
+  Video,
+  Share2,
 } from 'lucide-react';
 import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
@@ -111,15 +113,18 @@ import { DraggableFloatingSurface } from './DraggableFloatingSurface';
 import type { ClassroomActivityLogEntry } from '../types/recordings';
 
 interface ZpdMultiBoardClassroomProps {
-  lang: Lang;
+  lang?: Lang;
   initialRoomId?: string;
   initialRole?: ClassroomRole;
+  embeddedInGoogleMeet?: boolean;
+  initialMeetRoomCode?: string;
   quickJoinBanner?: string | null;
   onDismissQuickJoinBanner?: () => void;
-  onBackToHome: () => void;
+  onBackToHome?: () => void;
   onOpenScheduleHub?: () => void;
   onOpenLibrary?: () => void;
   onOpenRecordingsArchive?: () => void;
+  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage') => void;
 }
 
 interface ZpdAiMessage {
@@ -342,15 +347,18 @@ const ZPD_STATE_META: Record<StudentZpdState, { vi: string; en: string; cls: str
 const EMPTY_WHITEBOARD: BoardWhiteboardData = { strokes: [], notes: [] };
 
 export function ZpdMultiBoardClassroom({
-  lang,
+  lang = 'vi',
   initialRoomId,
   initialRole,
+  embeddedInGoogleMeet = false,
+  initialMeetRoomCode,
   quickJoinBanner,
   onDismissQuickJoinBanner,
-  onBackToHome,
+  onBackToHome = () => {},
   onOpenScheduleHub,
   onOpenLibrary,
   onOpenRecordingsArchive,
+  onOpenGoogleMeetPreview,
 }: ZpdMultiBoardClassroomProps) {
   // Ergonomic Universal Zoom, Per-Board Individual Zoom, Full-Stage Expand & Teacher Calm Focus Mode
   const [stageZoom, setStageZoom] = useState<number>(100);
@@ -2165,7 +2173,7 @@ export function ZpdMultiBoardClassroom({
               </span>
 
               {/* Tier 2 Video Mode Switcher (PiP Draggable vs Inline vs Hidden) */}
-              {!(roleView === 'principal' && !principalObservingClass) && (
+              {!embeddedInGoogleMeet && !(roleView === 'principal' && !principalObservingClass) && (
                 <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
                   {(
                     [
@@ -2189,6 +2197,63 @@ export function ZpdMultiBoardClassroom({
                   ))}
                 </div>
               )}
+
+              {!embeddedInGoogleMeet && onOpenGoogleMeetPreview && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenGoogleMeetPreview(roleView === 'teacher' ? 'sidepanel' : 'mainstage')
+                  }
+                  className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Video className="w-3.5 h-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+                  <span>Nhúng Google Meet (0đ)</span>
+                </button>
+              )}
+
+              {embeddedInGoogleMeet && (
+                <span className="h-8 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <Video className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <span>
+                    Âm thanh & Video chạy bằng Google Meet · Phòng {initialMeetRoomCode || roomId}
+                  </span>
+                </span>
+              )}
+
+              {(roleView === 'student' || roleView === 'parent') &&
+                (liveBroadcast.publicSharePolicy === 'public_watch' ||
+                  liveBroadcast.publicSharePolicy === 'public_affiliate') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSocialSharePayload({
+                        kind: 'achievement',
+                        title: `Đang phát trực tiếp Lớp Học 4 Bảng ZPD · ${studentResolvedBoard.topicVi}`,
+                        subtitle:
+                          liveBroadcast.publicSharePolicy === 'public_affiliate'
+                            ? 'Buổi giảng trực tuyến Toán Học Khai Sáng (Ẩn thông tin học sinh · Kèm ưu đãi giới thiệu)'
+                            : 'Buổi giảng trực tuyến công khai Toán Học Khai Sáng (Ẩn camera & tên học sinh)',
+                        highlightStat: 'Xem trực tiếp YouTube / Facebook / Zalo không cần cài app',
+                        studentOrAuthorName: currentDisplayName,
+                        gradeLabel: `${studentResolvedBoard.gradeLabel} · Livestream Công Khai`,
+                        shareUrl:
+                          liveBroadcast.youtubeLiveUrl ||
+                          liveBroadcast.publicWatchUrl ||
+                          (typeof window !== 'undefined'
+                            ? `${window.location.origin}/#zpd`
+                            : 'https://toankhaisang.app/#zpd'),
+                      })
+                    }
+                    className="h-8 px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {liveBroadcast.publicSharePolicy === 'public_affiliate'
+                        ? 'Chia sẻ Live của Thầy (+Mã giới thiệu)'
+                        : 'Chia sẻ buổi Live của Thầy'}
+                    </span>
+                  </button>
+                )}
 
               <button
                 type="button"
@@ -2432,10 +2497,33 @@ export function ZpdMultiBoardClassroom({
                 }}
                 onSendSignal={handleSendWebRtcSignal}
                 onMediaStatusChange={setMediaActive}
+                onOpenGoogleMeetAddon={
+                  onOpenGoogleMeetPreview
+                    ? () =>
+                        onOpenGoogleMeetPreview(
+                          roleView === 'teacher' ? 'sidepanel' : 'mainstage'
+                        )
+                    : undefined
+                }
+                onOpenLiveShare={() =>
+                  setSocialSharePayload({
+                    kind: 'achievement',
+                    title: `Đang phát trực tiếp Lớp Học 4 Bảng ZPD · ${studentResolvedBoard.topicVi}`,
+                    subtitle: 'Buổi giảng trực tuyến công khai Toán Học Khai Sáng (Ẩn mặt & tên học sinh)',
+                    highlightStat: 'Phát song song YouTube · Facebook · Zalo',
+                    studentOrAuthorName: currentDisplayName,
+                    gradeLabel: `${studentResolvedBoard.gradeLabel} · Livestream Công Khai`,
+                    shareUrl:
+                      liveBroadcast.youtubeLiveUrl ||
+                      liveBroadcast.publicWatchUrl ||
+                      'https://toankhaisang.app/#zpd',
+                  })
+                }
               />
             )}
 
-          {!(roleView === 'teacher' && !teacherLayout.showVideoStage) &&
+          {!embeddedInGoogleMeet &&
+            !(roleView === 'teacher' && !teacherLayout.showVideoStage) &&
             !(roleView === 'student' && studentFocusMode) &&
             !(roleView === 'principal' && !principalObservingClass) &&
             videoDisplayMode === 'pip' && (
@@ -2470,6 +2558,28 @@ export function ZpdMultiBoardClassroom({
                     }}
                     onSendSignal={handleSendWebRtcSignal}
                     onMediaStatusChange={setMediaActive}
+                    onOpenGoogleMeetAddon={
+                      onOpenGoogleMeetPreview
+                        ? () =>
+                            onOpenGoogleMeetPreview(
+                              roleView === 'teacher' ? 'sidepanel' : 'mainstage'
+                            )
+                        : undefined
+                    }
+                    onOpenLiveShare={() =>
+                      setSocialSharePayload({
+                        kind: 'achievement',
+                        title: `Đang phát trực tiếp Lớp Học 4 Bảng ZPD · ${studentResolvedBoard.topicVi}`,
+                        subtitle: 'Buổi giảng trực tuyến công khai Toán Học Khai Sáng (Ẩn mặt & tên học sinh)',
+                        highlightStat: 'Phát song song YouTube · Facebook · Zalo',
+                        studentOrAuthorName: currentDisplayName,
+                        gradeLabel: `${studentResolvedBoard.gradeLabel} · Livestream Công Khai`,
+                        shareUrl:
+                          liveBroadcast.youtubeLiveUrl ||
+                          liveBroadcast.publicWatchUrl ||
+                          'https://toankhaisang.app/#zpd',
+                      })
+                    }
                   />
                 </div>
               </DraggableFloatingSurface>

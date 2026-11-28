@@ -8,6 +8,20 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  buildCloudflareD1MigrationSql,
+  buildCloudflareMigrationInventory,
+  buildGoogleMeetAddonManifest,
+  buildWranglerToml,
+  createCloudflareR2PresignedPutUrl,
+  createCloudflareSfuSession,
+  createOrGetCloudflareStreamLiveInput,
+  generateCloudflareTurnCredentials,
+  getCloudflareEnvReadiness,
+  loadCloudflareRoutingConfig,
+  proxyCloudflareSfuTracks,
+  saveCloudflareRoutingConfig,
+} from './server/cloudflareBridge.ts';
 import { INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
@@ -9729,6 +9743,151 @@ app.post('/api/system/seed-all', (_req: Request, res: Response) => {
   });
 });
 
+// =============================================================================
+// SECTION 26: CLOUDFLARE EDGE FREE-TIER INFRASTRUCTURE & GOOGLE MEET ADD-ON API
+// =============================================================================
+app.get('/api/infra/cloudflare/status', (req: Request, res: Response) => {
+  const origin =
+    (process.env.APP_URL || '').trim() ||
+    `${req.protocol}://${req.get('host') || 'toankhaisang.app'}`;
+  res.json({
+    routing: loadCloudflareRoutingConfig(),
+    readiness: getCloudflareEnvReadiness(),
+    inventory: buildCloudflareMigrationInventory(),
+    googleMeetUrls: {
+      sidePanelUri: `${origin.replace(/\/+$/, '')}/?embed=google-meet&view=sidepanel`,
+      mainStageUrl: `${origin.replace(/\/+$/, '')}/?embed=google-meet&view=mainstage`,
+      manifestUrl: `${origin.replace(/\/+$/, '')}/api/integrations/google-meet/manifest.json`,
+    },
+  });
+});
+
+app.put('/api/infra/cloudflare/routing', (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const allowedTransport = new Set(['google_meet_addon', 'cloudflare_sfu', 'p2p_cloudflare_stun']);
+  const allowedStorage = new Set(['cloudflare_r2', 'local']);
+  const allowedDb = new Set(['cloudflare_d1', 'local_firestore']);
+  const allowedShare = new Set(['locked', 'public_watch', 'public_affiliate']);
+
+  const patch: Record<string, unknown> = {};
+  if (typeof body.videoTransportMode === 'string' && allowedTransport.has(body.videoTransportMode)) {
+    patch.videoTransportMode = body.videoTransportMode;
+  }
+  if (typeof body.mediaStorageTarget === 'string' && allowedStorage.has(body.mediaStorageTarget)) {
+    patch.mediaStorageTarget = body.mediaStorageTarget;
+  }
+  if (typeof body.dbSyncTarget === 'string' && allowedDb.has(body.dbSyncTarget)) {
+    patch.dbSyncTarget = body.dbSyncTarget;
+  }
+  if (typeof body.r2BucketName === 'string' && body.r2BucketName.trim()) {
+    patch.r2BucketName = cleanText(body.r2BucketName, 80);
+  }
+  if (typeof body.r2PublicBaseUrl === 'string' && body.r2PublicBaseUrl.trim()) {
+    patch.r2PublicBaseUrl = cleanText(body.r2PublicBaseUrl, 240);
+  }
+  if (typeof body.d1DatabaseName === 'string' && body.d1DatabaseName.trim()) {
+    patch.d1DatabaseName = cleanText(body.d1DatabaseName, 80);
+  }
+  if (typeof body.meetDefaultRoomUrl === 'string') {
+    patch.meetDefaultRoomUrl = cleanText(body.meetDefaultRoomUrl, 240);
+  }
+  if (typeof body.meetHideLocalCameraInMainStage === 'boolean') {
+    patch.meetHideLocalCameraInMainStage = body.meetHideLocalCameraInMainStage;
+  }
+  if (typeof body.livestreamDefaultHideStudents === 'boolean') {
+    patch.livestreamDefaultHideStudents = body.livestreamDefaultHideStudents;
+  }
+  if (typeof body.defaultPublicSharePolicy === 'string' && allowedShare.has(body.defaultPublicSharePolicy)) {
+    patch.defaultPublicSharePolicy = body.defaultPublicSharePolicy;
+  }
+  if (body.publicWatchUrls && typeof body.publicWatchUrls === 'object') {
+    patch.publicWatchUrls = {
+      cloudflareHlsUrl: cleanText(body.publicWatchUrls.cloudflareHlsUrl, 300),
+      youtubeLiveUrl: cleanText(body.publicWatchUrls.youtubeLiveUrl, 300),
+      facebookLiveUrl: cleanText(body.publicWatchUrls.facebookLiveUrl, 300),
+      zaloOaBroadcastUrl: cleanText(body.publicWatchUrls.zaloOaBroadcastUrl, 300),
+      customRtmpLabel: cleanText(body.publicWatchUrls.customRtmpLabel, 120),
+    };
+  }
+  if (Array.isArray(body.simulcastTargets)) {
+    patch.simulcastTargets = body.simulcastTargets.slice(0, 8).map((t: Record<string, unknown>, idx: number) => ({
+      id: cleanText(String(t.id || `sim-${idx}`), 40),
+      platform:
+        t.platform === 'youtube' ||
+        t.platform === 'facebook' ||
+        t.platform === 'zalo_hls' ||
+        t.platform === 'custom_rtmp'
+          ? t.platform
+          : 'custom_rtmp',
+      label: cleanText(String(t.label || 'Kênh phát'), 120),
+      enabled: Boolean(t.enabled),
+      publicUrl: cleanText(String(t.publicUrl || ''), 300),
+      hideStudentsOverlay: t.hideStudentsOverlay !== false,
+    }));
+  }
+
+  const saved = saveCloudflareRoutingConfig(patch);
+  res.json({ ok: true, routing: saved });
+});
+
+app.post('/api/cloudflare/turn/credentials', async (_req: Request, res: Response) => {
+  const result = await generateCloudflareTurnCredentials();
+  res.json(result);
+});
+
+app.post('/api/cloudflare/sfu/session', async (_req: Request, res: Response) => {
+  const result = await createCloudflareSfuSession();
+  res.status(result.ok ? 200 : result.configured ? 502 : 200).json(result);
+});
+
+app.post('/api/cloudflare/sfu/tracks', async (req: Request, res: Response) => {
+  const sessionId = cleanText(String(req.body?.sessionId || ''), 120);
+  if (!sessionId) {
+    res.status(400).json({ ok: false, error: 'Thiếu sessionId Cloudflare SFU.' });
+    return;
+  }
+  const result = await proxyCloudflareSfuTracks(sessionId, req.body?.payload || {});
+  res.status(result.status).json(result.data);
+});
+
+app.post('/api/cloudflare/stream/live-input', async (req: Request, res: Response) => {
+  const title = cleanText(String(req.body?.title || 'Lớp Học 4 Bảng ZPD · Toán Học Khai Sáng'), 140);
+  const result = await createOrGetCloudflareStreamLiveInput(title);
+  res.json(result);
+});
+
+app.post('/api/cloudflare/r2/presign', (req: Request, res: Response) => {
+  const objectKey = cleanText(String(req.body?.objectKey || `uploads/tks-${Date.now()}.bin`), 240);
+  const contentType = cleanText(String(req.body?.contentType || 'application/octet-stream'), 120);
+  const result = createCloudflareR2PresignedPutUrl({ objectKey, contentType });
+  res.json(result);
+});
+
+app.get('/api/cloudflare/migration/inventory', (_req: Request, res: Response) => {
+  res.json(buildCloudflareMigrationInventory());
+});
+
+app.get('/api/cloudflare/migration/d1-sql', (_req: Request, res: Response) => {
+  const sql = buildCloudflareD1MigrationSql();
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="tks-d1-migration.sql"');
+  res.send(sql);
+});
+
+app.get('/api/cloudflare/migration/wrangler-toml', (_req: Request, res: Response) => {
+  const toml = buildWranglerToml();
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="wrangler.toml"');
+  res.send(toml);
+});
+
+app.get('/api/integrations/google-meet/manifest.json', (req: Request, res: Response) => {
+  const origin =
+    (process.env.APP_URL || '').trim() ||
+    `${req.protocol}://${req.get('host') || 'toankhaisang.app'}`;
+  res.json(buildGoogleMeetAddonManifest(origin));
+});
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -10029,6 +10188,38 @@ async function startServer() {
             p.pinnedBoardScope === 'bridge'
           ) {
             nextBroadcast.pinnedBoardScope = p.pinnedBoardScope;
+          }
+          if (
+            p.transportMode === 'google_meet_addon' ||
+            p.transportMode === 'cloudflare_sfu' ||
+            p.transportMode === 'p2p_cloudflare_stun'
+          ) {
+            nextBroadcast.transportMode = p.transportMode;
+          }
+          if (
+            p.publicSharePolicy === 'locked' ||
+            p.publicSharePolicy === 'public_watch' ||
+            p.publicSharePolicy === 'public_affiliate'
+          ) {
+            nextBroadcast.publicSharePolicy = p.publicSharePolicy;
+          }
+          if (typeof p.hideStudentsInLivestream === 'boolean') {
+            nextBroadcast.hideStudentsInLivestream = p.hideStudentsInLivestream;
+          }
+          if (typeof p.livestreamActive === 'boolean') {
+            nextBroadcast.livestreamActive = p.livestreamActive;
+          }
+          if (typeof p.publicWatchUrl === 'string') {
+            nextBroadcast.publicWatchUrl = cleanText(p.publicWatchUrl, 300);
+          }
+          if (typeof p.youtubeLiveUrl === 'string') {
+            nextBroadcast.youtubeLiveUrl = cleanText(p.youtubeLiveUrl, 300);
+          }
+          if (typeof p.facebookLiveUrl === 'string') {
+            nextBroadcast.facebookLiveUrl = cleanText(p.facebookLiveUrl, 300);
+          }
+          if (typeof p.meetRoomUrl === 'string') {
+            nextBroadcast.meetRoomUrl = cleanText(p.meetRoomUrl, 300);
           }
           room.state.liveBroadcast = nextBroadcast;
           room.state.version += 1;

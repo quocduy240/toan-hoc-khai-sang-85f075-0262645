@@ -47,6 +47,7 @@ import { TuitionEstimator } from './components/TuitionEstimator';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
 import { OperationsPortal } from './components/OperationsPortal';
 import { BackendCmsPortal, type BackendTab } from './components/BackendCmsPortal';
+import { GoogleMeetAddonShell } from './components/GoogleMeetAddonShell';
 import { ZpdMultiBoardClassroom } from './components/ZpdMultiBoardClassroom';
 import { ClassScheduleHub } from './components/ClassScheduleHub';
 import { ResourceLibraryHub } from './components/ResourceLibraryHub';
@@ -100,7 +101,19 @@ function getInitialLibraryItemIdFromHash(): string | null {
   return params.get('item');
 }
 
+function getInitialGoogleMeetEmbedFromUrl(): 'sidepanel' | 'mainstage' | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('embed') === 'google-meet') {
+    return params.get('view') === 'mainstage' ? 'mainstage' : 'sidepanel';
+  }
+  return null;
+}
+
 export default function App() {
+  const [googleMeetEmbedView, setGoogleMeetEmbedView] = useState<'sidepanel' | 'mainstage' | null>(
+    getInitialGoogleMeetEmbedFromUrl
+  );
   const [activeView, setActiveView] = useState<ActiveView>(getInitialViewFromHash);
   const [lang, setLang] = useState<Lang>('vi');
   const [cms, setCms] = useState<CmsData>(FALLBACK_CMS);
@@ -475,6 +488,24 @@ export default function App() {
     />
   );
 
+  if (googleMeetEmbedView) {
+    return (
+      <ErrorBoundary>
+        <GoogleMeetAddonShell
+          initialView={googleMeetEmbedView}
+          initialRoomId={zpdLaunchRoomId}
+          initialRole={zpdLaunchRole}
+          onExitEmbed={() => {
+            setGoogleMeetEmbedView(null);
+            if (typeof window !== 'undefined' && window.location.search.includes('embed=google-meet')) {
+              window.history.replaceState(null, '', window.location.pathname + (window.location.hash || ''));
+            }
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   if (activeView === 'operations') {
     return (
       <ErrorBoundary>
@@ -504,6 +535,7 @@ export default function App() {
           onOpenOperationsPortal={() => navigateView('operations')}
           onOpenLibrary={() => navigateView('library')}
           onOpenRecordingsArchive={() => navigateView('recordings')}
+          onOpenGoogleMeetPreview={(v) => setGoogleMeetEmbedView(v)}
           initialTab={backendInitialTab}
         />
         {quickJoinModalEl}
@@ -655,6 +687,7 @@ export default function App() {
           onOpenScheduleHub={() => navigateView('schedule')}
           onOpenLibrary={() => navigateView('library')}
           onOpenRecordingsArchive={() => navigateView('recordings')}
+          onOpenGoogleMeetPreview={(v) => setGoogleMeetEmbedView(v)}
         />
         {quickJoinModalEl}
       </ErrorBoundary>

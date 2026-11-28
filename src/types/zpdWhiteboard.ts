@@ -109,6 +109,9 @@ export type TeacherAudioTargetScope =
   | 'bridge'
   | 'private';
 
+export type LiveTransportMode = 'google_meet_addon' | 'cloudflare_sfu' | 'p2p_cloudflare_stun';
+export type LivePublicSharePolicy = 'locked' | 'public_watch' | 'public_affiliate';
+
 export interface TeacherLiveBroadcastState {
   audioScope: TeacherAudioTargetScope;
   privateStudentId: string | null;
@@ -117,6 +120,14 @@ export interface TeacherLiveBroadcastState {
   screenSharing: boolean;
   pinnedQuestionId: string | null;
   pinnedBoardScope: 'private' | 'class' | 'bridge' | null;
+  transportMode?: LiveTransportMode;
+  publicSharePolicy?: LivePublicSharePolicy;
+  hideStudentsInLivestream?: boolean;
+  livestreamActive?: boolean;
+  publicWatchUrl?: string;
+  youtubeLiveUrl?: string;
+  facebookLiveUrl?: string;
+  meetRoomUrl?: string;
 }
 
 export interface PeerQuestionHint {
@@ -467,6 +478,14 @@ export const DEFAULT_LIVE_BROADCAST: TeacherLiveBroadcastState = {
   screenSharing: false,
   pinnedQuestionId: null,
   pinnedBoardScope: null,
+  transportMode: 'google_meet_addon',
+  publicSharePolicy: 'locked',
+  hideStudentsInLivestream: true,
+  livestreamActive: false,
+  publicWatchUrl: 'https://toankhaisang.app/#zpd?watch=live',
+  youtubeLiveUrl: 'https://www.youtube.com/@ToanHocKhaiSang/live',
+  facebookLiveUrl: 'https://www.facebook.com/toanhockhaisang/live',
+  meetRoomUrl: 'https://meet.google.com/new',
 };
 
 export const INITIAL_CLASS_REQUESTS: ClassEnrollmentRequest[] = [

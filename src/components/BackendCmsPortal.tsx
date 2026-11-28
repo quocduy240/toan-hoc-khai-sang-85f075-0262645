@@ -43,6 +43,7 @@ import {
   Menu,
   Globe,
   ArrowUpRight,
+  Cloud,
 } from 'lucide-react';
 import { AdminAcademyManager } from './AdminAcademyManager';
 import { AdminPlatformGovernancePanel } from './AdminPlatformGovernancePanel';
@@ -52,6 +53,7 @@ import { ErpPosTerminalPanel } from './ErpPosTerminalPanel';
 import { ErpAccountingTaxPanel } from './ErpAccountingTaxPanel';
 import { ErpMarketingAffiliatePanel } from './ErpMarketingAffiliatePanel';
 import { ErpTeacherProSuitePanel } from './ErpTeacherProSuitePanel';
+import { CloudflareEdgeAndMeetPanel } from './CloudflareEdgeAndMeetPanel';
 import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
 import { SuperAdminUpgradeInbox } from './SuperAdminUpgradeInbox';
 import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
@@ -93,6 +95,7 @@ interface BackendCmsPortalProps {
   onOpenOperationsPortal: () => void;
   onOpenLibrary?: () => void;
   onOpenRecordingsArchive?: () => void;
+  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage') => void;
   initialTab?: BackendTab;
 }
 
@@ -114,6 +117,7 @@ export type BackendTab =
   | 'pos_ai_commerce'
   | 'youtube_archive'
   | 'governance'
+  | 'cloudflare_edge'
   | 'backend_handbook'
   | 'upgrade_inbox';
 
@@ -126,6 +130,7 @@ export function BackendCmsPortal({
   onOpenOperationsPortal,
   onOpenLibrary,
   onOpenRecordingsArchive,
+  onOpenGoogleMeetPreview,
   initialTab,
 }: BackendCmsPortalProps) {
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
@@ -777,6 +782,7 @@ export function BackendCmsPortal({
 
   const SYSTEM_SUB_TABS: Array<{ id: BackendTab; label: string; icon: typeof Layers }> = [
     { id: 'governance', label: 'Phân quyền & Mockdata FE+BE', icon: UserCog },
+    { id: 'cloudflare_edge', label: 'Cloudflare Edge & Google Meet', icon: Cloud },
     { id: 'upgrade_inbox', label: 'Hộp thư Đề xuất AI (.md)', icon: Inbox },
     { id: 'backend_handbook', label: 'Cẩm nang Quản trị 4 Cấp', icon: BookMarked },
   ];
@@ -879,9 +885,9 @@ export function BackendCmsPortal({
         },
         {
           id: 'governance',
-          matchTabs: ['governance', 'upgrade_inbox', 'backend_handbook'],
-          label: 'Trung tâm Hệ thống & AI .md',
-          shortDesc: 'Phân quyền, Mockdata, Cẩm nang',
+          matchTabs: ['governance', 'cloudflare_edge', 'upgrade_inbox', 'backend_handbook'],
+          label: 'Trung tâm Hệ thống & Cloudflare',
+          shortDesc: 'Phân quyền, Cloudflare R2/D1, Meet',
           icon: UserCog,
         },
       ],
@@ -2387,6 +2393,10 @@ export function BackendCmsPortal({
           {activeTab === 'platform_controls' && <AdminPlatformGovernancePanel />}
 
           {activeTab === 'pos_ai_commerce' && <AdminCommerceAndAiAgentPanel />}
+
+          {activeTab === 'cloudflare_edge' && (
+            <CloudflareEdgeAndMeetPanel onOpenGoogleMeetPreview={onOpenGoogleMeetPreview} />
+          )}
 
           {activeTab === 'backend_handbook' && (
             <InteractiveZpdHandbook

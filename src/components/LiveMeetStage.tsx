@@ -20,6 +20,10 @@ import {
   CheckCircle2,
   Clock,
   VolumeX,
+  Cloud,
+  Share2,
+  MonitorPlay,
+  Wifi,
 } from 'lucide-react';
 import type { ZpdClassroomStudent } from '../data/zpdClassroomData';
 import {
@@ -50,10 +54,15 @@ interface LiveMeetStageProps {
   onMicCommand?: (event: ClientWsEvent) => void;
   onSendSignal: (payload: WebRtcSignalPayload) => void;
   onMediaStatusChange: (active: boolean) => void;
+  onOpenLiveShare?: () => void;
+  onOpenGoogleMeetAddon?: () => void;
 }
 
-const ICE_CONFIG: RTCConfiguration = {
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+const DEFAULT_ICE_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.l.google.com:19302' },
+  ],
 };
 
 const SCOPE_LABELS: Record<TeacherAudioTargetScope, string> = {
@@ -110,12 +119,15 @@ export function LiveMeetStage({
   onMicCommand,
   onSendSignal,
   onMediaStatusChange,
+  onOpenLiveShare,
+  onOpenGoogleMeetAddon,
 }: LiveMeetStageProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const prevEmergencyIdRef = useRef<string | null>(null);
+  const iceConfigRef = useRef<RTCConfiguration>(DEFAULT_ICE_CONFIG);
 
   const [camOn, setCamOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
@@ -123,9 +135,45 @@ export function LiveMeetStage({
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [emergencyReasonDraft, setEmergencyReasonDraft] = useState('');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [iceProviderLabel, setIceProviderLabel] = useState<string>('Cloudflare Edge STUN');
+  const [preflightRttMs, setPreflightRttMs] = useState<number | null>(null);
+  const [checkingPreflight, setCheckingPreflight] = useState<boolean>(false);
   const [remoteStreams, setRemoteStreams] = useState<
     Array<{ peerId: string; name: string; role: ClassroomRole; stream: MediaStream }>
   >([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/cloudflare/turn/credentials', { method: 'POST' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (!active || !json || !Array.isArray(json.iceServers) || json.iceServers.length === 0) return;
+        iceConfigRef.current = { iceServers: json.iceServers };
+        setIceProviderLabel(
+          json.provider === 'cloudflare_turn'
+            ? 'Cloudflare TURN + SFU Ready (1TB Free)'
+            : 'Cloudflare Edge STUN (Miễn phí)'
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const runPreflightCheck = useCallback(async () => {
+    setCheckingPreflight(true);
+    const t0 = performance.now();
+    try {
+      await fetch('/api/cloudflare/turn/credentials', { method: 'POST' });
+      const rtt = Math.max(1, Math.round(performance.now() - t0));
+      setPreflightRttMs(rtt);
+    } catch {
+      setPreflightRttMs(-1);
+    } finally {
+      setCheckingPreflight(false);
+    }
+  }, []);
 
   const isParentObserver = roleView === 'parent';
   const isTeacher = roleView === 'teacher';
@@ -229,7 +277,7 @@ export function LiveMeetStage({
       let pc = peerConnectionsRef.current.get(targetPeerId);
       if (pc) return pc;
 
-      pc = new RTCPeerConnection(ICE_CONFIG);
+      pc = new RTCPeerConnection(iceConfigRef.current);
       peerConnectionsRef.current.set(targetPeerId, pc);
 
       const activeStream = screenStreamRef.current || localStreamRef.current;
@@ -555,6 +603,112 @@ export function LiveMeetStage({
             )}
           </div>
         )}
+      </div>
+
+      {/* CLOUDFLARE EDGE + GOOGLE MEET TRANSPORT & REAL-TIME LIVE-SHARE GOVERNANCE */}
+      <div className="px-4 py-2 bg-[#0A203C] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1 font-mono text-sky-200">
+            <Cloud className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+            <span>{iceProviderLabel}</span>
+          </span>
+          {preflightRttMs !== null && (
+            <span
+              className={`font-mono font-bold tabular-nums ${
+                preflightRttMs > 0 && preflightRttMs < 120
+                  ? 'text-emerald-300'
+                  : 'text-amber-300'
+              }`}
+            >
+              {preflightRttMs > 0 ? `Ping ${preflightRttMs}ms · Ổn định` : 'Kiểm tra lại mạng'}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={checkingPreflight}
+            onClick={() => void runPreflightCheck()}
+            className="h-6 px-2 rounded bg-white/10 hover:bg-white/20 text-white/90 font-semibold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Wifi className="w-3 h-3" aria-hidden="true" />
+            <span>{checkingPreflight ? 'Đang đo...' : 'Đo mạng trước khi Live'}</span>
+          </button>
+          {onOpenGoogleMeetAddon && (
+            <button
+              type="button"
+              onClick={onOpenGoogleMeetAddon}
+              className="h-6 px-2 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <MonitorPlay className="w-3 h-3" aria-hidden="true" />
+              <span>Nhúng 4 Bảng vào Google Meet (0đ)</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {isTeacher ? (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateBroadcast({
+                    livestreamActive: !liveBroadcast.livestreamActive,
+                    hideStudentsInLivestream: liveBroadcast.hideStudentsInLivestream ?? true,
+                  })
+                }
+                className={`h-6 px-2.5 rounded font-bold inline-flex items-center gap-1 cursor-pointer ${
+                  liveBroadcast.livestreamActive
+                    ? 'bg-[#C8102E] text-white'
+                    : 'bg-white/10 hover:bg-white/20 text-white'
+                }`}
+              >
+                <Radio className="w-3 h-3" aria-hidden="true" />
+                <span>
+                  {liveBroadcast.livestreamActive
+                    ? 'Đang Live Đa Nền Tảng (YT/FB/Zalo)'
+                    : 'Bật Livestream Đa Nền Tảng'}
+                </span>
+              </button>
+
+              <select
+                aria-label="Quyền Học sinh và Phụ huynh chia sẻ buổi Live"
+                value={liveBroadcast.publicSharePolicy || 'locked'}
+                onChange={(e) =>
+                  onUpdateBroadcast({
+                    publicSharePolicy: e.target.value as 'locked' | 'public_watch' | 'public_affiliate',
+                  })
+                }
+                className="h-6 px-2 rounded bg-white/10 border border-white/20 text-white text-[11px] font-semibold focus:outline-none cursor-pointer"
+              >
+                <option value="locked" className="text-[#0F2D52]">
+                  Chia sẻ Live: Khóa (Nội bộ)
+                </option>
+                <option value="public_watch" className="text-[#0F2D52]">
+                  Cho HS/PH chia sẻ Live (Ẩn HS)
+                </option>
+                <option value="public_affiliate" className="text-[#0F2D52]">
+                  Cho chia sẻ + Mã giới thiệu
+                </option>
+              </select>
+            </>
+          ) : (
+            (liveBroadcast.publicSharePolicy === 'public_watch' ||
+              liveBroadcast.publicSharePolicy === 'public_affiliate') &&
+            onOpenLiveShare && (
+              <button
+                type="button"
+                onClick={onOpenLiveShare}
+                className="h-7 px-3 rounded-md bg-[#C8102E] hover:bg-[#A30D25] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {liveBroadcast.publicSharePolicy === 'public_affiliate'
+                    ? 'Chia sẻ Live của Thầy (Kèm mã giới thiệu)'
+                    : 'Chia sẻ buổi Live của Thầy (Zalo · FB)'}
+                </span>
+              </button>
+            )
+          )}
+        </div>
       </div>
 
       {/* ACTIVE EMERGENCY PRIORITY MIC BANNER (VISIBLE TO ENTIRE CLASSROOM) */}

@@ -551,6 +551,170 @@ export const FRONTEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
     ],
     quickAction: { label: 'Trải nghiệm ngay trong Lớp #zpd', actionId: 'open_zpd' },
   },
+  {
+    id: 'fe-teacher-meet-cloudflare-live',
+    surface: 'frontend',
+    contextKey: 'zpd',
+    roleTier: 'teacher',
+    roleLabel: 'Giáo viên đứng lớp · 1 Thầy – 20 Trò',
+    numberLabel: '08',
+    title: 'Hướng Dẫn Chi Tiết Cho Thầy Cô: Dạy 20 Trò Trên Google Meet 4 Bảng, Cloudflare & Livestream Đa Nền Tảng',
+    subtitle:
+      'Quy trình từng bước nhúng nguyên Lớp học 4 Bảng ZPD vào Google Meet (0đ phí video), đo mạng trước khi lên sóng, bật Livestream YouTube/Facebook/Zalo không rung lắc và kiểm soát quyền chia sẻ thời gian thực.',
+    readTimeLabel: '5 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Khởi động lớp 1 Thầy – 20 Trò mượt mà trong 60 giây',
+        durationLabel: '60 giây',
+        steps: [
+          'Cách 1 — Nhúng 4 Bảng vào Google Meet (Khuyên dùng, 0đ phí Video cho 20 học sinh): Tại lớp học #zpd, nhấn nút "Nhúng Google Meet (0đ)" hoặc mở tiện ích Toán Học Khai Sáng ở thanh bên (Side Panel) trong phòng Google Meet → kiểm tra Mã phòng đồng bộ 4 bảng → nhấn "Mở Lớp 4 Bảng lên Màn hình Chính Google Meet". Toàn bộ 20 học sinh sẽ thấy ngay 4 bảng toán tương tác giữa màn hình Meet trong khi Google Meet gánh 100% camera, micro và khử ồn.',
+          'Cách 2 — Chạy trực tiếp trên web bằng Cloudflare Edge SFU/TURN: Mở khung "Video PiP kéo thả" (kéo tự do tới góc trống để không che bảng toán) → nhấn nút "Đo mạng trước khi Live" để xác nhận độ trễ Ping ổn định (< 120ms) trước khi bật Camera/Micro.',
+          'Thu gọn mọi yếu tố gây rối: Thanh công cụ tầng 3 (An ninh IP, Tương tác) mặc định thu gọn thành 1 dòng mỏng; Thầy có thể bấm Thu gọn / Phóng to từng khối (Đề bài, Biểu đồ, Bảng vẽ) hoặc bật Chế độ Tập trung (Zen Focus) để tối ưu diện tích giảng bài.',
+          'Bật Livestream & Quyền chia sẻ cho Học sinh/Phụ huynh: Trong khung Video, nhấn "Bật Livestream Đa Nền Tảng" rồi chọn 1 trong 3 mức quyền chia sẻ: (1) Khóa nội bộ · (2) Cho HS/PH chia sẻ Live công khai (tự ẩn mặt & tên học sinh) · (3) Cho chia sẻ kèm Mã giới thiệu Phụ huynh.',
+        ],
+        keyTerms: [
+          'Nhúng Lớp 4 Bảng vào Google Meet Main Stage (0đ Video)',
+          'Cloudflare Edge STUN/TURN (1.000 GB/tháng miễn phí)',
+          'Đo mạng Pre-Flight trước khi lên sóng',
+          'Công tắc 3 mức Quyền chia sẻ Live cho HS & Phụ huynh',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Vì sao Livestream đa nền tảng không bị giật lag hay lộ học sinh',
+        whyItWorks:
+          'Nếu máy tính cá nhân của Thầy vừa dạy 20 em vừa tự đẩy 3 luồng video lên YouTube, Facebook và Zalo cùng lúc, đường truyền upload sẽ nghẽn và video bị rung giật ngay. Kiến trúc Cloudflare Stream Simulcast kết hợp Google Meet Add-on tách hoàn toàn gánh nặng truyền tải ra khỏi máy Thầy.',
+        multidimensionalInsights: [
+          '1 luồng lên — Đa nền tảng xuống (Simulcast trên Cloud): Máy Thầy chỉ cần gửi duy nhất 1 luồng ổn định (qua Cloudflare Stream hoặc OBS → Cloudflare) để máy chủ biên Cloudflare tự nhân bản song song sang YouTube Live (RTMPS), Facebook Fanpage (RTMPS) và luồng LL-HLS tốc độ cao gắn vào thông báo Zalo OA.',
+          'Nguyên tắc Bảo vệ Quyền riêng tư Trẻ em tự động: Khung hình xuất ra Livestream công khai luôn ưu tiên Bảng Toán ZPD + Camera & Giọng giảng của Thầy, tuyệt đối ẩn camera, họ tên đầy đủ và điểm số cá nhân của 20 học sinh.',
+          'Tách biệt luồng Bảng Toán và Camera: Khi giảng công thức phức tạp, giữ độ phân giải bảng sắc nét (1080p, tốc độ khung vừa phải) kết hợp phóng to từng khối 115%–130% giúp người xem Livestream trên điện thoại vẫn đọc rõ từng dấu căn và phân số.',
+        ],
+        keyTerms: [
+          'Simulcast đa nền tảng trên Cloud (1 luồng ra nhiều kênh)',
+          'Tự động ẩn thông tin & khuôn mặt học sinh khi Live',
+          'Zalo OA Broadcast + Đường link xem LL-HLS',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Checklist chống rung lắc chuẩn phòng thu & Kiểm soát tình huống thực chiến',
+        advancedScenarios: [
+          'Kịch bản dạy kết hợp công khai & nội bộ: 30 phút đầu Thầy giảng lý thuyết tổng quan và mở chế độ "Cho HS/PH chia sẻ Live + Mã giới thiệu" để lan tỏa buổi học. Khi chuyển sang 60 phút sau chữa bài kiểm tra nội bộ, Thầy chỉ cần gạt công tắc về "Khóa (Nội bộ)" — nút chia sẻ lập tức biến mất trên màn hình toàn bộ Học sinh & Phụ huynh theo thời gian thực.',
+          'Đảm bảo chất lượng video không rung lắc: Cắm dây mạng LAN trực tiếp (hạn chế Wi-Fi), đặt webcam/camera trên giá đỡ rời khỏi bàn viết bảng để nét bút không làm rung ống kính, bật chống nháy 50Hz theo điện lưới Việt Nam và chuẩn bị 1 bộ phát 4G/5G dự phòng.',
+          'Lưu trữ 0đ băng thông sau buổi dạy: Đồng bộ bài giảng, đề thi và video xem lại sang Cloudflare R2 (10 GB miễn phí, 0đ phí tải xuống) & YouTube Studio để học sinh ôn tập không giới hạn.',
+        ],
+        proTips: [
+          'Luôn chạy nút "Đo mạng trước khi Live" 5 phút trước giờ học; nếu Ping vượt 120ms, chuyển ngay sang chế độ Nhúng Google Meet hoặc hạ luồng video xuống 720p@30fps CBR để giữ âm thanh tiếng giảng trong trẻo tuyệt đối.',
+          'Kéo khung Video PiP sang góc trống phía trên bên phải hoặc bấm Thu gọn khi cần viết trọn 4 bảng cùng lúc.',
+        ],
+        keyTerms: [
+          'Checklist chống rung lắc 50Hz & Dây mạng LAN',
+          'Thu hồi quyền chia sẻ Live trong 1 chạm',
+          'Lưu trữ bài giảng 0đ băng thông trên Cloudflare R2',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'fe-parent-companion-live-share',
+        targetSurface: 'frontend',
+        label: 'Hướng dẫn Phụ huynh Dự giờ An tâm 10 giây & Chia sẻ Live',
+        connectionReason: 'Thầy cô nắm rõ góc nhìn của Phụ huynh khi nhận quyền chia sẻ buổi Live và đọc thẻ Tóm tắt 10 giây.',
+      },
+      {
+        targetChapterId: 'be-cloudflare-google-meet-infra',
+        targetSurface: 'backend',
+        label: 'Cấu hình Hạ tầng Cloudflare Free Tier & Google Meet Add-on',
+        connectionReason: 'Xem cách Admin/SuperAdmin chuyển dữ liệu D1/R2 và tải Manifest nhúng Google Meet.',
+      },
+    ],
+    masteryChecklist: [
+      'Thử bấm nút "Nhúng Google Meet (0đ)" để xem trước giao diện Side Panel và Main Stage 4 Bảng',
+      'Thử bấm "Đo mạng trước khi Live" trong khung Video PiP kéo thả',
+      'Thử chuyển đổi 3 nấc Quyền chia sẻ buổi Live (Khóa · Công khai · Kèm mã giới thiệu)',
+    ],
+    quickAction: { label: 'Mở Lớp học 4 Bảng #zpd', actionId: 'open_zpd' },
+  },
+  {
+    id: 'fe-parent-companion-live-share',
+    surface: 'frontend',
+    contextKey: 'parent_observer',
+    roleTier: 'parent',
+    roleLabel: 'Phụ huynh · Cha & Mẹ đồng hành',
+    numberLabel: '09',
+    title: 'Hướng Dẫn Chi Tiết Cho Phụ Huynh: Dự Giờ An Tâm 10 Giây, Dùng Mượt Trên Điện Thoại & Chia Sẻ Buổi Live An Toàn',
+    subtitle:
+      'Cách nắm trọn tình hình học của con chỉ trong 10 giây, dùng giao diện điện thoại gọn gàng không che chữ, chia sẻ buổi học hay của Thầy lên Zalo/Facebook mà vẫn bảo vệ tuyệt đối quyền riêng tư của con.',
+    readTimeLabel: '4 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Xem con học & Chia sẻ buổi Live trên điện thoại trong 10 giây',
+        durationLabel: '10 giây',
+        steps: [
+          'Vào dự giờ không làm phiền con: Bấm "Vào lớp nhanh" bằng Gmail đã đăng ký với trung tâm (hệ thống tự động cấp tối đa 2 suất dự thính đồng thời cho cả Bố và Mẹ dù đang ở 2 nơi khác nhau; Micro và Camera của Phụ huynh luôn khóa im lặng để giữ không gian tập trung cho lớp).',
+          'Đọc thẻ "Tóm Tắt An Tâm 10 Giây" ngay đầu trang: Chỉ 1 ánh nhìn nắm rõ 3 ý cốt lõi — (1) Con đang học chủ đề gì & đang tập trung hay đang được Thầy kèm sát, (2) Trạng thái nhận Học bạ 3 tầng qua Zalo/Email, (3) Trạng thái dự giờ & video bài giảng.',
+          'Thao tác mượt trên Smartphone: Khi mở Hộp công cụ, Hỗ trợ Zalo hoặc Cẩm nang trên điện thoại, khung cửa sổ tự trượt gọn từ đáy màn hình (Bottom Sheet) vừa vặn chiều ngang, không bị tràn mép hay che khuất bảng toán của con.',
+          'Chia sẻ buổi Live của Thầy lên Zalo/Facebook khi được phép: Ngay khi Thầy mở quyền chia sẻ, nút đỏ "Chia sẻ buổi Live của Thầy" sẽ sáng lên trên thanh công cụ — bấm 1 chạm để gửi cho bạn bè, nhóm phụ huynh kèm ảnh bìa đẹp mắt.',
+        ],
+        keyTerms: [
+          'Thẻ Tóm Tắt An Tâm 10 Giây cho Phụ huynh',
+          'Giao diện điện thoại Bottom Sheet không tràn viền',
+          '2 suất dự giờ đồng thời cho Bố và Mẹ',
+          'Chia sẻ buổi Live của Thầy 1 chạm lên Zalo & Facebook',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — An tâm tuyệt đối về Bảo mật Trẻ em & Quyền lợi Gia đình',
+        whyItWorks:
+          'Phụ huynh thường có 2 nỗi lo lớn khi chia sẻ buổi học của con lên mạng xã hội: sợ người lạ bấm vào làm loạn phòng học và sợ lộ hình ảnh, điểm số riêng tư của con. Hệ thống giải quyết triệt để cả 2 nỗi lo này ở cấp độ kiến trúc.',
+        multidimensionalInsights: [
+          'An toàn tuyệt đối khi chia sẻ Live: Đường link được tạo khi Phụ huynh bấm "Chia sẻ buổi Live của Thầy" KHÔNG BAO GIỜ là link vào phòng học nội bộ của 20 học sinh — đó luôn là đường link Kênh phát công khai (YouTube Live / Facebook Live / Trang chỉ xem) đã ẩn hoàn toàn mặt, họ tên đầy đủ và điểm số của các con.',
+          'Tự động ghi nhận Mã Giới Thiệu Tri Ân: Khi Thầy bật chế độ "Chia sẻ + Mã giới thiệu", đường link Phụ huynh chia sẻ lên Zalo/Facebook sẽ tự đính kèm mã giới thiệu gia đình; nếu bạn bè đăng ký đánh giá ZPD hoặc mua khóa học/máy tính, hệ thống tự tích lũy ưu đãi học phí và hoa hồng tri ân cho gia đình.',
+          'Nghệ thuật đồng hành theo ZPD: Khi thấy trạng thái con chuyển sang "Đang được Thầy hỗ trợ trực tiếp", cha mẹ hãy yên tâm đó là khoảnh khắc quý giá nhất trong Vùng Phát Triển Gần — tránh nhắc bài hộ ở bên cạnh mà hãy gửi lời khen động viên qua khung bình luận dự giờ.',
+        ],
+        keyTerms: [
+          'Link xem công khai tách biệt hoàn toàn với phòng học nội bộ',
+          'Chế độ ẩn mặt & ẩn điểm số chi tiết khi chia sẻ',
+          'Mã giới thiệu Phụ huynh tích lũy ưu đãi học phí',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Khai thác Học bạ 3 định dạng, Kho Video R2/YouTube & Cửa hàng ưu đãi',
+        advancedScenarios: [
+          'Khai báo hoặc cập nhật số Zalo & Email trong góc Phụ huynh để tự động nhận Báo cáo buổi học 3 định dạng (Tóm tắt kèm Video YouTube chính thống · Kiến thức KaTeX · Sơ đồ tư duy Mindmap PNG lưu thẳng về điện thoại cho con ôn trước kỳ thi).',
+          'Khi con học giỏi đạt thành tích tốt, Phụ huynh mở Cửa hàng Toán Học Khai Sáng ngay trong ứng dụng để đặt mua máy tính cầm tay chuẩn Bộ GD&ĐT chính hãng (hưởng ưu đãi giảm 12% cho Học sinh học tốt hoặc 15% khi rủ 3 phụ huynh mua chung, giao tận nhà).',
+          'Nếu cần hỗ trợ kỹ thuật vào lớp hoặc đổi lịch học, bấm biểu tượng Công cụ nổi góc màn hình (có thể kéo di chuyển tới vị trí thuận tay) để nhắn trực tiếp Zalo/Chat với Giáo vụ.',
+        ],
+        proTips: [
+          'Khi chia sẻ Thẻ Vinh Danh hoặc Báo cáo buổi học lên Facebook/Zalo/TikTok, hãy bật sẵn công tắc "Bảo vệ quyền riêng tư" để tự động che họ đầy đủ và điểm số chi tiết của con.',
+          'Nếu nút "Chia sẻ buổi Live của Thầy" không hiển thị, nghĩa là buổi học đang ở phần chữa bài nội bộ riêng tư và Thầy đang tạm khóa chia sẻ để bảo vệ lớp.',
+        ],
+        keyTerms: [
+          'Học bạ 3 định dạng gửi Zalo & Email tự động',
+          'Ưu đãi mua Máy tính GD&ĐT chính hãng cho học sinh học tốt',
+          'Nút Công cụ nổi kéo thả thuận tay trái/phải',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'fe-security-parent',
+        targetSurface: 'frontend',
+        label: 'Bảo mật 1 thiết bị học sinh & 2 suất Cha–Mẹ',
+        connectionReason: 'Xem chi tiết cách dùng Gmail dự giờ đồng thời cho cả Bố và Mẹ ở 2 địa điểm khác nhau.',
+      },
+      {
+        targetChapterId: 'fe-viral-sharing',
+        targetSurface: 'frontend',
+        label: 'Thẻ Vinh Danh Cuối Tuần & Đóng gói 4 nền tảng MXH',
+        connectionReason: 'Cách tải ảnh PNG đẹp cho Facebook, Zalo, TikTok, Instagram kèm nút bảo vệ quyền riêng tư.',
+      },
+    ],
+    masteryChecklist: [
+      'Đọc thử thẻ "Tóm Tắt An Tâm 10 Giây" ở chế độ Phụ huynh trong lớp học #zpd',
+      'Kiểm tra và lưu số Zalo / Email nhận Học bạ 3 định dạng sau mỗi buổi học',
+      'Hiểu rõ link chia sẻ buổi Live luôn là link công khai ẩn mặt học sinh, an toàn tuyệt đối',
+    ],
+    quickAction: { label: 'Vào góc Phụ huynh Lớp #zpd', actionId: 'open_zpd' },
+  },
 ];
 
 export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
@@ -855,6 +1019,86 @@ export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
       'Biết cách gửi góp ý cải tiến và xem trạng thái phản hồi từ SuperAdmin',
     ],
     quickAction: { label: 'Mở Lịch học & Nhắc trước 10 phút', actionId: 'open_schedule' },
+  },
+  {
+    id: 'be-cloudflare-google-meet-infra',
+    surface: 'backend',
+    contextKey: 'cloudflare_edge',
+    roleTier: 'superadmin',
+    roleLabel: 'Phân cấp 1 · SuperAdmin & Hạ tầng',
+    numberLabel: 'B5',
+    title: 'Hạ Tầng Tiết Kiệm Tối Đa: Cloudflare Free Tier (SFU 1TB · R2 · D1 · Stream) & Google Meet 4 Bảng',
+    subtitle:
+      'Quản trị định tuyến video 1 Thầy – 20 Trò với chi phí gần như 0 đồng, xuất gói chuyển dữ liệu sang Cloudflare D1/R2 chỉ bằng 1 chạm và kích hoạt Google Meet Add-on cho toàn trung tâm.',
+    readTimeLabel: '4 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Truy cập & chuyển đổi hạ tầng trong 60 giây',
+        durationLabel: '60 giây',
+        steps: [
+          'Trong Backend 4 trụ cột, bấm phím tắt Ctrl+K (hoặc vào mục 4. Hệ thống & Bảo mật → Trung tâm Hệ thống & Cloudflare → tab phụ "Cloudflare Edge & Google Meet").',
+          'Chọn kênh Video mặc định cho lớp 20 học sinh: "Nhúng Lớp 4 Bảng vào Google Meet (0đ phí Video)" hoặc "Cloudflare Realtime SFU + TURN (1.000 GB/tháng miễn phí)".',
+          'Bấm các nút "Test TURN/STUN Edge", "Test SFU 1TB", "Test Stream Live" và "Test R2 SigV4" để kiểm tra trực tiếp tình trạng sẵn sàng của biến môi trường trên máy chủ (tuyệt đối bảo mật, không nhập khóa API trên trình duyệt).',
+          'Bấm "Xuất SQL nạp Cloudflare D1 (.sql)" và "Tải cấu hình wrangler.toml" để chuyển toàn bộ dữ liệu CRM, POS, Lịch học, Kho tài liệu sang Cloudflare D1 (5 GB miễn phí) và Media sang Cloudflare R2 (10 GB miễn phí, 0đ phí băng thông).',
+        ],
+        keyTerms: [
+          'Phím tắt Ctrl+K tìm nhanh mọi phân hệ Backend',
+          'Cloudflare Realtime SFU + TURN (1.000 GB/tháng miễn phí)',
+          'Xuất SQL Cloudflare D1 & Cấu hình wrangler.toml 1 chạm',
+          'Cloudflare R2 (10 GB miễn phí · 0đ phí Egress)',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Chiến lược 0 đồng Video + 0 đồng Egress dễ mở rộng',
+        whyItWorks:
+          'Chi phí lớn nhất của một nền tảng EdTech không nằm ở giao diện web mà nằm ở băng thông Video trực tiếp và băng thông tải lại bài giảng/PDF. Kết hợp Google Meet Add-on + Cloudflare R2/D1 giúp trung tâm vận hành hàng chục lớp 20 học sinh ở mức chi phí sát 0 đồng nhưng vẫn sẵn sàng nâng cấp lên quy mô hàng nghìn học viên.',
+        multidimensionalInsights: [
+          'Hai đường song song linh hoạt: Dùng Google Meet Add-on để tận dụng hạ tầng họp miễn phí của Google cho lớp 20–100 người, đồng thời giữ sẵn cầu nối Cloudflare Realtime SFU (1 TB/tháng miễn phí) nếu muốn lớp học chạy khép kín 100% trong domain toankhaisang.app.',
+          'Di chuyển dữ liệu không khóa chặt nhà cung cấp (Zero Vendor Lock-in): Công cụ Migration Inventory tự kiểm kê toàn bộ tập dữ liệu và đóng gói thành chuẩn SQL SQLite cho Cloudflare D1 chỉ với 1 lệnh wrangler.',
+          'Đồng bộ đường link Livestream công khai: Cấu hình sẵn link YouTube Live, Facebook Fanpage Live và Zalo OA tại một nơi duy nhất để toàn bộ phòng học tự động sử dụng khi Thầy bật quyền chia sẻ cho Phụ huynh.',
+        ],
+        keyTerms: [
+          'Kiến trúc song song Google Meet Add-on và Cloudflare SFU',
+          'Zero Egress Fees với Cloudflare R2',
+          'Quản trị tập trung link Livestream đa nền tảng',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Triển khai thật Google Meet Add-on & Nâng cấp quy mô lớn',
+        advancedScenarios: [
+          'Tải file google-meet-addon-manifest.json trực tiếp từ Backend, nạp vào Google Workspace Marketplace SDK với Project Number trong Secrets máy chủ để cài đặt tiện ích "Lớp Học 4 Bảng ZPD" cho toàn bộ tài khoản giáo viên và học sinh.',
+          'Khi số lượng lớp tăng vượt 1.000 GB/tháng miễn phí của Cloudflare Realtime, phí vượt hạn mức chỉ $0.05/GB (rẻ hơn 5–10 lần các dịch vụ video trả phí theo phút) mà không cần sửa bất kỳ dòng code phòng học nào.',
+        ],
+        proTips: [
+          'Dùng nút "Mở Side Panel" và "Mở Main Stage" ngay trong tab Cloudflare Edge & Google Meet để tập huấn cho giáo viên trước khi đưa vào dạy thật.',
+          'Luôn chạy sao lưu xuất file tks-d1-migration.sql định kỳ cuối tuần trước các đợt tuyển sinh lớn.',
+        ],
+        keyTerms: [
+          'Triển khai Google Workspace Marketplace Manifest',
+          'Mở rộng Cloudflare Realtime $0.05/GB vượt hạn mức miễn phí',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'fe-teacher-meet-cloudflare-live',
+        targetSurface: 'frontend',
+        label: 'Cẩm nang Giáo viên dạy Google Meet 4 Bảng & Livestream',
+        connectionReason: 'Hướng dẫn thao tác thực tế ngoài phòng học cho giáo viên sau khi Admin bật hạ tầng.',
+      },
+      {
+        targetChapterId: 'be-superadmin-tier',
+        targetSurface: 'backend',
+        label: 'Quản trị Tối cao: Phân quyền & Hộp thư Đề xuất .md',
+        connectionReason: 'Phối hợp phân quyền SuperAdmin và tiếp nhận đề xuất tối ưu hạ tầng từ đội ngũ.',
+      },
+    ],
+    masteryChecklist: [
+      'Mở tab Cloudflare Edge & Google Meet và chạy thử nút "Test TURN/STUN Edge"',
+      'Tải thử file google-meet-addon-manifest.json và xem trước chế độ Side Panel / Main Stage',
+      'Xuất thử file tks-d1-migration.sql và wrangler.toml để kiểm tra bảng kiểm kê dữ liệu',
+    ],
+    quickAction: { label: 'Mở Quản trị Hạ tầng & Bảo mật', actionId: 'open_backend_platform' },
   },
 ];
 
