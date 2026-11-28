@@ -107,6 +107,7 @@ import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
 import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
 import { ZoomableClassroomBlock } from './ZoomableClassroomBlock';
 import { PrincipalLiveObservationBar } from './PrincipalLiveObservationBar';
+import { DraggableFloatingSurface } from './DraggableFloatingSurface';
 import type { ClassroomActivityLogEntry } from '../types/recordings';
 
 interface ZpdMultiBoardClassroomProps {
@@ -497,6 +498,10 @@ export function ZpdMultiBoardClassroom({
   const [layoutNotice, setLayoutNotice] = useState<string | null>(null);
 
   const [studentFocusMode, setStudentFocusMode] = useState<boolean>(false);
+  // 3-Tier ZPD Progressive Disclosure: keep Tier-3 governance/analytics collapsed by default so Tier-1 boards sit above the fold
+  const [showTier3Security, setShowTier3Security] = useState<boolean>(false);
+  const [showTier3Engagement, setShowTier3Engagement] = useState<boolean>(false);
+  const [videoDisplayMode, setVideoDisplayMode] = useState<'inline' | 'pip' | 'hidden'>('hidden');
   const [studentComponentZooms, setStudentComponentZooms] = useState<Record<string, number>>({
     problem: 100,
     graph: 100,
@@ -2150,55 +2155,151 @@ export function ZpdMultiBoardClassroom({
         }
       />
 
-      {/* ANTI-ACCOUNT-SHARING STUDENT SECURITY (1/1) & PARENT OBSERVER CONCURRENCY (MAX 2: CHA & MẸ) */}
+      {/* 3-TIER ZPD PRIORITY CONTROL STRIP — Keeps Tier-1 Math Boards & Graphs immediately above the fold */}
       {!(roleView === 'student' && studentFocusMode) && (
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
-          <ClassroomSecurityBar
-            roomId={roomId}
-            role={
-              roleView === 'parent'
-                ? 'parent'
-                : roleView === 'student'
-                ? 'student'
-                : 'teacher'
-            }
-            accountEmail={
-              roleView === 'student'
-                ? `${activeStudent.id}@toankhaisang.app`
-                : roleView === 'parent'
-                ? `phuhuynh.${activeStudent.id}@toankhaisang.app`
-                : 'toankhaisang@gmail.com'
-            }
-            displayName={
-              roleView === 'student'
-                ? activeStudent.name
-                : roleView === 'parent'
-                ? `Phụ huynh em ${activeStudent.name}`
-                : currentDisplayName
-            }
-            targetStudentEmail={`${activeStudent.id}@toankhaisang.app`}
-            targetStudentName={activeStudent.name}
-            isTeacherOrAdmin={roleView === 'teacher' || roleView === 'principal'}
-          />
-        </div>
-      )}
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-2.5">
+          <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-500 mr-1 hidden sm:inline">
+                Tầng công cụ phụ:
+              </span>
 
-      {/* FACEBOOK-STYLE WARM REACTIONS, STRUCTURED SESSION LOG & AI TEACHER/STUDENT ANALYTICS */}
-      {!(roleView === 'student' && studentFocusMode) && (
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
-          <ClassroomEngagementAndAnalyticsBar
-            roomId={roomId}
-            role={roleView}
-            teacherName="ThS. Nguyễn Minh Khôi"
-            activeTopic={
-              (boards.find((b) => b.id === focusedBoardId) || boards[0]).topicVi
-            }
-            students={students}
-            activeStudentName={activeStudent.name}
-            activityLog={activityLog}
-            onAppendLog={appendActivityLog}
-            onOpenRecordingsArchive={onOpenRecordingsArchive}
-          />
+              {/* Tier 2 Video Mode Switcher (PiP Draggable vs Inline vs Hidden) */}
+              {!(roleView === 'principal' && !principalObservingClass) && (
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
+                  {(
+                    [
+                      { id: 'pip', label: 'Video PiP kéo thả' },
+                      { id: 'inline', label: 'Video đầu bảng' },
+                      { id: 'hidden', label: 'Ẩn Video' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setVideoDisplayMode(opt.id)}
+                      className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        videoDisplayMode === opt.id
+                          ? 'bg-[#0F2D52] text-white'
+                          : 'text-slate-600 hover:text-[#0F2D52]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowTier3Security((v) => !v)}
+                aria-expanded={showTier3Security}
+                className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  showTier3Security
+                    ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                    : 'bg-white text-[#0F2D52] border-slate-200 hover:border-[#0F2D52]'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>An ninh phiên · IP</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowTier3Engagement((v) => !v)}
+                aria-expanded={showTier3Engagement}
+                className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  showTier3Engagement
+                    ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                    : 'bg-white text-[#0F2D52] border-slate-200 hover:border-[#0F2D52]'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Tương tác & Nhật ký ({activityLog.length})</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {roleView === 'student' && (
+                <button
+                  type="button"
+                  onClick={() => setStudentFocusMode(true)}
+                  className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
+                >
+                  Bật Chế độ Zen ZPD
+                </button>
+              )}
+              {roleView === 'teacher' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTeacherFocusMode((v) => !v);
+                    setShowTier3Security(false);
+                    setShowTier3Engagement(false);
+                  }}
+                  className={`h-8 px-3 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+                    teacherFocusMode
+                      ? 'bg-[#C8102E] text-white'
+                      : 'border border-slate-300 bg-white text-[#0F2D52] hover:border-[#0F2D52]'
+                  }`}
+                >
+                  {teacherFocusMode ? 'Đang Tập trung Giảng (Tắt)' : 'Tập trung Giảng 1 chạm'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Expandable Tier-3 Panel A: Anti-Account-Sharing Security & 2-Parent Concurrency */}
+          {showTier3Security && (
+            <div className="pt-2.5">
+              <ClassroomSecurityBar
+                roomId={roomId}
+                role={
+                  roleView === 'parent'
+                    ? 'parent'
+                    : roleView === 'student'
+                    ? 'student'
+                    : 'teacher'
+                }
+                accountEmail={
+                  roleView === 'student'
+                    ? `${activeStudent.id}@toankhaisang.app`
+                    : roleView === 'parent'
+                    ? `phuhuynh.${activeStudent.id}@toankhaisang.app`
+                    : 'toankhaisang@gmail.com'
+                }
+                displayName={
+                  roleView === 'student'
+                    ? activeStudent.name
+                    : roleView === 'parent'
+                    ? `Phụ huynh em ${activeStudent.name}`
+                    : currentDisplayName
+                }
+                targetStudentEmail={`${activeStudent.id}@toankhaisang.app`}
+                targetStudentName={activeStudent.name}
+                isTeacherOrAdmin={roleView === 'teacher' || roleView === 'principal'}
+              />
+            </div>
+          )}
+
+          {/* Expandable Tier-3 Panel B: Warm Reactions, Session Log & AI Analytics */}
+          {showTier3Engagement && (
+            <div className="pt-2.5">
+              <ClassroomEngagementAndAnalyticsBar
+                roomId={roomId}
+                role={roleView}
+                teacherName="ThS. Nguyễn Minh Khôi"
+                activeTopic={
+                  (boards.find((b) => b.id === focusedBoardId) || boards[0]).topicVi
+                }
+                students={students}
+                activeStudentName={activeStudent.name}
+                activityLog={activityLog}
+                onAppendLog={appendActivityLog}
+                onOpenRecordingsArchive={onOpenRecordingsArchive}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -2308,10 +2409,11 @@ export function ZpdMultiBoardClassroom({
             />
           )}
 
-          {/* LIVE ZOOM / MEET WEBRTC VIDEO STAGE (HONORS TEACHER PERSONALIZED LAYOUT & STUDENT FOCUS MODE) */}
+          {/* LIVE ZOOM / MEET WEBRTC VIDEO STAGE — Inline or Non-Occluding Draggable Floating PiP */}
           {!(roleView === 'teacher' && !teacherLayout.showVideoStage) &&
             !(roleView === 'student' && studentFocusMode) &&
-            !(roleView === 'principal' && !principalObservingClass) && (
+            !(roleView === 'principal' && !principalObservingClass) &&
+            videoDisplayMode === 'inline' && (
               <LiveMeetStage
                 roleView={roleView}
                 displayName={currentDisplayName}
@@ -2331,6 +2433,46 @@ export function ZpdMultiBoardClassroom({
                 onSendSignal={handleSendWebRtcSignal}
                 onMediaStatusChange={setMediaActive}
               />
+            )}
+
+          {!(roleView === 'teacher' && !teacherLayout.showVideoStage) &&
+            !(roleView === 'student' && studentFocusMode) &&
+            !(roleView === 'principal' && !principalObservingClass) &&
+            videoDisplayMode === 'pip' && (
+              <DraggableFloatingSurface
+                storageKey="tks-live-video-pip"
+                isOpen={true}
+                onClose={() => setVideoDisplayMode('hidden')}
+                title="Video & Mic Lớp Trực Tuyến (PiP)"
+                subtitle="Kéo sang góc trống hoặc thu gọn để không che bảng toán"
+                defaultWidth={440}
+                expandedWidth={680}
+                initialCorner="top-right"
+                allowZoom={false}
+                zIndexClass="z-40"
+              >
+                <div className="p-2">
+                  <LiveMeetStage
+                    roleView={roleView}
+                    displayName={currentDisplayName}
+                    peers={peers}
+                    selfPeerId={selfPeerId}
+                    students={students}
+                    liveBroadcast={liveBroadcast}
+                    micGovernance={sharedState.micGovernance}
+                    activeStudentId={activeStudent.id}
+                    activeStudentGrade={activeStudent.grade}
+                    activeStudentBoardId={studentResolvedBoard.id}
+                    incomingSignal={incomingSignal}
+                    onUpdateBroadcast={handleUpdateBroadcast}
+                    onMicCommand={(ev: ClientWsEvent) => {
+                      clientRef.current?.send(ev);
+                    }}
+                    onSendSignal={handleSendWebRtcSignal}
+                    onMediaStatusChange={setMediaActive}
+                  />
+                </div>
+              </DraggableFloatingSurface>
             )}
 
           {/* PINNED STUDENT QUESTION SPOTLIGHT (WHEN TEACHER ROUTES A QUESTION TO CLASS / BRIDGE / 1-1) */}
@@ -3513,6 +3655,69 @@ export function ZpdMultiBoardClassroom({
           {/* ================================================================= */}
           {roleView === 'parent' && (
             <div className="space-y-5">
+              {/* PARENT 10-SECOND REASSURANCE SUMMARY CARD (AN TÂM - KẾT QUẢ - CHIA SẺ) */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-[#0F2D52]">
+                      Tóm Tắt An Tâm 10 Giây — Em {activeStudent.name} ({activeStudent.grade})
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Quan sát thầm lặng không làm phiền con · Tự động cập nhật theo thời gian thực
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSocialSharePayload({
+                        kind: 'achievement',
+                        title: `${activeStudent.name} (${activeStudent.grade}) đang hoàn thành buổi học tư duy ZPD`,
+                        subtitle: `Chủ đề: ${studentResolvedBoard.topicVi} · Toán Học Khai Sáng`,
+                        highlightStat: `Tiến bộ rõ rệt qua phương pháp Vùng Phát Triển Gần (ZPD)`,
+                        studentOrAuthorName: activeStudent.name,
+                        gradeLabel: `${activeStudent.grade} · Lớp Trực tuyến ZPD`,
+                        shareUrl:
+                          typeof window !== 'undefined'
+                            ? `${window.location.origin}/#zpd`
+                            : 'https://toankhaisang.app/#zpd',
+                      })
+                    }
+                    className="min-h-[40px] px-3.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>Chia sẻ buổi học 1 chạm</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3.5 text-xs">
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-semibold text-slate-500">1. Con đang học gì lúc này</p>
+                    <p className="font-bold text-[#0F2D52]">{studentResolvedBoard.topicVi}</p>
+                    <p className="text-slate-600">
+                      Mục tiêu ZPD: {studentResolvedBoard.gradeLabel} ·{' '}
+                      <span className="font-semibold text-emerald-700">
+                        {activeStudent.zpdState === 'stuck'
+                          ? 'Đang được Thầy hỗ trợ trực tiếp'
+                          : 'Tập trung tốt trong vùng ZPD'}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-semibold text-slate-500">2. Học bạ & Kênh Zalo / Email</p>
+                    <p className="font-bold text-[#0F2D52]">Báo cáo 3 tầng tự động sau buổi học</p>
+                    <p className="text-slate-600">
+                      Đăng ký hoặc chỉnh sửa số Zalo / Email ngay bảng bên dưới để nhận điểm & lộ trình bổ túc.
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-semibold text-slate-500">3. Video & Hỗ trợ 2 chiều</p>
+                    <p className="font-bold text-[#0F2D52]">Tối đa 2 phụ huynh cùng dự giờ</p>
+                    <p className="text-slate-600">
+                      Bố và Mẹ có thể theo dõi song song; video bài giảng sẽ tự gắn vào thẻ chia sẻ khi duyệt lên YouTube.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               <ParentObserverAndPrincipalPanel
                 roleView="parent"
                 boards={boards}

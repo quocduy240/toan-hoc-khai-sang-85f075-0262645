@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
+  CalendarCheck,
+  GripVertical,
   Layers,
   MessageSquare,
   Phone,
@@ -13,6 +15,7 @@ import {
 import { STUDIO_COMPANION_DATA } from '../data/content';
 import type { Lang } from '../types/app';
 import { SupportChatWidget, type SupportChannel } from './SupportChatWidget';
+import { DraggableFloatingSurface } from './DraggableFloatingSurface';
 
 interface StudioCompanionDockProps {
   lang: Lang;
@@ -30,8 +33,83 @@ export function StudioCompanionDock({
   onJumpToBooking,
 }: StudioCompanionDockProps) {
   const [openPanel, setOpenPanel] = useState<'none' | 'companion' | 'messenger'>('none');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [supportChannel, setSupportChannel] = useState<SupportChannel>('zalo');
   const [activeTab, setActiveTab] = useState<CompanionTab>('rationales');
+
+  // Draggable vertical offset (px from bottom, clamped within viewport so launcher never blocks buttons underneath)
+  const [launcherBottomPx, setLauncherBottomPx] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('tks-launcher-bottom-px'));
+      if (Number.isFinite(saved) && saved >= 16 && saved <= 520) return saved;
+    } catch {
+      // Ignore storage error
+    }
+    return 18;
+  });
+  const [launcherSide, setLauncherSide] = useState<'right' | 'left'>(() => {
+    try {
+      return localStorage.getItem('tks-launcher-side') === 'left' ? 'left' : 'right';
+    } catch {
+      return 'right';
+    }
+  });
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startX: number;
+    origBottom: number;
+    moved: boolean;
+  } | null>(null);
+
+  function handleLauncherPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startX: e.clientX,
+      origBottom: launcherBottomPx,
+      moved: false,
+    };
+  }
+
+  function handleLauncherPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragStateRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dy = d.startY - e.clientY;
+    const dx = Math.abs(e.clientX - d.startX);
+    if (Math.abs(dy) > 5 || dx > 5) {
+      d.moved = true;
+    }
+    if (!d.moved) return;
+    const maxBottom = typeof window !== 'undefined' ? Math.max(120, window.innerHeight - 130) : 480;
+    const nextBottom = Math.round(Math.max(14, Math.min(maxBottom, d.origBottom + dy)));
+    setLauncherBottomPx(nextBottom);
+    if (typeof window !== 'undefined') {
+      const nextSide = e.clientX < window.innerWidth * 0.35 ? 'left' : e.clientX > window.innerWidth * 0.65 ? 'right' : launcherSide;
+      if (nextSide !== launcherSide) setLauncherSide(nextSide);
+    }
+  }
+
+  function handleLauncherPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragStateRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+    const wasDragged = d.moved;
+    dragStateRef.current = null;
+    if (wasDragged) {
+      try {
+        localStorage.setItem('tks-launcher-bottom-px', String(launcherBottomPx));
+        localStorage.setItem('tks-launcher-side', launcherSide);
+      } catch {
+        // Ignore
+      }
+    }
+  }
 
   // Calm Proposal / Revision Request form
   const [requestType, setRequestType] = useState<'proposal' | 'revision'>('proposal');
@@ -79,71 +157,165 @@ export function StudioCompanionDock({
     }
   }
 
+  // Viewport-aware menu flip: open downward if launcher was dragged into top half of screen
+  const openMenuDownward =
+    typeof window !== 'undefined' && launcherBottomPx > window.innerHeight * 0.52;
+
   return (
     <>
-      {/* Compact Bottom-Right Dock Triggers — strictly compact so mobile sticky total stays well under 15% */}
-      <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setOpenPanel(openPanel === 'companion' ? 'none' : 'companion')}
-          aria-expanded={openPanel === 'companion'}
-          aria-label={lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}
-          className="h-11 px-3 sm:px-3.5 rounded-lg bg-white hover:border-[#0F2D52] text-[#0F2D52] border border-slate-300 shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+      {/* Unified Draggable Edge Utility Launcher — compact 1-button dock that never blocks content underneath */}
+      <div
+        style={{ bottom: `${launcherBottomPx}px` }}
+        className={`fixed ${launcherSide === 'left' ? 'left-3' : 'right-3'} z-40 flex flex-col ${
+          launcherSide === 'left' ? 'items-start' : 'items-end'
+        } gap-2`}
+      >
+        {/* Viewport-Safe Contextual Quick Menu (auto-flips above/below and stays 100% inside viewport) */}
+        {menuOpen && (
+          <div
+            role="menu"
+            aria-label={lang === 'vi' ? 'Menu tiện ích nhanh' : 'Quick Utility Menu'}
+            className={`${
+              openMenuDownward ? 'order-2 mt-1' : 'order-1 mb-1'
+            } w-[250px] max-w-[calc(100vw-24px)] bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden`}
+          >
+            <div className="px-3.5 py-2.5 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#0F2D52]">
+                {lang === 'vi' ? 'Tiện ích & Hỗ trợ nhanh' : 'Quick Support & Studio'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                aria-label="Đóng menu"
+                className="w-7 h-7 rounded-md hover:bg-slate-200 text-slate-600 inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="p-1.5 space-y-1">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSupportChannel('zalo');
+                  setOpenPanel('messenger');
+                  setMenuOpen(false);
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-slate-50 text-left flex items-center gap-2.5 text-xs font-semibold text-[#0F2D52] cursor-pointer"
+              >
+                <MessageSquare className="w-4 h-4 text-[#C8102E] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="truncate">{lang === 'vi' ? 'Hỗ trợ Zalo / Messenger' : 'Live Support Chat'}</p>
+                  <p className="text-[10px] font-normal text-slate-500 truncate">
+                    {lang === 'vi' ? 'Phản hồi nhanh 08:00 – 22:00' : 'On-duty 08:00 – 22:00 GMT+7'}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSupportChannel('whatsapp');
+                  setOpenPanel('messenger');
+                  setMenuOpen(false);
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-emerald-50/60 text-left flex items-center gap-2.5 text-xs font-semibold text-[#15803D] cursor-pointer"
+              >
+                <Phone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="truncate">WhatsApp Quốc tế</p>
+                  <p className="text-[10px] font-normal text-slate-500 truncate">
+                    {lang === 'vi' ? 'Phụ huynh & HS ở nước ngoài' : 'International advisors'}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenPanel('companion');
+                  setMenuOpen(false);
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-slate-50 text-left flex items-center gap-2.5 text-xs font-semibold text-[#0F2D52] cursor-pointer"
+              >
+                <Layers className="w-4 h-4 text-[#0F2D52] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="truncate">{lang === 'vi' ? 'Hồ sơ Thiết kế & Lộ trình' : 'Studio Companion'}</p>
+                  <p className="text-[10px] font-normal text-slate-500 truncate">
+                    {lang === 'vi' ? 'Minh bạch vận hành & góp ý' : 'Design & roadmap'}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onJumpToBooking();
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-slate-50 text-left flex items-center gap-2.5 text-xs font-semibold text-[#0F2D52] cursor-pointer"
+              >
+                <CalendarCheck className="w-4 h-4 text-[#C8102E] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="truncate">{lang === 'vi' ? 'Đặt lịch kiểm tra ZPD 1-1' : 'Book 1-on-1 Assessment'}</p>
+                  <p className="text-[10px] font-normal text-slate-500 truncate">
+                    {lang === 'vi' ? 'Miễn phí đánh giá đầu vào' : 'Free diagnostic session'}
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Compact Single Draggable Launcher Pill (Drag up/down or left/right edge so it never occludes content) */}
+        <div
+          onPointerDown={handleLauncherPointerDown}
+          onPointerMove={handleLauncherPointerMove}
+          onPointerUp={handleLauncherPointerUp}
+          onPointerCancel={handleLauncherPointerUp}
+          className={`${openMenuDownward ? 'order-1' : 'order-2'} inline-flex items-center rounded-xl bg-[#0F2D52] text-white shadow-lg border border-white/15 overflow-hidden select-none touch-none`}
         >
-          <Layers className="w-4 h-4 text-[#0F2D52]" aria-hidden="true" />
-          <span className="hidden sm:inline">
-            {lang === 'vi' ? 'Hồ sơ Thiết kế' : 'Studio Companion'}
+          <span
+            title="Giữ và kéo để dịch chuyển nút hỗ trợ sang vị trí khác"
+            className="h-11 px-1.5 bg-white/10 hover:bg-white/20 inline-flex items-center justify-center cursor-grab active:cursor-grabbing text-slate-300"
+          >
+            <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
           </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            if (openPanel === 'messenger' && supportChannel === 'whatsapp') {
-              setOpenPanel('none');
-            } else {
-              setSupportChannel('whatsapp');
-              setOpenPanel('messenger');
-            }
-          }}
-          aria-expanded={openPanel === 'messenger' && supportChannel === 'whatsapp'}
-          className={`h-11 px-3 rounded-lg shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-            openPanel === 'messenger' && supportChannel === 'whatsapp'
-              ? 'bg-[#15803D] text-white border border-[#15803D]'
-              : 'bg-white hover:border-[#15803D] text-[#15803D] border border-[#15803D]/40'
-          }`}
-        >
-          <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>WhatsApp</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            if (openPanel === 'messenger' && supportChannel !== 'whatsapp') {
-              setOpenPanel('none');
-            } else {
-              setSupportChannel('zalo');
-              setOpenPanel('messenger');
-            }
-          }}
-          aria-expanded={openPanel === 'messenger'}
-          className={`h-11 px-3.5 sm:px-4 rounded-lg shadow-sm text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-            openPanel === 'messenger' && supportChannel !== 'whatsapp'
-              ? 'bg-[#0F2D52] text-white border border-[#0F2D52]'
-              : 'bg-[#C8102E] hover:bg-[#A30D25] text-white border border-[#C8102E]'
-          }`}
-        >
-          {openPanel === 'messenger' && supportChannel !== 'whatsapp' ? (
-            <X className="w-4 h-4" aria-hidden="true" />
-          ) : (
-            <MessageSquare className="w-4 h-4" aria-hidden="true" />
-          )}
-          <span>{lang === 'vi' ? 'Hỗ trợ trực tuyến' : 'Live Support'}</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (openPanel !== 'none') {
+                setOpenPanel('none');
+              } else {
+                setMenuOpen((v) => !v);
+              }
+            }}
+            aria-expanded={menuOpen || openPanel !== 'none'}
+            aria-label={lang === 'vi' ? 'Mở menu hỗ trợ & tiện ích' : 'Open support and utility menu'}
+            className="h-11 px-3 sm:px-3.5 bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+          >
+            {menuOpen || openPanel !== 'none' ? (
+              <X className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <MessageSquare className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">
+              {menuOpen || openPanel !== 'none'
+                ? lang === 'vi'
+                  ? 'Đóng'
+                  : 'Close'
+                : lang === 'vi'
+                ? 'Hỗ trợ'
+                : 'Support'}
+            </span>
+          </button>
+        </div>
       </div>
 
-      {/* Interactive Live Support Chat Window (Zalo OA, Messenger & International WhatsApp Advisors) */}
+      {/* Interactive Live Support Chat Window (Draggable on Desktop, Native Bottom Sheet on Smartphone) */}
       <SupportChatWidget
         open={openPanel === 'messenger'}
         lang={lang}
@@ -153,34 +325,23 @@ export function StudioCompanionDock({
         onJumpToBooking={onJumpToBooking}
       />
 
-      {/* Collapsible Studio Companion Dock Panel (Zero FOMO red clocks) */}
-      {openPanel === 'companion' && (
-        <div
-          role="dialog"
-          aria-label="Studio Companion Dock"
-          className="fixed bottom-18 right-4 left-4 sm:left-auto sm:w-[470px] max-h-[80vh] z-40 bg-white border border-slate-200 rounded-xl shadow-lg flex flex-col overflow-hidden"
-        >
-          {/* Header */}
-          <div className="px-5 py-4 bg-[#0F2D52] text-white flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-mono text-[11px] text-slate-300 truncate">
-                toankhaisang.app · Trao Trí Thức - Gửi Yêu Thương
-              </p>
-              <h3 className="text-sm font-bold text-white mt-0.5 truncate">
-                {lang === 'vi'
-                  ? 'Studio Companion · Minh bạch Thiết kế & Vận hành'
-                  : 'Studio Companion · Design, Domain & Ownership'}
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => setOpenPanel('none')}
-              aria-label="Close Studio Companion"
-              className="w-8 h-8 rounded-md hover:bg-white/10 flex items-center justify-center text-white shrink-0 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      {/* Collapsible Draggable Studio Companion Panel */}
+      <DraggableFloatingSurface
+        storageKey="tks-studio-companion"
+        isOpen={openPanel === 'companion'}
+        onClose={() => setOpenPanel('none')}
+        title={
+          lang === 'vi'
+            ? 'Studio Companion · Minh bạch Thiết kế & Vận hành'
+            : 'Studio Companion · Design, Domain & Ownership'
+        }
+        subtitle="toankhaisang.app · Trao Trí Thức - Gửi Yêu Thương"
+        defaultWidth={470}
+        expandedWidth={640}
+        initialCorner="bottom-right"
+        zIndexClass="z-50"
+      >
+        <div className="flex flex-col max-h-[68dvh]">
 
           {/* 4-Tab Segmented Switcher */}
           <div className="px-4 py-2.5 border-b border-slate-200 bg-[#F8FAFC] overflow-x-auto">
@@ -456,7 +617,7 @@ export function StudioCompanionDock({
             )}
           </div>
         </div>
-      )}
+      </DraggableFloatingSurface>
     </>
   );
 }

@@ -24,6 +24,14 @@
     font-size: 16px;
     color: #0F2D52;
     background-color: #F8FAFC;
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1, h2, h3, h4 {
@@ -36,6 +44,14 @@
     outline: 2px solid #C8102E;
     outline-offset: 2px;
   }
+}
+
+.tks-safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.tks-viewport-popover {
+  max-width: calc(100vw - 1.5rem);
 }
 
 /* Harmonize Mafs 2D Interactive Canvas with TKS Deep Blue & Light Canvas */

@@ -14,6 +14,9 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Move,
+  PanelLeft,
+  PanelRight,
   Search,
   Sparkles,
   Square,
@@ -171,6 +174,51 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
   const [focusLens, setFocusLens] = useState<boolean>(false);
   const [activeZpdTier, setActiveZpdTier] = useState<'all' | 1 | 2 | 3>('all');
   const [speaking, setSpeaking] = useState(false);
+  const [drawerSide, setDrawerSide] = useState<'right' | 'left'>('right');
+  const [drawerDragOffset, setDrawerDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const drawerDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  function handleDrawerDragStart(e: React.PointerEvent<HTMLDivElement>) {
+    if (mode !== 'drawer' || expandLevel !== 1) return;
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+    if ((e.target as HTMLElement).closest('button, input, select, a')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drawerDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: drawerDragOffset.x,
+      origY: drawerDragOffset.y,
+    };
+  }
+
+  function handleDrawerDragMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drawerDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const maxShiftX = Math.max(120, Math.round(vw * 0.45));
+    const maxShiftY = Math.max(80, Math.round(vh * 0.25));
+    const nextX = Math.max(-maxShiftX, Math.min(maxShiftX, d.origX + (e.clientX - d.startX)));
+    const nextY = Math.max(-maxShiftY, Math.min(maxShiftY, d.origY + (e.clientY - d.startY)));
+    setDrawerDragOffset({ x: Math.round(nextX), y: Math.round(nextY) });
+  }
+
+  function handleDrawerDragEnd(e: React.PointerEvent<HTMLDivElement>) {
+    if (!drawerDragRef.current || drawerDragRef.current.pointerId !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+    drawerDragRef.current = null;
+  }
 
   const chapters = useMemo<HandbookChapter[]>(() => {
     const base =
@@ -418,22 +466,22 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
   // Compact collapsed bar (Nấc 0) for drawer mode
   if (mode === 'drawer' && expandLevel === 0) {
     return (
-      <div className="fixed bottom-4 right-4 z-[115] bg-[#0F2D52] text-white rounded-xl shadow-2xl border border-blue-400/30 px-4 py-2.5 flex items-center gap-3">
+      <div className="fixed bottom-4 left-3 z-[115] max-w-[calc(100vw-5.5rem)] bg-[#0F2D52] text-white rounded-xl shadow-2xl border border-blue-400/30 px-3 py-2 flex items-center gap-2 overflow-hidden">
         <BookOpen className="w-4 h-4 text-amber-300 shrink-0" />
-        <span className="text-xs font-bold whitespace-nowrap">
-          Cẩm nang ZPD: {activeChapter?.numberLabel} · {activeChapter?.title.slice(0, 34)}...
+        <span className="text-xs font-bold truncate">
+          Cẩm nang ZPD: {activeChapter?.numberLabel} · {activeChapter?.title}
         </span>
         <button
           type="button"
           onClick={() => setExpandLevel(1)}
-          className="h-7 px-2.5 rounded-md bg-white/15 hover:bg-white/25 text-xs font-semibold cursor-pointer whitespace-nowrap"
+          className="h-8 px-2.5 rounded-md bg-white/15 hover:bg-white/25 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
         >
-          Mở Nấc 1
+          Mở đọc
         </button>
         <button
           type="button"
           onClick={() => setExpandLevel(2)}
-          className="h-7 px-2.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
+          className="hidden sm:inline-flex items-center h-8 px-2.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
         >
           Toàn màn hình
         </button>
@@ -441,10 +489,10 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="h-7 px-2.5 rounded-md bg-[#C8102E] hover:bg-[#a60d26] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+            aria-label="Đóng cẩm nang"
+            className="h-8 px-2 rounded-md bg-[#C8102E] hover:bg-[#a60d26] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
-            <span>Đóng</span>
           </button>
         )}
       </div>
@@ -455,19 +503,44 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
     mode === 'drawer'
       ? expandLevel === 2
         ? 'fixed inset-2 sm:inset-4 z-[115] bg-[#FAF9F6] rounded-2xl border border-slate-300 shadow-2xl flex flex-col overflow-hidden'
-        : 'fixed top-3 bottom-3 right-3 z-[115] w-[96vw] sm:w-[760px] lg:w-[880px] bg-[#FAF9F6] rounded-2xl border border-slate-300 shadow-2xl flex flex-col overflow-hidden'
-      : 'min-h-screen bg-[#FAF9F6] text-slate-900 flex flex-col';
+        : `fixed inset-x-2 top-2 bottom-2 md:inset-x-auto ${
+            drawerSide === 'left' ? 'md:left-3' : 'md:right-3'
+          } md:top-3 md:bottom-3 z-[115] w-auto md:w-[680px] lg:w-[780px] max-w-[calc(100vw-16px)] bg-[#FAF9F6] rounded-2xl border border-slate-300 shadow-2xl flex flex-col overflow-hidden`
+      : 'min-h-screen bg-[#FAF9F6] text-slate-900 flex flex-col max-w-full overflow-x-clip';
 
   const masteredCount = activeChapter
     ? activeChapter.masteryChecklist.filter((_, idx) => masteryMap[`${activeChapter.id}-${idx}`])
         .length
     : 0;
+  const totalChecklist = activeChapter?.masteryChecklist.length || 1;
+  const masteryPct = Math.round((masteredCount / totalChecklist) * 100);
+  const recommendedZpdTier: 1 | 2 | 3 = masteryPct < 35 ? 1 : masteryPct < 80 ? 2 : 3;
 
   return (
-    <div className={wrapperClass}>
-      {/* Top Smart Toolbar: 2-Step Expand/Collapse + Smart Zoom + Focus Lens + Speech + Red Close */}
-      <div className="bg-[#0F2D52] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0 border-b border-blue-900">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <div
+      className={wrapperClass}
+      style={
+        mode === 'drawer' && expandLevel === 1 && (drawerDragOffset.x !== 0 || drawerDragOffset.y !== 0)
+          ? { transform: `translate3d(${drawerDragOffset.x}px, ${drawerDragOffset.y}px, 0)` }
+          : undefined
+      }
+    >
+      {/* Top Smart Toolbar: Draggable Handle + Left/Right Dock + 2-Step Expand + Smart Zoom + Focus Lens + Red Close */}
+      <div
+        onPointerDown={handleDrawerDragStart}
+        onPointerMove={handleDrawerDragMove}
+        onPointerUp={handleDrawerDragEnd}
+        onPointerCancel={handleDrawerDragEnd}
+        title={
+          mode === 'drawer' && expandLevel === 1
+            ? 'Giữ và kéo thanh này để dịch chuyển Cẩm nang, không che màn hình bên dưới'
+            : undefined
+        }
+        className={`bg-[#0F2D52] text-white px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-blue-900 ${
+          mode === 'drawer' && expandLevel === 1 ? 'md:cursor-grab md:active:cursor-grabbing select-none' : ''
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
           {mode === 'page' && onBackToHome && (
             <button
               type="button"
@@ -575,9 +648,27 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
             <span className="hidden md:inline">{speaking ? 'Dừng đọc' : 'Nghe đọc'}</span>
           </button>
 
-          {/* 2-Step Expand / Collapse Controls */}
+          {/* 2-Step Expand / Collapse & Left/Right Dock Controls */}
           {mode === 'drawer' && (
             <>
+              {expandLevel === 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerSide((s) => (s === 'right' ? 'left' : 'right'));
+                    setDrawerDragOffset({ x: 0, y: 0 });
+                  }}
+                  className="hidden md:inline-flex h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold items-center gap-1 cursor-pointer whitespace-nowrap"
+                  title="Đẩy nhanh Cẩm nang sang mép Trái hoặc Phải để dễ nhìn thông tin bên dưới"
+                >
+                  {drawerSide === 'right' ? (
+                    <PanelLeft className="w-3.5 h-3.5" />
+                  ) : (
+                    <PanelRight className="w-3.5 h-3.5" />
+                  )}
+                  <span>{drawerSide === 'right' ? 'Đặt bên Trái' : 'Đặt bên Phải'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setExpandLevel(0)}
@@ -591,10 +682,10 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
                 type="button"
                 onClick={cycleExpand}
                 className="h-8 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                title="Chuyển đổi 2 nấc: Mở ngữ cảnh 50% ↔ Toàn màn hình 100%"
+                title="Chuyển đổi 2 nấc: Mở ngữ cảnh ↔ Toàn màn hình"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span>{expandLevel === 2 ? 'Nấc 1 (50%)' : 'Nấc 2 (100%)'}</span>
+                <span className="hidden sm:inline">{expandLevel === 2 ? 'Nấc 1 (Cửa sổ)' : 'Toàn màn hình'}</span>
               </button>
             </>
           )}
@@ -750,14 +841,55 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
                 </h1>
                 <p className="text-slate-600">{activeChapter.subtitle}</p>
 
+                {/* Personalized ZPD Adaptive Mastery Coach Strip */}
+                <div className="mt-3 p-3.5 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-[#0F2D52]">
+                        Lộ trình ZPD cá nhân hóa cho {userRoleLabel}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                        {masteryPct}% thành thạo ({masteredCount}/{totalChecklist})
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full bg-[#0F2D52] transition-all"
+                        style={{ width: `${masteryPct}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      Gợi ý đúng vùng phát triển gần lúc này:{' '}
+                      <strong className="text-[#0F2D52]">
+                        {recommendedZpdTier === 1
+                          ? 'Nấc 1 — Thực hành 3 bước cốt lõi trong 30 giây'
+                          : recommendedZpdTier === 2
+                          ? 'Nấc 2 — Dùng giàn giáo tối ưu (kéo thả, phóng to, lọc nhanh)'
+                          : 'Nấc 3 — Tự chủ hệ thống & liên thông dữ liệu đa vai trò'}
+                      </strong>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setActiveZpdTier(recommendedZpdTier)}
+                      className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0F2D52] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Move className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Mở đúng Nấc {recommendedZpdTier} của tôi</span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* ZPD Tier Filter Tabs & Quick Action */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
-                  <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                  <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg max-w-full overflow-x-auto">
                     {(
                       [
                         ['all', 'Xem trọn 3 nấc ZPD'],
                         [1, 'Nấc 1 · 30 giây'],
-                        [2, 'Nấc 2 · Tư duy ZPD'],
+                        [2, 'Nấc 2 · Giàn giáo ZPD'],
                         [3, 'Nấc 3 · Làm chủ'],
                       ] as Array<['all' | 1 | 2 | 3, string]>
                     ).map(([k, lbl]) => (

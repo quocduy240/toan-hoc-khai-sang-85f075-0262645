@@ -237,7 +237,7 @@ export function SlaAlertToaster({
   return (
     <aside
       aria-label={lang === 'vi' ? 'Thông báo cảnh báo SLA thời gian thực' : 'Real-time SLA alerts'}
-      className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-[400px] space-y-2.5 pointer-events-none"
+      className="fixed bottom-20 left-3 right-3 sm:left-auto sm:right-4 z-50 sm:w-[400px] max-w-[calc(100vw-1.5rem)] space-y-2.5 pointer-events-none"
     >
       {toasts.length > 1 && (
         <div className="flex justify-end pointer-events-auto">
@@ -355,7 +355,7 @@ export function SlaNotificationBell({
         <div
           role="dialog"
           aria-label={lang === 'vi' ? 'Hộp thông báo SLA' : 'SLA Notifications'}
-          className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-96 bg-white border border-slate-200 rounded-xl shadow-xl z-40 overflow-hidden"
+          className="fixed inset-x-3 top-16 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-96 max-w-[calc(100vw-1.5rem)] bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden"
         >
           <div className="px-4 py-3 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-2">
             <div>

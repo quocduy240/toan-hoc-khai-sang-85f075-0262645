@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Lang } from '../types/app';
+import { DraggableFloatingSurface } from './DraggableFloatingSurface';
 
 export type SupportChannel = 'zalo' | 'messenger' | 'whatsapp';
 
@@ -357,38 +358,26 @@ export function SupportChatWidget({
     : null;
 
   return (
-    <div
-      role="dialog"
-      aria-label={lang === 'vi' ? 'Cửa sổ chat hỗ trợ trực tuyến' : 'Live Support Chat Window'}
-      className="fixed bottom-18 right-4 left-4 sm:left-auto sm:w-[420px] max-h-[82vh] z-40 bg-white border border-slate-300 rounded-xl shadow-lg flex flex-col overflow-hidden"
+    <DraggableFloatingSurface
+      storageKey="tks-support-chat"
+      isOpen={open}
+      onClose={onClose}
+      title={
+        lang === 'vi'
+          ? 'Hỗ trợ · Zalo, Messenger & WhatsApp'
+          : 'Live Support · Zalo, Messenger & WhatsApp'
+      }
+      subtitle={
+        lang === 'vi'
+          ? 'Tư vấn viên đang trực · 08:00 – 22:00 (GMT+7)'
+          : 'Advisors on duty · 08:00 – 22:00 (GMT+7)'
+      }
+      defaultWidth={430}
+      expandedWidth={560}
+      initialCorner="bottom-right"
+      zIndexClass="z-50"
     >
-      {/* Header */}
-      <div className="px-5 py-4 bg-[#0F2D52] text-white flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="font-mono text-[11px] text-slate-300 flex items-center gap-1.5 tabular-nums">
-            <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {lang === 'vi'
-                ? 'Tư vấn viên đang trực · 08:00 – 22:00 (GMT+7)'
-                : 'Advisors on duty · 08:00 – 22:00 (GMT+7)'}
-            </span>
-          </p>
-          <h3 className="text-sm font-bold text-white mt-0.5 truncate">
-            {lang === 'vi'
-              ? 'Hỗ trợ · Zalo, Messenger & WhatsApp'
-              : 'Live Support · Zalo, Messenger & WhatsApp'}
-          </h3>
-        </div>
-
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={lang === 'vi' ? 'Đóng cửa sổ chat hỗ trợ' : 'Close support chat'}
-          className="w-8 h-8 rounded-md hover:bg-white/10 flex items-center justify-center text-white shrink-0 cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
+      <div className="flex flex-col max-h-[68dvh]">
 
       {/* On-Duty Advisors Switcher (Zalo / Messenger / WhatsApp) */}
       <div className="p-3.5 bg-[#F8FAFC] border-b border-slate-200 space-y-2.5">
@@ -602,6 +591,7 @@ export function SupportChatWidget({
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </DraggableFloatingSurface>
   );
 }
