@@ -2415,6 +2415,10 @@ export function BackendCmsPortal({
                 else if (actionId === 'open_backend_roster') setActiveTab('academy_roster');
                 else if (actionId === 'open_backend_youtube') setActiveTab('youtube_archive');
                 else if (actionId === 'open_backend_inbox') setActiveTab('upgrade_inbox');
+                else if (actionId === 'open_backend_cloudflare') setActiveTab('cloudflare_edge');
+                else if (actionId === 'open_backend_erp') setActiveTab('erp_overview');
+                else if (actionId === 'open_live_watch') onOpenPublicLiveWatch?.();
+                else if (actionId === 'open_meet_exam') onOpenGoogleMeetPreview?.('exam');
                 else if (actionId === 'open_zpd') onOpenZpdClassroom();
                 else if (actionId === 'open_library') onOpenLibrary?.();
                 else if (actionId === 'open_recordings') onOpenRecordingsArchive?.();

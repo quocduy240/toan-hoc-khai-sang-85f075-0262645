@@ -43,6 +43,9 @@ import {
   Focus,
   Video,
   Share2,
+  Layers,
+  Ungroup,
+  Check,
 } from 'lucide-react';
 import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
@@ -57,6 +60,11 @@ import {
 } from '../data/zpdClassroomData';
 import {
   DEFAULT_TEACHER_WORKSPACE_LAYOUT,
+  type AiClusterSuggestion,
+  type BaseBoardId,
+  type BoardCluster,
+  type BoardClusterId,
+  type BoardMetaOverride,
   type BoardWhiteboardData,
   type CalcMirrorKeystroke,
   type ClassEnrollmentRequest,
@@ -67,6 +75,7 @@ import {
   type MediaQuestionItem,
   type PrincipalClassRadarItem,
   type PrincipalWhisperMessage,
+  type SavedClusterPreset,
   type SharedClassroomState,
   type SpotlightSectionKey,
   type TeacherLayoutPresetId,
@@ -78,6 +87,20 @@ import {
   type ZpdDistributionMap,
   type ZpdDistributionRule,
 } from '../types/zpdWhiteboard';
+import {
+  BOARD_SHORT_CODES,
+  CLUSTER_TONE_STYLES,
+  applyGroupsToClusters,
+  clustersToGroups,
+  computeLocalZpdClusterSuggestion,
+  createDefaultFourClusters,
+  getClusterWhiteboardId,
+  getEffectiveBoards,
+  mergeSelectedBoardsInClusters,
+  sanitizeBoardClusters,
+  splitEntireCluster,
+  splitSingleBoardFromCluster,
+} from '../utils/boardClusterUtils';
 import {
   createInitialPlatformGovernanceConfig,
   type PlatformGovernanceConfig,
@@ -98,6 +121,7 @@ import { MathFormula } from './MathFormula';
 import { SharedWhiteboardCanvas } from './SharedWhiteboardCanvas';
 import { ZpdDistributionMatrix } from './ZpdDistributionMatrix';
 import { LiveMeetStage } from './LiveMeetStage';
+import { BoardClusterControlBar } from './BoardClusterControlBar';
 import { MultimodalQuestionHub } from './MultimodalQuestionHub';
 import { ParentObserverAndPrincipalPanel } from './ParentObserverAndPrincipalPanel';
 import { ClassroomSmartCultureDock } from './ClassroomSmartCultureDock';
@@ -451,7 +475,6 @@ export function ZpdMultiBoardClassroom({
     []
   );
   const [roleView, setRoleView] = useState<ClassroomRole>(initialRole || 'teacher');
-  const [boards] = useState<ZpdBoardConfig[]>(INITIAL_ZPD_BOARDS);
 
   // Real-time room & shared authoritative state
   const resolvedInitRoom = initialRoomId?.trim() || 'tks-zpd-room-1';
@@ -460,6 +483,19 @@ export function ZpdMultiBoardClassroom({
   const [sharedState, setSharedState] = useState<SharedClassroomState>(() =>
     createDefaultSharedClassroomState(resolvedInitRoom)
   );
+  const boards = useMemo<ZpdBoardConfig[]>(
+    () => getEffectiveBoards(INITIAL_ZPD_BOARDS, sharedState.boardMetaOverrides),
+    [sharedState.boardMetaOverrides]
+  );
+
+  // Dynamic Custom Board Clustering local UX state (selection, undo stack, AI suggestion)
+  const [selectedClusterBoards, setSelectedClusterBoards] = useState<BaseBoardId[]>([]);
+  const [clusterUndoStack, setClusterUndoStack] = useState<BoardCluster[][]>([]);
+  const [aiClusterSuggestion, setAiClusterSuggestion] = useState<AiClusterSuggestion | null>(null);
+  const [aiClusterLoading, setAiClusterLoading] = useState<boolean>(false);
+  const [studentClusterProblemBoardId, setStudentClusterProblemBoardId] =
+    useState<BaseBoardId | null>(null);
+
   const [wsStatus, setWsStatus] = useState<RealtimeConnectionStatus>('connecting');
   const [peers, setPeers] = useState<ClassroomPeer[]>([]);
   const [selfPeerId, setSelfPeerId] = useState<string | null>(null);
@@ -611,6 +647,9 @@ export function ZpdMultiBoardClassroom({
   const {
     students,
     boardTiers,
+    boardClusters,
+    savedClusterPresets,
+    boardMetaOverrides,
     focusedBoardId,
     bridgeActive,
     bridgeScaffoldStep,
@@ -624,6 +663,11 @@ export function ZpdMultiBoardClassroom({
     classRequests,
     parentReports,
   } = sharedState;
+
+  const activeClusters = useMemo(
+    () => sanitizeBoardClusters(boardClusters, boards),
+    [boardClusters, boards]
+  );
 
   const activeBridge = CROSS_GRADE_BRIDGES[0];
   const activeStudent = useMemo(
@@ -653,9 +697,44 @@ export function ZpdMultiBoardClassroom({
     return activeStudentOwnBoard;
   }, [activeStudentRule.targetBoardId, boards, activeStudentOwnBoard]);
 
+  // Check if student's resolved board is currently merged inside a Teacher custom cluster (>=2 boards)
+  const studentActiveCluster = useMemo(
+    () =>
+      activeClusters.find((c) => c.boardIds.includes(studentResolvedBoard.id as BaseBoardId)) ||
+      null,
+    [activeClusters, studentResolvedBoard.id]
+  );
+  const studentInMergedCluster = Boolean(
+    !studentShowingBridge && studentActiveCluster && studentActiveCluster.boardIds.length >= 2
+  );
+
+  useEffect(() => {
+    setStudentClusterProblemBoardId(null);
+  }, [activeStudent.id, studentActiveCluster?.id, studentActiveCluster?.boardIds.length]);
+
+  const studentDisplayedProblemBoard: ZpdBoardConfig = useMemo(() => {
+    if (
+      studentInMergedCluster &&
+      studentActiveCluster &&
+      studentClusterProblemBoardId &&
+      studentActiveCluster.boardIds.includes(studentClusterProblemBoardId)
+    ) {
+      return (
+        boards.find((b) => b.id === studentClusterProblemBoardId) || studentResolvedBoard
+      );
+    }
+    return studentResolvedBoard;
+  }, [
+    studentInMergedCluster,
+    studentActiveCluster,
+    studentClusterProblemBoardId,
+    boards,
+    studentResolvedBoard,
+  ]);
+
   const studentResolvedTier: ZpdZone =
     activeStudentRule.forcedTier === 'auto'
-      ? boardTiers[studentResolvedBoard.id] || 'zpd'
+      ? boardTiers[studentDisplayedProblemBoard.id] || 'zpd'
       : activeStudentRule.forcedTier;
 
   const studentEffectiveScaffold = Math.max(
@@ -663,7 +742,11 @@ export function ZpdMultiBoardClassroom({
     activeStudentRule.minScaffoldLevel
   ) as 0 | 1 | 2 | 3;
 
-  const studentWhiteboardId = studentShowingBridge ? 'bridge' : studentResolvedBoard.id;
+  const studentWhiteboardId = studentShowingBridge
+    ? 'bridge'
+    : studentInMergedCluster && studentActiveCluster
+      ? getClusterWhiteboardId(studentActiveCluster)
+      : studentResolvedBoard.id;
 
   const stuckStudents = useMemo(
     () => students.filter((s) => s.zpdState === 'stuck'),
@@ -808,6 +891,9 @@ export function ZpdMultiBoardClassroom({
           | 'interceptParam'
           | 'tangentX'
           | 'boardTiers'
+          | 'boardClusters'
+          | 'savedClusterPresets'
+          | 'boardMetaOverrides'
           | 'students'
         >
       >
@@ -824,6 +910,217 @@ export function ZpdMultiBoardClassroom({
     },
     []
   );
+
+  // =========================================================================
+  // DYNAMIC 2 / 3 / 4-BOARD CLUSTER MERGE / SPLIT / PRESET / AI HANDLERS
+  // =========================================================================
+  const commitClusterChange = useCallback(
+    (nextClusters: BoardCluster[], summary: string, recordUndo = true) => {
+      if (recordUndo) {
+        setClusterUndoStack((prev) => [...prev.slice(-9), activeClusters]);
+      }
+      const nextFocused =
+        focusedBoardId &&
+        nextClusters.some(
+          (c) => c.id === focusedBoardId || (c.boardIds.length === 1 && c.boardIds[0] === focusedBoardId)
+        )
+          ? focusedBoardId
+          : null;
+      dispatchClassroomPatch({
+        boardClusters: nextClusters,
+        focusedBoardId: nextFocused,
+      });
+      setSyncNotice({ type: 'ok', text: summary });
+      appendActivityLog({
+        category: 'teacher_action',
+        actorName: currentDisplayName,
+        actorRole: 'teacher',
+        boardLabel: `${nextClusters.length} CỤM`,
+        summary,
+      });
+    },
+    [activeClusters, focusedBoardId, dispatchClassroomPatch, appendActivityLog, currentDisplayName]
+  );
+
+  const handleToggleSelectClusterBoard = useCallback((boardId: BaseBoardId) => {
+    setSelectedClusterBoards((prev) =>
+      prev.includes(boardId) ? prev.filter((id) => id !== boardId) : [...prev, boardId]
+    );
+  }, []);
+
+  const handleMergeSelectedClusterBoards = useCallback(() => {
+    if (selectedClusterBoards.length < 2) return;
+    const nextClusters = mergeSelectedBoardsInClusters(activeClusters, selectedClusterBoards, boards);
+    const labelCodes = selectedClusterBoards.map((id) => BOARD_SHORT_CODES[id]).join(' + ');
+    commitClusterChange(
+      nextClusters,
+      `Đã gom ${selectedClusterBoards.length} bảng (${labelCodes}) thành 1 cụm chung bảng vẽ CAD & giữ tab đề từng lớp.`
+    );
+    setSelectedClusterBoards([]);
+  }, [selectedClusterBoards, activeClusters, boards, commitClusterChange]);
+
+  const handleApplyClusterGroups = useCallback(
+    (groups: BaseBoardId[][], label?: string) => {
+      const nextClusters = applyGroupsToClusters(groups, boards);
+      commitClusterChange(
+        nextClusters,
+        `Đã chuyển sơ đồ lớp sang "${label || `${nextClusters.length} cụm bảng`}" (đồng bộ tức thì tới học sinh).`
+      );
+      setSelectedClusterBoards([]);
+    },
+    [boards, commitClusterChange]
+  );
+
+  const handleResetFourClusters = useCallback(() => {
+    const nextClusters = createDefaultFourClusters(boards);
+    commitClusterChange(
+      nextClusters,
+      'Đã tách toàn bộ về 4 bảng độc lập (giữ nguyên toàn bộ nét vẽ cũ trên từng bảng).'
+    );
+    setSelectedClusterBoards([]);
+  }, [boards, commitClusterChange]);
+
+  const handleUndoClusterChange = useCallback(() => {
+    if (clusterUndoStack.length === 0) return;
+    const prevSnapshot = clusterUndoStack[clusterUndoStack.length - 1];
+    setClusterUndoStack((prev) => prev.slice(0, -1));
+    commitClusterChange(
+      sanitizeBoardClusters(prevSnapshot, boards),
+      'Đã hoàn tác về sơ đồ gom/tách bảng trước đó.',
+      false
+    );
+  }, [clusterUndoStack, boards, commitClusterChange]);
+
+  const handleSplitSingleBoard = useCallback(
+    (boardId: BaseBoardId) => {
+      const nextClusters = splitSingleBoardFromCluster(activeClusters, boardId, boards);
+      commitClusterChange(
+        nextClusters,
+        `Đã tách riêng ${BOARD_SHORT_CODES[boardId]} ra bảng độc lập (khôi phục nguyên vẹn nét vẽ gốc của ${BOARD_SHORT_CODES[boardId]}).`
+      );
+    },
+    [activeClusters, boards, commitClusterChange]
+  );
+
+  const handleSplitEntireCluster = useCallback(
+    (clusterId: BoardClusterId) => {
+      const target = activeClusters.find((c) => c.id === clusterId);
+      const nextClusters = splitEntireCluster(activeClusters, clusterId, boards);
+      commitClusterChange(
+        nextClusters,
+        `Đã tách toàn bộ "${target?.name || clusterId}" về các bảng độc lập.`
+      );
+    },
+    [activeClusters, boards, commitClusterChange]
+  );
+
+  const handleSwitchClusterProblemTab = useCallback(
+    (clusterId: BoardClusterId, problemBoardId: BaseBoardId) => {
+      const nextClusters = activeClusters.map((c) =>
+        c.id === clusterId ? { ...c, activeProblemBoardId: problemBoardId } : c
+      );
+      dispatchClassroomPatch({ boardClusters: nextClusters });
+    },
+    [activeClusters, dispatchClassroomPatch]
+  );
+
+  const handleSaveClusterPreset = useCallback(
+    (name: string, description?: string) => {
+      const newPreset: SavedClusterPreset = {
+        id: `custom-${Date.now()}`,
+        name: name.trim().slice(0, 60),
+        description: description?.trim().slice(0, 120) || undefined,
+        groups: clustersToGroups(activeClusters),
+        createdAt: new Date().toISOString(),
+      };
+      const nextPresets = [...savedClusterPresets.slice(0, 15), newPreset];
+      dispatchClassroomPatch({ savedClusterPresets: nextPresets });
+      setSyncNotice({
+        type: 'ok',
+        text: `Đã lưu sơ đồ mẫu "${newPreset.name}" vào thư viện phòng học.`,
+      });
+    },
+    [activeClusters, savedClusterPresets, dispatchClassroomPatch]
+  );
+
+  const handleDeleteClusterPreset = useCallback(
+    (presetId: string) => {
+      const nextPresets = savedClusterPresets.filter((p) => p.id !== presetId);
+      if (nextPresets.length === 0) return;
+      dispatchClassroomPatch({ savedClusterPresets: nextPresets });
+    },
+    [savedClusterPresets, dispatchClassroomPatch]
+  );
+
+  const handleSaveBoardMetaOverrides = useCallback(
+    (overrides: Record<string, BoardMetaOverride>) => {
+      const nextEffectiveBoards = getEffectiveBoards(INITIAL_ZPD_BOARDS, overrides);
+      const refreshedClusters = activeClusters.map((c) =>
+        c.boardIds.length === 1
+          ? {
+              ...c,
+              name: `${nextEffectiveBoards.find((b) => b.id === c.boardIds[0])?.boardNumber || c.boardIds[0]} · ${nextEffectiveBoards.find((b) => b.id === c.boardIds[0])?.gradeLabel || ''}`,
+            }
+          : c
+      );
+      dispatchClassroomPatch({
+        boardMetaOverrides: overrides,
+        boardClusters: refreshedClusters,
+      });
+      setSyncNotice({
+        type: 'ok',
+        text: 'Đã cập nhật khối lớp & chủ đề cho 4 bảng và đồng bộ tới toàn bộ phòng học.',
+      });
+    },
+    [activeClusters, dispatchClassroomPatch]
+  );
+
+  const handleRequestAiClusterSuggestion = useCallback(async () => {
+    setAiClusterLoading(true);
+    try {
+      const resp = await fetch('/api/zpd/suggest-clusters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId,
+          boards: boards.map((b) => ({
+            id: b.id,
+            boardNumber: b.boardNumber,
+            gradeLabel: b.gradeLabel,
+            topicVi: b.topicVi,
+          })),
+          students: students.map((s) => ({
+            id: s.id,
+            name: s.name,
+            grade: s.grade,
+            boardId: s.boardId,
+            zpdState: s.zpdState,
+            stuckReasonVi: s.stuckReasonVi,
+          })),
+          pendingQuestions: mediaQuestions
+            .filter((q) => q.status !== 'resolved')
+            .map((q) => ({
+              id: q.id,
+              studentName: q.studentName,
+              grade: q.grade,
+              boardId: q.boardId,
+              text: q.text,
+            })),
+        }),
+      });
+      if (!resp.ok) throw new Error('API error');
+      const data = (await resp.json()) as { suggestion?: AiClusterSuggestion };
+      if (data.suggestion) {
+        setAiClusterSuggestion(data.suggestion);
+      } else {
+        setAiClusterSuggestion(computeLocalZpdClusterSuggestion(boards, students, mediaQuestions));
+      }
+    } catch {
+      setAiClusterSuggestion(computeLocalZpdClusterSuggestion(boards, students, mediaQuestions));
+    } finally {
+      setAiClusterLoading(false);
+    }
+  }, [roomId, boards, students, mediaQuestions]);
 
   // Teacher Distribution Handlers
   const handleUpdateDistributionRule = useCallback(
@@ -1658,9 +1955,13 @@ export function ZpdMultiBoardClassroom({
     }
   }
 
-  const visibleBoards = focusedBoardId
-    ? boards.filter((b) => b.id === focusedBoardId)
-    : boards;
+  const visibleClusters = useMemo(() => {
+    if (!focusedBoardId) return activeClusters;
+    const matched = activeClusters.filter(
+      (c) => c.id === focusedBoardId || c.boardIds.includes(focusedBoardId as BaseBoardId)
+    );
+    return matched.length > 0 ? matched : activeClusters;
+  }, [activeClusters, focusedBoardId]);
 
   const teacherPeersCount = peers.filter((p) => p.role === 'teacher').length;
   const studentPeersCount = peers.filter((p) => p.role === 'student').length;
@@ -2924,85 +3225,236 @@ export function ZpdMultiBoardClassroom({
                 </section>
               )}
 
-              {/* 4-BOARD PARALLEL WALL (OR FOCUSED SINGLE BOARD) */}
+              {/* TEACHER DYNAMIC 2/3/4-BOARD CLUSTER CONTROL BAR */}
+              <BoardClusterControlBar
+                boards={boards}
+                clusters={activeClusters}
+                students={students}
+                selectedBoardIds={selectedClusterBoards}
+                savedPresets={savedClusterPresets}
+                boardMetaOverrides={boardMetaOverrides}
+                undoCount={clusterUndoStack.length}
+                aiSuggestion={aiClusterSuggestion}
+                aiLoading={aiClusterLoading}
+                onToggleSelectBoard={handleToggleSelectClusterBoard}
+                onClearSelection={() => setSelectedClusterBoards([])}
+                onMergeSelected={handleMergeSelectedClusterBoards}
+                onApplyGroups={handleApplyClusterGroups}
+                onResetFourBoards={handleResetFourClusters}
+                onUndo={handleUndoClusterChange}
+                onSavePreset={handleSaveClusterPreset}
+                onDeletePreset={handleDeleteClusterPreset}
+                onSaveBoardMetaOverrides={handleSaveBoardMetaOverrides}
+                onRequestAiSuggestion={handleRequestAiClusterSuggestion}
+                onDismissAiSuggestion={() => setAiClusterSuggestion(null)}
+              />
+
+              {/* DYNAMIC CLUSTERED BOARD WALL (1, 2, 3, OR 4 CLUSTERS — OR FOCUSED SINGLE CLUSTER) */}
               <div
                 className={
-                  focusedBoardId
+                  focusedBoardId || visibleClusters.length === 1
                     ? 'grid grid-cols-1 gap-5'
                     : 'grid grid-cols-1 md:grid-cols-2 gap-5'
                 }
               >
-                {visibleBoards.map((board) => {
+                {visibleClusters.map((cluster) => {
+                  const isMerged = cluster.boardIds.length >= 2;
+                  const clusterBoards = cluster.boardIds
+                    .map((bid) => boards.find((b) => b.id === bid))
+                    .filter((b): b is ZpdBoardConfig => Boolean(b));
+                  const board =
+                    boards.find((b) => b.id === cluster.activeProblemBoardId) ||
+                    clusterBoards[0] ||
+                    boards[0];
+                  const canvasKey = getClusterWhiteboardId(cluster);
+                  const zoomKey = isMerged ? cluster.id : board.id;
                   const activeTier = boardTiers[board.id] || 'zpd';
                   const problem = board.tiers[activeTier];
-                  const boardStudents = students.filter((s) => s.boardId === board.id);
+                  const boardStudents = students.filter((s) =>
+                    cluster.boardIds.includes(s.boardId as BaseBoardId)
+                  );
                   const boardStuckCount = boardStudents.filter((s) => s.zpdState === 'stuck').length;
-                  const isFocused = focusedBoardId === board.id;
-                  const surfaceMode = isFocused
-                    ? 'split'
-                    : boardSurfaceModes[board.id] || 'mafs';
-                  const wbData = boardWhiteboards[board.id] || EMPTY_WHITEBOARD;
+                  const isFocused =
+                    focusedBoardId === cluster.id ||
+                    (!isMerged && focusedBoardId === board.id);
+                  const surfaceMode =
+                    isFocused || visibleClusters.length === 1
+                      ? 'split'
+                      : boardSurfaceModes[canvasKey] ||
+                        boardSurfaceModes[board.id] ||
+                        'whiteboard';
+                  const wbData = boardWhiteboards[canvasKey] || EMPTY_WHITEBOARD;
                   const wbCount = wbData.strokes.length + wbData.notes.length;
                   const boardPendingQuestions = mediaQuestions.filter(
-                    (q) => q.boardId === board.id && q.status !== 'resolved'
+                    (q) =>
+                      cluster.boardIds.includes(q.boardId as BaseBoardId) &&
+                      q.status !== 'resolved'
                   );
+                  const tone = CLUSTER_TONE_STYLES[cluster.colorTone];
+                  const isSingleSelected =
+                    !isMerged && selectedClusterBoards.includes(board.id as BaseBoardId);
 
                   return (
                     <article
-                      key={board.id}
+                      key={cluster.id}
                       className={`bg-white rounded-xl overflow-hidden flex flex-col ${
                         boardPendingQuestions.length > 0
                           ? 'border-2 border-[#C8102E]'
-                          : 'border border-slate-200'
+                          : isMerged
+                            ? `border-2 ${tone.border}`
+                            : isSingleSelected
+                              ? 'border-2 border-[#C8102E]'
+                              : 'border border-slate-200'
                       }`}
                     >
-                      {/* Board Header */}
-                      <div className="px-4 py-3 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-                            <span className="font-bold text-[#C8102E]">{board.boardNumber}</span>
-                            <span aria-hidden="true" className="text-slate-400">
-                              ·
-                            </span>
-                            <span className="font-bold text-[#0F2D52]">{board.gradeLabel}</span>
-                            {boardStuckCount > 0 && (
-                              <>
+                      {/* Cluster / Board Header */}
+                      <div
+                        className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+                          isMerged
+                            ? `${tone.headerBg} border-white/15`
+                            : 'bg-[#F8FAFC] border-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          {isMerged ? (
+                            <>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="font-mono font-bold inline-flex items-center gap-1 text-amber-200">
+                                  <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>CỤM GOM {cluster.boardIds.length} BẢNG</span>
+                                </span>
+                                {boardStuckCount > 0 && (
+                                  <span className="font-mono font-bold px-1.5 py-0.5 rounded bg-white/15 text-white tabular-nums">
+                                    {boardStuckCount} Bế tắc
+                                  </span>
+                                )}
+                                {boardPendingQuestions.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOpenQuestionPopup(boardPendingQuestions[0])
+                                    }
+                                    className="px-2 py-0.5 rounded bg-white text-[#C8102E] hover:bg-red-50 font-sans text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <BellRing className="w-3 h-3" aria-hidden="true" />
+                                    <span>{boardPendingQuestions.length} tin mới · Mở</span>
+                                  </button>
+                                )}
+                              </div>
+                              <h3 className="font-display text-sm font-bold text-white truncate mt-0.5">
+                                {cluster.name}
+                              </h3>
+                              {/* Individual Board Member Badges with 1-Click × Tách */}
+                              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                {clusterBoards.map((member) => (
+                                  <span
+                                    key={member.id}
+                                    className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded bg-white/15 text-white text-[11px] font-medium"
+                                  >
+                                    <span className="font-mono font-bold">
+                                      {BOARD_SHORT_CODES[member.id as BaseBoardId]}
+                                    </span>
+                                    <span>{member.gradeLabel}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleSplitSingleBoard(member.id as BaseBoardId)
+                                      }
+                                      title={`Tách riêng ${member.boardNumber} (${member.gradeLabel}) ra khỏi cụm`}
+                                      className="ml-0.5 px-1 py-0.5 rounded bg-black/25 hover:bg-[#C8102E] text-white text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                                    >
+                                      <X className="w-2.5 h-2.5" aria-hidden="true" />
+                                      <span>Tách</span>
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleSelectClusterBoard(board.id as BaseBoardId)
+                                  }
+                                  title="Tích chọn bảng này để gom với bảng khác"
+                                  aria-pressed={isSingleSelected}
+                                  className={`w-4 h-4 rounded border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                    isSingleSelected
+                                      ? 'border-[#C8102E] bg-[#C8102E] text-white'
+                                      : 'border-slate-300 bg-white hover:border-[#0F2D52]'
+                                  }`}
+                                >
+                                  {isSingleSelected && (
+                                    <Check className="w-3 h-3" aria-hidden="true" />
+                                  )}
+                                </button>
+                                <span className="font-bold text-[#C8102E]">
+                                  {board.boardNumber}
+                                </span>
                                 <span aria-hidden="true" className="text-slate-400">
                                   ·
                                 </span>
-                                <span className="font-semibold text-[#C8102E]">
-                                  {boardStuckCount} Bế tắc
+                                <span className="font-bold text-[#0F2D52]">
+                                  {board.gradeLabel}
                                 </span>
-                              </>
-                            )}
-                            {boardPendingQuestions.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenQuestionPopup(boardPendingQuestions[0])}
-                                className="px-2 py-0.5 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white font-sans text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <BellRing className="w-3 h-3" aria-hidden="true" />
-                                <span>{boardPendingQuestions.length} tin mới · Mở Popup</span>
-                              </button>
-                            )}
-                          </div>
-                          <h3 className="font-display text-sm font-bold text-[#0F2D52] truncate mt-0.5">
-                            {board.topicVi}
-                          </h3>
+                                {boardStuckCount > 0 && (
+                                  <>
+                                    <span aria-hidden="true" className="text-slate-400">
+                                      ·
+                                    </span>
+                                    <span className="font-semibold text-[#C8102E]">
+                                      {boardStuckCount} Bế tắc
+                                    </span>
+                                  </>
+                                )}
+                                {boardPendingQuestions.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOpenQuestionPopup(boardPendingQuestions[0])
+                                    }
+                                    className="px-2 py-0.5 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white font-sans text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <BellRing className="w-3 h-3" aria-hidden="true" />
+                                    <span>
+                                      {boardPendingQuestions.length} tin mới · Mở Popup
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                              <h3 className="font-display text-sm font-bold text-[#0F2D52] truncate mt-0.5">
+                                {board.topicVi}
+                              </h3>
+                            </>
+                          )}
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {/* Per-Board Individual Zoom (80% - 150%) */}
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {isMerged && (
+                            <button
+                              type="button"
+                              onClick={() => handleSplitEntireCluster(cluster.id)}
+                              title="Tách toàn bộ cụm này về các bảng độc lập"
+                              className="h-8 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              <Ungroup className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Tách cả cụm</span>
+                            </button>
+                          )}
+
+                          {/* Per-Cluster / Per-Board Individual Zoom (80% - 150%) */}
                           <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden h-8">
                             <button
                               type="button"
                               onClick={() =>
                                 setBoardZooms((prev) => ({
                                   ...prev,
-                                  [board.id]: Math.max(80, (prev[board.id] || 100) - 10),
+                                  [zoomKey]: Math.max(80, (prev[zoomKey] || 100) - 10),
                                 }))
                               }
-                              title="Thu nhỏ riêng bảng này"
+                              title="Thu nhỏ riêng khung này"
                               className="px-1.5 h-full text-xs font-bold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
                             >
                               −
@@ -3010,64 +3462,66 @@ export function ZpdMultiBoardClassroom({
                             <button
                               type="button"
                               onClick={() =>
-                                setBoardZooms((prev) => ({ ...prev, [board.id]: 100 }))
+                                setBoardZooms((prev) => ({ ...prev, [zoomKey]: 100 }))
                               }
-                              title="Đưa tỷ lệ bảng này về 100%"
+                              title="Đưa tỷ lệ về 100%"
                               className="px-1.5 h-full text-[10px] font-mono font-bold text-[#0F2D52] border-x border-slate-200 hover:bg-slate-100 tabular-nums cursor-pointer"
                             >
-                              {boardZooms[board.id] || 100}%
+                              {boardZooms[zoomKey] || 100}%
                             </button>
                             <button
                               type="button"
                               onClick={() =>
                                 setBoardZooms((prev) => ({
                                   ...prev,
-                                  [board.id]: Math.min(150, (prev[board.id] || 100) + 10),
+                                  [zoomKey]: Math.min(150, (prev[zoomKey] || 100) + 10),
                                 }))
                               }
-                              title="Phóng to riêng bảng này"
+                              title="Phóng to riêng khung này"
                               className="px-1.5 h-full text-xs font-bold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
                             >
                               +
                             </button>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleQuickDistributeBoardToZpd(
-                                board.id as DistributionTargetBoardId,
-                                `${board.boardNumber} (${board.gradeLabel})`,
-                                'stuck'
-                              );
-                              appendActivityLog({
-                                category: 'teacher_action',
-                                actorName: 'ThS. Nguyễn Minh Khôi',
-                                actorRole: 'teacher',
-                                boardLabel: board.boardNumber,
-                                summary: `Đồng bộ nhanh ${board.boardNumber} (${board.gradeLabel}) tới nhóm học sinh đang bế tắc.`,
-                              });
-                            }}
-                            title="Đồng bộ nhanh góc nhìn bảng này tới nhóm HS Đang bế tắc"
-                            className="h-8 px-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[10px] font-semibold text-[#C8102E] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          >
-                            <Radio className="w-3 h-3" aria-hidden="true" />
-                            <span>Phát → Bế tắc</span>
-                          </button>
+                          {!isMerged && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleQuickDistributeBoardToZpd(
+                                  board.id as DistributionTargetBoardId,
+                                  `${board.boardNumber} (${board.gradeLabel})`,
+                                  'stuck'
+                                );
+                                appendActivityLog({
+                                  category: 'teacher_action',
+                                  actorName: currentDisplayName,
+                                  actorRole: 'teacher',
+                                  boardLabel: board.boardNumber,
+                                  summary: `Đồng bộ nhanh ${board.boardNumber} (${board.gradeLabel}) tới nhóm học sinh đang bế tắc.`,
+                                });
+                              }}
+                              title="Đồng bộ nhanh góc nhìn bảng này tới nhóm HS Đang bế tắc"
+                              className="h-8 px-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[10px] font-semibold text-[#C8102E] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              <Radio className="w-3 h-3" aria-hidden="true" />
+                              <span>Phát → Bế tắc</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
                             onClick={() =>
                               dispatchClassroomPatch({
-                                focusedBoardId: isFocused ? null : board.id,
+                                focusedBoardId: isFocused ? null : isMerged ? cluster.id : board.id,
                               })
                             }
-                            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[11px] font-semibold text-[#0F2D52] inline-flex items-center gap-1 cursor-pointer"
+                            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[11px] font-semibold text-[#0F2D52] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                           >
                             {isFocused ? (
                               <>
                                 <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Lưới 4 bảng</span>
+                                <span>Về lưới cụm</span>
                               </>
                             ) : (
                               <>
@@ -3078,6 +3532,45 @@ export function ZpdMultiBoardClassroom({
                           </button>
                         </div>
                       </div>
+
+                      {/* PER-GRADE PROBLEM TABS (Displayed when >=2 boards are merged into 1 cluster) */}
+                      {isMerged && (
+                        <div className="px-4 py-2 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 overflow-x-auto">
+                            <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap mr-1">
+                              Tab đề từng lớp:
+                            </span>
+                            {clusterBoards.map((member) => {
+                              const isTabActive = member.id === board.id;
+                              return (
+                                <button
+                                  key={member.id}
+                                  type="button"
+                                  onClick={() =>
+                                    handleSwitchClusterProblemTab(
+                                      cluster.id,
+                                      member.id as BaseBoardId
+                                    )
+                                  }
+                                  className={`min-h-[32px] px-2.5 rounded-md text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                                    isTabActive
+                                      ? 'bg-[#0F2D52] text-white'
+                                      : 'bg-white border border-slate-200 text-[#0F2D52] hover:border-[#0F2D52]'
+                                  }`}
+                                >
+                                  <span className="font-mono font-bold mr-1">
+                                    {BOARD_SHORT_CODES[member.id as BaseBoardId]}
+                                  </span>
+                                  <span>{member.gradeLabel}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
+                            1 Bảng vẽ CAD + 1 Đồ thị chung · Đồng bộ {boardStudents.length} HS
+                          </span>
+                        </div>
+                      )}
 
                       {/* Vygotsky 3-Zone Tier Switcher + Canvas Mode Toggle */}
                       <div className="px-4 py-2 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-white">
@@ -3113,12 +3606,12 @@ export function ZpdMultiBoardClassroom({
                           })}
                         </div>
 
-                        {!isFocused && (
+                        {!isFocused && visibleClusters.length > 1 && (
                           <div className="inline-flex rounded-md border border-slate-200 p-0.5 bg-[#F8FAFC] text-[10px]">
                             <button
                               type="button"
                               onClick={() =>
-                                setBoardSurfaceModes((p) => ({ ...p, [board.id]: 'mafs' }))
+                                setBoardSurfaceModes((p) => ({ ...p, [canvasKey]: 'mafs' }))
                               }
                               className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                                 surfaceMode === 'mafs'
@@ -3131,7 +3624,10 @@ export function ZpdMultiBoardClassroom({
                             <button
                               type="button"
                               onClick={() =>
-                                setBoardSurfaceModes((p) => ({ ...p, [board.id]: 'whiteboard' }))
+                                setBoardSurfaceModes((p) => ({
+                                  ...p,
+                                  [canvasKey]: 'whiteboard',
+                                }))
                               }
                               className={`px-2 py-0.5 rounded font-semibold inline-flex items-center gap-1 cursor-pointer ${
                                 surfaceMode === 'whiteboard'
@@ -3142,6 +3638,19 @@ export function ZpdMultiBoardClassroom({
                               <PenTool className="w-2.5 h-2.5" aria-hidden="true" />
                               <span>Bảng ({wbCount})</span>
                             </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBoardSurfaceModes((p) => ({ ...p, [canvasKey]: 'split' }))
+                              }
+                              className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                                surfaceMode === 'split'
+                                  ? 'bg-[#0F2D52] text-white'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              Song song
+                            </button>
                           </div>
                         )}
                       </div>
@@ -3149,10 +3658,10 @@ export function ZpdMultiBoardClassroom({
                       {/* Board Problem + Interactive Mafs / Shared Whiteboard (Independently Zoomable Per Sub-Component!) */}
                       <div
                         className="p-4 space-y-3 flex-1 overflow-auto"
-                        style={{ zoom: (boardZooms[board.id] || 100) / 100 }}
+                        style={{ zoom: (boardZooms[zoomKey] || 100) / 100 }}
                       >
                         <ZoomableClassroomBlock
-                          title={`Đề bài & Công thức (${board.boardNumber})`}
+                          title={`Đề bài & Công thức (${board.boardNumber} · ${board.gradeLabel})`}
                           subtitle={problem.labelVi}
                           zoomPercent={teacherLayout.componentZooms[`${board.id}-problem`] || 100}
                           onZoomChange={(z) => setTeacherComponentZoom(`${board.id}-problem`, z)}
@@ -3237,37 +3746,47 @@ export function ZpdMultiBoardClassroom({
                               surfaceMode === 'whiteboard' || surfaceMode === 'split' ? (
                                 <ZoomableClassroomBlock
                                   key="whiteboard"
-                                  title={`Bảng vẽ CAD (${board.boardNumber})`}
+                                  title={
+                                    isMerged
+                                      ? `Bảng vẽ CAD Chung (${cluster.name})`
+                                      : `Bảng vẽ CAD (${board.boardNumber})`
+                                  }
                                   zoomPercent={
-                                    teacherLayout.componentZooms[`${board.id}-whiteboard`] || 100
+                                    teacherLayout.componentZooms[`${canvasKey}-whiteboard`] || 100
                                   }
                                   onZoomChange={(z) =>
-                                    setTeacherComponentZoom(`${board.id}-whiteboard`, z)
+                                    setTeacherComponentZoom(`${canvasKey}-whiteboard`, z)
                                   }
                                   canSpotlight={true}
                                   isSpotlighted={
-                                    sharedState.spotlight?.boardId === board.id &&
+                                    sharedState.spotlight?.boardId === canvasKey &&
                                     sharedState.spotlight?.section === 'whiteboard'
                                   }
                                   onToggleSpotlight={() =>
                                     handleToggleSpotlight(
-                                      board.id,
+                                      canvasKey,
                                       'whiteboard',
-                                      `Bảng giảng CAD ${board.boardNumber}`
+                                      isMerged
+                                        ? `Bảng giảng chung ${cluster.name}`
+                                        : `Bảng giảng CAD ${board.boardNumber}`
                                     )
                                   }
                                 >
                                   <div className="p-1.5">
                                     <SharedWhiteboardCanvas
-                                      boardId={board.id}
-                                      boardLabel={`${board.boardNumber} · ${board.gradeLabel}`}
+                                      boardId={canvasKey}
+                                      boardLabel={
+                                        isMerged
+                                          ? `${cluster.name} · Bảng vẽ chung`
+                                          : `${board.boardNumber} · ${board.gradeLabel}`
+                                      }
                                       data={wbData}
                                       canDraw={true}
                                       canClear={true}
                                       authorRole="teacher"
                                       authorName={currentDisplayName}
-                                      height={isFocused ? 280 : 210}
-                                      compact={!isFocused}
+                                      height={isFocused || visibleClusters.length === 1 ? 300 : 215}
+                                      compact={!isFocused && visibleClusters.length > 1}
                                       defaultToolMode={
                                         governanceConfig.classroomControlPolicy.defaultWhiteboardMode
                                       }
@@ -3295,7 +3814,7 @@ export function ZpdMultiBoardClassroom({
                           })()}
                         </div>
 
-                        {isFocused && (
+                        {(isFocused || visibleClusters.length === 1) && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 text-xs">
                             <label className="space-y-1">
                               <span className="font-mono font-semibold text-[#0F2D52]">
@@ -3334,15 +3853,19 @@ export function ZpdMultiBoardClassroom({
                           </div>
                         )}
 
-                        {/* Students seated at this Board */}
+                        {/* Students seated at this Cluster / Board */}
                         <div className="space-y-2 pt-1">
                           <p className="text-[11px] font-semibold text-slate-500">
-                            Học sinh trên {board.boardNumber} ({boardStudents.length} HS) — Tick gom nhóm hoặc đổi cấp ZPD:
+                            {isMerged
+                              ? `Học sinh trong ${cluster.name} (${boardStudents.length} HS) — Đồng bộ bảng vẽ chung:`
+                              : `Học sinh trên ${board.boardNumber} (${boardStudents.length} HS) — Tick gom nhóm hoặc đổi cấp ZPD:`}
                           </p>
                           {boardStudents.map((stu) => {
                             const meta = ZPD_STATE_META[stu.zpdState];
                             const checked = selectedStudentIds.includes(stu.id);
                             const stuRule = zpdDistribution[stu.zpdState];
+                            const stuCode =
+                              BOARD_SHORT_CODES[stu.boardId as BaseBoardId] || stu.boardId;
                             return (
                               <div
                                 key={stu.id}
@@ -3361,10 +3884,17 @@ export function ZpdMultiBoardClassroom({
                                       className="accent-[#0F2D52]"
                                     />
                                     <span>{stu.name}</span>
+                                    {isMerged && (
+                                      <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#0F2D52]/10 text-[#0F2D52]">
+                                        {stuCode} · {stu.grade}
+                                      </span>
+                                    )}
                                     <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2D52]">
                                       →{' '}
                                       {stuRule.targetBoardId === 'own'
-                                        ? board.boardNumber
+                                        ? isMerged
+                                          ? cluster.id.toUpperCase()
+                                          : board.boardNumber
                                         : stuRule.targetBoardId === 'bridge'
                                           ? 'Bảng Liên Thông'
                                           : stuRule.targetBoardId.toUpperCase()}
@@ -3501,7 +4031,9 @@ export function ZpdMultiBoardClassroom({
                       PHÂN PHỐI ZPD ĐANG ÁP DỤNG:{' '}
                       {studentShowingBridge
                         ? 'BẢNG CẦU NỐI TRI THỨC XUYÊN CẤP'
-                        : `${studentResolvedBoard.boardNumber.toUpperCase()} (${studentResolvedBoard.gradeLabel})`}
+                        : studentInMergedCluster && studentActiveCluster
+                          ? `${studentActiveCluster.name.toUpperCase()} (HỌC CHUNG BẢNG VẼ)`
+                          : `${studentResolvedBoard.boardNumber.toUpperCase()} (${studentResolvedBoard.gradeLabel})`}
                     </span>
                   </p>
                   <span className="font-mono text-[11px] text-slate-200">
@@ -3511,13 +4043,15 @@ export function ZpdMultiBoardClassroom({
                   </span>
                 </div>
                 <p className="text-sm font-medium text-white leading-relaxed">
-                  {activeStudentRule.broadcastNote}
+                  {studentInMergedCluster && studentActiveCluster
+                    ? `Thầy đang gom ${studentActiveCluster.boardIds.length} lớp vào chung 1 bảng vẽ trực tiếp (${studentActiveCluster.name}). Em theo dõi nét giảng chung ở cột phải và xem đúng đề lớp mình ở tab bên trái nhé!`
+                    : activeStudentRule.broadcastNote}
                 </p>
               </div>
 
-              {/* Student Active Board Card (Bridge or Assigned Grade Board) */}
+              {/* Student Active Board Card (Bridge, Merged Cluster, or Assigned Grade Board) */}
               {(() => {
-                const prob = studentResolvedBoard.tiers[studentResolvedTier];
+                const prob = studentDisplayedProblemBoard.tiers[studentResolvedTier];
                 const wbData = boardWhiteboards[studentWhiteboardId] || EMPTY_WHITEBOARD;
 
                 return (
@@ -3527,12 +4061,14 @@ export function ZpdMultiBoardClassroom({
                         <p className="font-mono text-xs font-bold text-[#C8102E]">
                           {studentShowingBridge
                             ? `BẢNG LIÊN THÔNG XUYÊN CẤP · Kết nối từ ${activeStudent.grade}`
-                            : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel} · ${prob.labelVi}`}
+                            : studentInMergedCluster && studentActiveCluster
+                              ? `${studentActiveCluster.name} · Đề đang xem: ${studentDisplayedProblemBoard.gradeLabel} · ${prob.labelVi}`
+                              : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel} · ${prob.labelVi}`}
                         </p>
                         <h2 className="font-display text-xl font-bold text-[#0F2D52] mt-1">
                           {studentShowingBridge
                             ? activeBridge.titleVi
-                            : studentResolvedBoard.topicVi}
+                            : studentDisplayedProblemBoard.topicVi}
                         </h2>
                       </div>
                       <button
@@ -3544,6 +4080,46 @@ export function ZpdMultiBoardClassroom({
                         <span>Em đang bế tắc (Báo Thầy/Cô)</span>
                       </button>
                     </div>
+
+                    {/* Switchable Grade Problem Tabs when Student's board is inside a Teacher Merged Cluster */}
+                    {studentInMergedCluster && studentActiveCluster && (
+                      <div className="p-2.5 rounded-lg bg-[#F8FAFC] border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-slate-600 mr-1">
+                            Tab đề trong cụm chung:
+                          </span>
+                          {studentActiveCluster.boardIds.map((bid) => {
+                            const memberBoard = boards.find((b) => b.id === bid);
+                            if (!memberBoard) return null;
+                            const isOwn = bid === studentResolvedBoard.id;
+                            const isActiveTab = bid === studentDisplayedProblemBoard.id;
+                            return (
+                              <button
+                                key={bid}
+                                type="button"
+                                onClick={() => setStudentClusterProblemBoardId(bid)}
+                                className={`min-h-[34px] px-2.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                                  isActiveTab
+                                    ? 'bg-[#0F2D52] text-white'
+                                    : 'bg-white border border-slate-200 text-[#0F2D52] hover:border-[#0F2D52]'
+                                }`}
+                              >
+                                <span className="font-mono font-bold mr-1">
+                                  {BOARD_SHORT_CODES[bid]}
+                                </span>
+                                <span>{memberBoard.gradeLabel}</span>
+                                {isOwn && (
+                                  <span className="ml-1 text-[10px] opacity-80">(Lớp em)</span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          Bảng vẽ CAD đồng bộ chung cụm
+                        </span>
+                      </div>
+                    )}
 
                     {/* Teacher Spotlight Notification Banner for Student */}
                     {sharedState.spotlight && (
@@ -3564,7 +4140,7 @@ export function ZpdMultiBoardClassroom({
                           title={
                             studentShowingBridge
                               ? 'Bảng Liên Thông Xuyên Cấp'
-                              : `Đề bài & Công thức (${studentResolvedBoard.boardNumber})`
+                              : `Đề bài & Công thức (${studentDisplayedProblemBoard.boardNumber} · ${studentDisplayedProblemBoard.gradeLabel})`
                           }
                           zoomPercent={studentComponentZooms.problem || 100}
                           onZoomChange={(z) =>
@@ -3716,7 +4292,9 @@ export function ZpdMultiBoardClassroom({
                           <div className="p-2">
                             <InteractiveBoardMafs
                               kind={
-                                studentShowingBridge ? 'bridge' : studentResolvedBoard.graphKind
+                                studentShowingBridge
+                                  ? 'bridge'
+                                  : studentDisplayedProblemBoard.graphKind
                               }
                               height={220}
                               interactive={activeStudentRule.syncMode === 'independent'}
@@ -3736,7 +4314,9 @@ export function ZpdMultiBoardClassroom({
                           title={
                             studentShowingBridge
                               ? 'Bảng viết Liên Thông Xuyên Cấp'
-                              : `Bảng viết & Vẽ CAD (${studentResolvedBoard.boardNumber})`
+                              : studentInMergedCluster && studentActiveCluster
+                                ? `Bảng viết CAD Chung (${studentActiveCluster.name})`
+                                : `Bảng viết & Vẽ CAD (${studentResolvedBoard.boardNumber})`
                           }
                           zoomPercent={studentComponentZooms.whiteboard || 100}
                           onZoomChange={(z) =>
@@ -3750,7 +4330,9 @@ export function ZpdMultiBoardClassroom({
                               boardLabel={
                                 studentShowingBridge
                                   ? 'Bảng Liên Thông Xuyên Cấp'
-                                  : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel}`
+                                  : studentInMergedCluster && studentActiveCluster
+                                    ? `${studentActiveCluster.name} · Bảng chung`
+                                    : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel}`
                               }
                               data={wbData}
                               canDraw={activeStudentRule.allowStudentDraw}
@@ -3888,7 +4470,9 @@ export function ZpdMultiBoardClassroom({
                   boardLabel={
                     studentShowingBridge
                       ? 'Bảng Liên Thông Xuyên Cấp (Dự thính)'
-                      : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel} (Dự thính)`
+                      : studentInMergedCluster && studentActiveCluster
+                        ? `${studentActiveCluster.name} · Bảng chung (Dự thính)`
+                        : `${studentResolvedBoard.boardNumber} · ${studentResolvedBoard.gradeLabel} (Dự thính)`
                   }
                   data={boardWhiteboards[studentWhiteboardId] || EMPTY_WHITEBOARD}
                   canDraw={false}

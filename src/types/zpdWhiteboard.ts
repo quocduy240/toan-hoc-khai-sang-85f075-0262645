@@ -414,6 +414,41 @@ export const DEFAULT_MIC_GOVERNANCE: MicGovernanceState = {
   lastEventNote: 'Chế độ Trật tự: Học sinh giơ tay chờ Thầy cấp Mic (có 1 lượt Mic khẩn cấp).',
 };
 
+export type BaseBoardId = 'board-1' | 'board-2' | 'board-3' | 'board-4';
+export type BoardClusterId = 'cluster-1' | 'cluster-2' | 'cluster-3' | 'cluster-4';
+export type BoardClusterColorTone = 'navy' | 'crimson' | 'emerald' | 'amber';
+
+export interface BoardCluster {
+  id: BoardClusterId;
+  name: string;
+  boardIds: BaseBoardId[];
+  activeProblemBoardId: BaseBoardId;
+  colorTone: BoardClusterColorTone;
+}
+
+export interface SavedClusterPreset {
+  id: string;
+  name: string;
+  description?: string;
+  groups: BaseBoardId[][];
+  createdAt: string;
+}
+
+export interface BoardMetaOverride {
+  gradeLabel?: string;
+  topicVi?: string;
+}
+
+export interface AiClusterSuggestion {
+  id: string;
+  title: string;
+  rationale: string;
+  focusTopic: string;
+  groups: BaseBoardId[][];
+  modelUsed: 'gemini-4-hydrogen' | 'zpd-heuristic-fallback';
+  generatedAt: string;
+}
+
 export interface SharedClassroomState {
   roomId: string;
   version: number;
@@ -425,6 +460,9 @@ export interface SharedClassroomState {
   interceptParam: number;
   tangentX: number;
   boardTiers: Record<string, ZpdZone>;
+  boardClusters: BoardCluster[];
+  savedClusterPresets: SavedClusterPreset[];
+  boardMetaOverrides: Record<string, BoardMetaOverride>;
   zpdDistribution: ZpdDistributionMap;
   boardWhiteboards: Record<string, BoardWhiteboardData>;
   students: ZpdClassroomStudent[];
@@ -608,6 +646,10 @@ export function createEmptyWhiteboards(): Record<string, BoardWhiteboardData> {
     'board-2': mk(),
     'board-3': mk(),
     'board-4': mk(),
+    'cluster-1': mk(),
+    'cluster-2': mk(),
+    'cluster-3': mk(),
+    'cluster-4': mk(),
     bridge: mk(),
   };
 }
@@ -657,6 +699,9 @@ export type ClientWsEvent =
           | 'interceptParam'
           | 'tangentX'
           | 'boardTiers'
+          | 'boardClusters'
+          | 'savedClusterPresets'
+          | 'boardMetaOverrides'
           | 'students'
         >
       >;
@@ -893,6 +938,9 @@ export type ServerWsEvent =
             | 'interceptParam'
             | 'tangentX'
             | 'boardTiers'
+            | 'boardClusters'
+            | 'savedClusterPresets'
+            | 'boardMetaOverrides'
             | 'students'
           >
         >;

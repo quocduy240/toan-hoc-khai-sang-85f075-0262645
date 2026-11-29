@@ -662,7 +662,24 @@ export default function App() {
                 else if (actionId === 'open_schedule') navigateView('schedule');
                 else if (actionId === 'open_recordings') navigateView('recordings');
                 else if (actionId === 'open_quick_join') setQuickJoinOpen(true);
-                else if (actionId === 'open_backend_platform') {
+                else if (actionId === 'open_live_watch') navigateView('live');
+                else if (actionId === 'open_meet_exam') setGoogleMeetEmbedView('exam');
+                else if (actionId === 'open_backend_cloudflare') {
+                  setBackendInitialTab('cloudflare_edge');
+                  navigateView('backend');
+                } else if (actionId === 'open_backend_erp') {
+                  setBackendInitialTab('erp_overview');
+                  navigateView('backend');
+                } else if (actionId === 'open_backend_roster') {
+                  setBackendInitialTab('academy_roster');
+                  navigateView('backend');
+                } else if (actionId === 'open_backend_youtube') {
+                  setBackendInitialTab('youtube_archive');
+                  navigateView('backend');
+                } else if (actionId === 'open_backend_inbox') {
+                  setBackendInitialTab('upgrade_inbox');
+                  navigateView('backend');
+                } else if (actionId === 'open_backend_platform') {
                   setBackendInitialTab('platform_controls');
                   navigateView('backend');
                 }

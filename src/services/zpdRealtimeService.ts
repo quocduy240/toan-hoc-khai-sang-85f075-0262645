@@ -1,6 +1,7 @@
 import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import {
+  INITIAL_ZPD_BOARDS,
   INITIAL_ZPD_STUDENTS,
   type StudentZpdState,
   type ZpdClassroomStudent,
@@ -13,6 +14,7 @@ import {
   INITIAL_MEDIA_QUESTIONS,
   createEmptyWhiteboards,
   createInitialParentReports,
+  type BoardMetaOverride,
   type BoardWhiteboardData,
   type CalcMirrorKeystroke,
   type ClassEnrollmentRequest,
@@ -20,10 +22,16 @@ import {
   type ClassroomRole,
   type ClientWsEvent,
   type PrincipalWhisperMessage,
+  type SavedClusterPreset,
   type ServerWsEvent,
   type SharedClassroomState,
   type ZpdDistributionMap,
 } from '../types/zpdWhiteboard';
+import {
+  DEFAULT_SAVED_CLUSTER_PRESETS,
+  createDefaultFourClusters,
+  sanitizeBoardClusters,
+} from '../utils/boardClusterUtils';
 
 export type RealtimeConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
@@ -45,6 +53,12 @@ export function createDefaultSharedClassroomState(roomId = 'tks-zpd-room-1'): Sh
       'board-3': 'zpd',
       'board-4': 'zpd',
     },
+    boardClusters: createDefaultFourClusters(INITIAL_ZPD_BOARDS),
+    savedClusterPresets: DEFAULT_SAVED_CLUSTER_PRESETS.map((p) => ({
+      ...p,
+      groups: p.groups.map((g) => [...g]),
+    })),
+    boardMetaOverrides: {},
     zpdDistribution: {
       independent: { ...DEFAULT_ZPD_DISTRIBUTION.independent },
       in_zpd: { ...DEFAULT_ZPD_DISTRIBUTION.in_zpd },
@@ -76,11 +90,27 @@ export function applyServerWsEvent(
 ): SharedClassroomState {
   switch (event.type) {
     case 'session:init':
-    case 'session:hydrated':
+    case 'session:hydrated': {
+      const defaults = createDefaultSharedClassroomState(event.payload.state.roomId);
+      const incoming = event.payload.state;
       return {
-        ...createDefaultSharedClassroomState(event.payload.state.roomId),
-        ...event.payload.state,
+        ...defaults,
+        ...incoming,
+        boardClusters: sanitizeBoardClusters(incoming.boardClusters, INITIAL_ZPD_BOARDS),
+        savedClusterPresets:
+          Array.isArray(incoming.savedClusterPresets) && incoming.savedClusterPresets.length > 0
+            ? incoming.savedClusterPresets
+            : defaults.savedClusterPresets,
+        boardMetaOverrides:
+          incoming.boardMetaOverrides && typeof incoming.boardMetaOverrides === 'object'
+            ? incoming.boardMetaOverrides
+            : {},
+        boardWhiteboards: {
+          ...defaults.boardWhiteboards,
+          ...(incoming.boardWhiteboards || {}),
+        },
       };
+    }
 
     case 'distribution:updated':
       return {
@@ -504,9 +534,20 @@ export async function loadZpdSessionFromFirestore(
     interceptParam: typeof d.interceptParam === 'number' ? d.interceptParam : base.interceptParam,
     tangentX: typeof d.tangentX === 'number' ? d.tangentX : base.tangentX,
     boardTiers: (d.boardTiers as SharedClassroomState['boardTiers']) || base.boardTiers,
+    boardClusters: sanitizeBoardClusters(d.boardClusters, INITIAL_ZPD_BOARDS),
+    savedClusterPresets:
+      Array.isArray(d.savedClusterPresets) && d.savedClusterPresets.length > 0
+        ? (d.savedClusterPresets as SavedClusterPreset[])
+        : base.savedClusterPresets,
+    boardMetaOverrides:
+      d.boardMetaOverrides && typeof d.boardMetaOverrides === 'object'
+        ? (d.boardMetaOverrides as Record<string, BoardMetaOverride>)
+        : {},
     zpdDistribution: (d.zpdDistribution as ZpdDistributionMap) || base.zpdDistribution,
-    boardWhiteboards:
-      (d.boardWhiteboards as Record<string, BoardWhiteboardData>) || base.boardWhiteboards,
+    boardWhiteboards: {
+      ...base.boardWhiteboards,
+      ...((d.boardWhiteboards as Record<string, BoardWhiteboardData>) || {}),
+    },
     students: loadedStudents,
     parentReports: createInitialParentReports(loadedStudents),
     updatedAt: new Date().toISOString(),

@@ -31,10 +31,30 @@ export interface HandbookQuickAction {
     | 'open_schedule'
     | 'open_recordings'
     | 'open_quick_join'
+    | 'open_live_watch'
+    | 'open_meet_exam'
     | 'open_backend_platform'
     | 'open_backend_roster'
     | 'open_backend_youtube'
-    | 'open_backend_inbox';
+    | 'open_backend_inbox'
+    | 'open_backend_cloudflare'
+    | 'open_backend_erp';
+}
+
+export interface HandbookVisualStepNode {
+  stepNumber: string;
+  label: string;
+  buttonName: string;
+  detail: string;
+  outcome: string;
+  accentTone?: 'navy' | 'crimson' | 'emerald' | 'amber';
+}
+
+export interface HandbookVisualWorkflow {
+  diagramTitle: string;
+  whereToFind: string;
+  shortcutHint?: string;
+  nodes: HandbookVisualStepNode[];
 }
 
 export interface HandbookZpdTierContent {
@@ -68,6 +88,7 @@ export interface HandbookChapter {
   title: string;
   subtitle: string;
   readTimeLabel: string;
+  visualWorkflow?: HandbookVisualWorkflow;
   zpdContent: HandbookZpdTierContent;
   crossLinks: HandbookCrossLink[];
   masteryChecklist: string[];

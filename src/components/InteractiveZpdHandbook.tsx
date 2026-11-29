@@ -49,6 +49,10 @@ import {
   syncHandbookAnnotationsFromFirestore,
   upsertHandbookAnnotation,
 } from '../services/handbookAndUpgradesService';
+import {
+  EcosystemVisualMap,
+  VisualWorkflowStepper,
+} from './HandbookVisualGuideWidgets';
 
 export interface InteractiveZpdHandbookProps {
   surface: HandbookSurface;
@@ -172,6 +176,7 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
   const [expandLevel, setExpandLevel] = useState<ExpandLevel>(mode === 'drawer' ? 1 : 2);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [focusLens, setFocusLens] = useState<boolean>(false);
+  const [showEcosystemMap, setShowEcosystemMap] = useState<boolean>(mode === 'page');
   const [activeZpdTier, setActiveZpdTier] = useState<'all' | 1 | 2 | 3>('all');
   const [speaking, setSpeaking] = useState(false);
   const [drawerSide, setDrawerSide] = useState<'right' | 'left'>('right');
@@ -225,15 +230,33 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
       activeSurface === 'backend' ? BACKEND_HANDBOOK_CHAPTERS : FRONTEND_HANDBOOK_CHAPTERS;
     const q = searchQuery.trim().toLowerCase();
     return base.filter((ch) => {
-      if (activeSurface === 'backend' && roleFilter !== 'all' && ch.roleTier !== roleFilter) {
-        return false;
+      if (roleFilter !== 'all') {
+        if (activeSurface === 'backend') {
+          if (ch.roleTier !== roleFilter) return false;
+        } else {
+          const lbl = ch.roleLabel.toLowerCase();
+          const roleMatch =
+            ch.roleTier === roleFilter ||
+            (roleFilter === 'teacher' && lbl.includes('giáo viên')) ||
+            (roleFilter === 'student' && (lbl.includes('học sinh') || lbl.includes('phòng thi'))) ||
+            (roleFilter === 'parent' && lbl.includes('phụ huynh'));
+          if (!roleMatch) return false;
+        }
       }
       if (!q) return true;
       return (
         ch.title.toLowerCase().includes(q) ||
         ch.subtitle.toLowerCase().includes(q) ||
         ch.zpdContent.level1Independent.steps.some((s) => s.toLowerCase().includes(q)) ||
-        ch.zpdContent.level2ZpdDeep.whyItWorks.toLowerCase().includes(q)
+        ch.zpdContent.level2ZpdDeep.whyItWorks.toLowerCase().includes(q) ||
+        Boolean(
+          ch.visualWorkflow?.nodes.some(
+            (n) =>
+              n.label.toLowerCase().includes(q) ||
+              n.buttonName.toLowerCase().includes(q) ||
+              n.detail.toLowerCase().includes(q)
+          )
+        )
       );
     });
   }, [activeSurface, roleFilter, searchQuery]);
@@ -618,6 +641,21 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
             </button>
           </div>
 
+          {/* Toggle Interactive Ecosystem Visual Map */}
+          <button
+            type="button"
+            onClick={() => setShowEcosystemMap((v) => !v)}
+            className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+              showEcosystemMap
+                ? 'bg-emerald-500 text-white'
+                : 'bg-white/10 hover:bg-white/20 text-white'
+            }`}
+            title="Ẩn/hiện Bản đồ Trực quan Toàn Hệ Sinh Thái (Frontend ↔ Backend)"
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Bản đồ trực quan</span>
+          </button>
+
           {/* Focus Lens */}
           <button
             type="button"
@@ -733,7 +771,7 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
                 />
               </div>
 
-              {activeSurface === 'backend' && (
+              {activeSurface === 'backend' ? (
                 <div className="flex flex-wrap gap-1">
                   {(
                     [
@@ -742,6 +780,30 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
                       ['admin', 'Admin / Giáo vụ'],
                       ['teacher', 'Giáo viên'],
                       ['parent', 'PH & HS'],
+                    ] as Array<[HandbookRoleTier, string]>
+                  ).map(([rk, rl]) => (
+                    <button
+                      key={rk}
+                      type="button"
+                      onClick={() => setRoleFilter(rk)}
+                      className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                        roleFilter === rk
+                          ? 'bg-[#0F2D52] text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {rl}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      ['all', 'Tất cả vai trò'],
+                      ['teacher', 'Giáo viên'],
+                      ['student', 'Học sinh'],
+                      ['parent', 'Phụ huynh'],
                     ] as Array<[HandbookRoleTier, string]>
                   ).map(([rk, rl]) => (
                     <button
@@ -920,6 +982,25 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
                   )}
                 </div>
               </div>
+
+              {/* Interactive Full-Ecosystem Visual Map (Frontend <-> Backend) */}
+              {showEcosystemMap && (
+                <EcosystemVisualMap
+                  activeSurface={activeSurface}
+                  activeChapterId={activeChapter.id}
+                  onSelectNode={(targetSurface, targetChapterId) => {
+                    handleJumpCrossLink(targetSurface, targetChapterId);
+                  }}
+                />
+              )}
+
+              {/* Interactive Step-by-Step Visual Workflow Blueprint for Active Chapter */}
+              {activeChapter.visualWorkflow && (
+                <VisualWorkflowStepper
+                  chapterId={activeChapter.id}
+                  workflow={activeChapter.visualWorkflow}
+                />
+              )}
 
               {/* Active Reading Personalization Dock (Highlight / Circle / Margin Note / Ask AI 3-Level ZPD) */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">

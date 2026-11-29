@@ -33,7 +33,7 @@ import {
   recordPublicLiveLead,
   updateActiveLiveSession,
 } from './server/liveSuiteBridge.ts';
-import { INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
+import { INITIAL_ZPD_BOARDS, INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
   DEFAULT_MIC_GOVERNANCE,
@@ -43,6 +43,9 @@ import {
   INITIAL_MEDIA_QUESTIONS,
   createEmptyWhiteboards,
   createInitialParentReports,
+  type AiClusterSuggestion,
+  type BaseBoardId,
+  type BoardMetaOverride,
   type BoardWhiteboardData,
   type ClassEnrollmentRequest,
   type ClassroomPeer,
@@ -56,6 +59,7 @@ import {
   type PrincipalClassRadarItem,
   type PrincipalObservationRecord,
   type PrincipalWhisperMessage,
+  type SavedClusterPreset,
   type ServerWsEvent,
   type SessionMultimediaDigest,
   type SharedClassroomState,
@@ -71,6 +75,15 @@ import {
   type ZpdDistributionMap,
   type ZpdDistributionRule,
 } from './src/types/zpdWhiteboard.ts';
+import {
+  BASE_BOARD_IDS,
+  DEFAULT_SAVED_CLUSTER_PRESETS,
+  computeLocalZpdClusterSuggestion,
+  createDefaultFourClusters,
+  getEffectiveBoards,
+  isBaseBoardId,
+  sanitizeBoardClusters,
+} from './src/utils/boardClusterUtils.ts';
 import {
   createInitialAcademySnapshot,
   type AcademySnapshot,
@@ -2314,7 +2327,17 @@ app.get('/sitemap.xml', (_req: Request, res: Response) => {
 // REAL-TIME SHARED ZPD WHITEBOARD SERVER (AUTHORITATIVE STATE + WEBSOCKETS)
 // ============================================================================
 
-const ALLOWED_BOARD_IDS = new Set(['board-1', 'board-2', 'board-3', 'board-4', 'bridge']);
+const ALLOWED_BOARD_IDS = new Set([
+  'board-1',
+  'board-2',
+  'board-3',
+  'board-4',
+  'cluster-1',
+  'cluster-2',
+  'cluster-3',
+  'cluster-4',
+  'bridge',
+]);
 const ALLOWED_ZPD_LEVELS = new Set(['independent', 'in_zpd', 'stuck']);
 const ALLOWED_TARGET_BOARDS = new Set(['own', 'board-1', 'board-2', 'board-3', 'board-4', 'bridge']);
 const ALLOWED_TIERS = new Set(['auto', 'current', 'zpd', 'stretch']);
@@ -2385,6 +2408,12 @@ function createInitialZpdRoomState(roomId: string): SharedClassroomState {
       'board-3': 'zpd',
       'board-4': 'zpd',
     },
+    boardClusters: createDefaultFourClusters(INITIAL_ZPD_BOARDS),
+    savedClusterPresets: DEFAULT_SAVED_CLUSTER_PRESETS.map((p) => ({
+      ...p,
+      groups: p.groups.map((g) => [...g]),
+    })),
+    boardMetaOverrides: {},
     zpdDistribution: {
       independent: { ...DEFAULT_ZPD_DISTRIBUTION.independent },
       in_zpd: { ...DEFAULT_ZPD_DISTRIBUTION.in_zpd },
@@ -4216,6 +4245,163 @@ app.get('/api/zpd/rooms/:roomId', (req: Request, res: Response) => {
     state: room.state,
     peers: getRoomPeers(room),
   });
+});
+
+// ============================================================================
+// ZPD SMART BOARD CLUSTERING AI SUGGESTION (gemini-4-hydrogen + Instant Fallback)
+// ============================================================================
+app.post('/api/zpd/suggest-clusters', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    roomId?: string;
+    teacherGoal?: string;
+    boards?: Array<{ id: string; boardNumber?: string; gradeLabel?: string; topicVi?: string }>;
+    students?: Array<{
+      id: string;
+      name: string;
+      grade: string;
+      boardId: string;
+      zpdState: 'independent' | 'in_zpd' | 'stuck';
+      stuckReasonVi?: string;
+    }>;
+    pendingQuestions?: Array<{
+      id: string;
+      studentName?: string;
+      grade?: string;
+      boardId: string;
+      text?: string;
+    }>;
+  };
+
+  const room = getOrCreateZpdRoom(body.roomId || 'tks-zpd-room-1');
+  const effectiveBoards = getEffectiveBoards(INITIAL_ZPD_BOARDS, room.state.boardMetaOverrides);
+  const studentsList =
+    Array.isArray(body.students) && body.students.length > 0
+      ? body.students
+      : room.state.students;
+  const pendingQs =
+    Array.isArray(body.pendingQuestions)
+      ? body.pendingQuestions
+      : room.state.mediaQuestions.filter((q) => q.status !== 'resolved');
+
+  const fallbackSuggestion = computeLocalZpdClusterSuggestion(
+    effectiveBoards,
+    room.state.students,
+    room.state.mediaQuestions
+  );
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.json({ suggestion: fallbackSuggestion });
+    return;
+  }
+
+  try {
+    const prompt = `Bạn là Trợ lý Điều phối Lớp học Đa bảng ZPD của Toán Học Khai Sáng.
+Lớp học có đúng 4 bảng: board-1, board-2, board-3, board-4.
+Giáo viên có thể gom tuỳ ý 2, 3 hoặc 4 bảng (kể cả không kề nhau như board-1 + board-3) thành 1 cụm chung bảng vẽ CAD & đồ thị, đồng thời giữ riêng tab đề bài từng lớp.
+
+Hãy phân tích dữ liệu học sinh bế tắc & câu hỏi chờ giải dưới đây để đề xuất 1 phương án gom bảng tối ưu nhất ngay lúc này.
+QUY TẮC BẮT BUỘC:
+- Mảng "groups" là phân hoạch đầy đủ của đúng 4 mã: "board-1", "board-2", "board-3", "board-4" (mỗi mã xuất hiện ĐÚNG 1 lần, không thiếu, không lặp).
+- Ví dụ hợp lệ: [["board-1","board-3"],["board-2"],["board-4"]] hoặc [["board-1","board-2"],["board-3","board-4"]] hoặc [["board-2","board-3","board-4"],["board-1"]].
+- Giải thích ngắn gọn, thực chiến bằng tiếng Việt cho giáo viên đọc trong 5 giây.
+
+Dữ liệu hiện tại:
+${JSON.stringify(
+  {
+    teacherGoal: cleanText(body.teacherGoal, 160),
+    boards: effectiveBoards.map((b) => ({
+      id: b.id,
+      gradeLabel: b.gradeLabel,
+      topicVi: b.topicVi,
+    })),
+    students: studentsList.slice(0, 20).map((s) => ({
+      name: s.name,
+      grade: s.grade,
+      boardId: s.boardId,
+      zpdState: s.zpdState,
+      stuckReasonVi: s.stuckReasonVi,
+    })),
+    pendingQuestions: pendingQs.slice(0, 12).map((q) => ({
+      boardId: q.boardId,
+      grade: q.grade,
+      text: cleanText(q.text, 160),
+    })),
+  },
+  null,
+  2
+)}`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            rationale: { type: Type.STRING },
+            focusTopic: { type: Type.STRING },
+            groups: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+          },
+          required: ['title', 'rationale', 'focusTopic', 'groups'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}') as {
+      title?: string;
+      rationale?: string;
+      focusTopic?: string;
+      groups?: unknown[][];
+    };
+
+    // Enforce exact partition invariant on AI groups
+    const seen = new Set<BaseBoardId>();
+    const validGroups: BaseBoardId[][] = [];
+    if (Array.isArray(parsed.groups)) {
+      for (const grp of parsed.groups) {
+        if (!Array.isArray(grp)) continue;
+        const cleanGrp: BaseBoardId[] = [];
+        for (const item of grp) {
+          if (isBaseBoardId(item) && !seen.has(item)) {
+            seen.add(item);
+            cleanGrp.push(item);
+          }
+        }
+        if (cleanGrp.length > 0) {
+          cleanGrp.sort((a, b) => BASE_BOARD_IDS.indexOf(a) - BASE_BOARD_IDS.indexOf(b));
+          validGroups.push(cleanGrp);
+        }
+      }
+    }
+    for (const bid of BASE_BOARD_IDS) {
+      if (!seen.has(bid)) {
+        validGroups.push([bid]);
+      }
+    }
+
+    const suggestion: AiClusterSuggestion = {
+      id: `sug-ai-${Date.now()}`,
+      title: cleanText(parsed.title, 100) || fallbackSuggestion.title,
+      rationale: cleanText(parsed.rationale, 320) || fallbackSuggestion.rationale,
+      focusTopic: cleanText(parsed.focusTopic, 140) || fallbackSuggestion.focusTopic,
+      groups: validGroups.length > 0 ? validGroups : fallbackSuggestion.groups,
+      modelUsed: 'gemini-4-hydrogen',
+      generatedAt: new Date().toISOString(),
+    };
+    res.json({ suggestion });
+  } catch (err) {
+    console.warn('[ZPD Suggest Clusters] Gemini fallback activated:', err);
+    res.json({ suggestion: fallbackSuggestion });
+  }
 });
 
 // ============================================================================
@@ -10322,6 +10508,71 @@ async function startServer() {
           if (Array.isArray(patch.students) && patch.students.length > 0 && patch.students.length <= 24) {
             safePatch.students = patch.students;
             room.state.students = patch.students;
+          }
+          if (Array.isArray(patch.boardClusters) && patch.boardClusters.length > 0) {
+            const effectiveBoards = getEffectiveBoards(
+              INITIAL_ZPD_BOARDS,
+              room.state.boardMetaOverrides
+            );
+            const sanitizedClusters = sanitizeBoardClusters(patch.boardClusters, effectiveBoards);
+            safePatch.boardClusters = sanitizedClusters;
+            room.state.boardClusters = sanitizedClusters;
+          }
+          if (Array.isArray(patch.savedClusterPresets)) {
+            const cleanPresets: SavedClusterPreset[] = patch.savedClusterPresets
+              .slice(0, 16)
+              .map((rawPreset, idx) => {
+                const seen = new Set<BaseBoardId>();
+                const cleanGroups: BaseBoardId[][] = [];
+                if (Array.isArray(rawPreset?.groups)) {
+                  for (const g of rawPreset.groups) {
+                    if (!Array.isArray(g)) continue;
+                    const cg: BaseBoardId[] = [];
+                    for (const bid of g) {
+                      if (isBaseBoardId(bid) && !seen.has(bid)) {
+                        seen.add(bid);
+                        cg.push(bid);
+                      }
+                    }
+                    if (cg.length > 0) cleanGroups.push(cg);
+                  }
+                }
+                for (const bid of BASE_BOARD_IDS) {
+                  if (!seen.has(bid)) cleanGroups.push([bid]);
+                }
+                return {
+                  id: cleanText(rawPreset?.id, 48) || `preset-${Date.now()}-${idx}`,
+                  name: cleanText(rawPreset?.name, 64) || `Sơ đồ #${idx + 1}`,
+                  description: cleanText(rawPreset?.description, 140) || undefined,
+                  groups: cleanGroups,
+                  createdAt:
+                    typeof rawPreset?.createdAt === 'string'
+                      ? rawPreset.createdAt
+                      : nowIso,
+                };
+              });
+            if (cleanPresets.length > 0) {
+              safePatch.savedClusterPresets = cleanPresets;
+              room.state.savedClusterPresets = cleanPresets;
+            }
+          }
+          if (patch.boardMetaOverrides && typeof patch.boardMetaOverrides === 'object') {
+            const nextOverrides: Record<string, BoardMetaOverride> = {};
+            for (const bid of BASE_BOARD_IDS) {
+              const rawOv = (patch.boardMetaOverrides as Record<string, BoardMetaOverride>)[bid];
+              if (rawOv && typeof rawOv === 'object') {
+                const gradeLabel = cleanText(rawOv.gradeLabel, 36);
+                const topicVi = cleanText(rawOv.topicVi, 96);
+                if (gradeLabel || topicVi) {
+                  nextOverrides[bid] = {
+                    ...(gradeLabel ? { gradeLabel } : {}),
+                    ...(topicVi ? { topicVi } : {}),
+                  };
+                }
+              }
+            }
+            safePatch.boardMetaOverrides = nextOverrides;
+            room.state.boardMetaOverrides = nextOverrides;
           }
 
           room.state.version += 1;

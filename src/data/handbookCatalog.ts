@@ -1,6 +1,7 @@
 import type { HandbookChapter } from '../types/handbookAndUpgrades';
+import { CHAPTER_VISUAL_WORKFLOWS } from './handbookVisualWorkflows';
 
-export const FRONTEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
+const RAW_FRONTEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
   {
     id: 'fe-zpd-classroom',
     surface: 'frontend',
@@ -18,51 +19,51 @@ export const FRONTEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
         durationLabel: '30 giây',
         steps: [
           'Nhấn nút Vào lớp nhanh (hoặc đăng nhập Gmail) để hệ thống tự đưa vào đúng phòng học đang diễn ra hoặc sắp bắt đầu trước 10 phút.',
-          'Học sinh làm bài ngay trên bảng được phân bổ; khi giáo viên đang tắt mic để giảng ý trọng tâm, học sinh cần gấp hãy nhấn Giơ tay khẩn cấp hoặc gửi câu hỏi nhanh vào ô tương tác.',
-          'Phụ huynh dự thính luôn ở chế độ im lặng (không mở mic để giữ không gian tập trung cho lớp) nhưng có thể gửi bình luận khích lệ và theo dõi sát quá trình tư duy của con.',
-          'Giáo viên có thể phóng to/thu nhỏ từng thành phần riêng lẻ (Đề bài, Biểu đồ Mafs, Bảng vẽ CAD, Cầu nối ZPD) từ 85%–150% hoặc mở Toàn màn hình (đóng nhanh bằng nút Đóng ✕ màu đỏ hoặc phím Esc), sắp xếp lại bố cục làm việc (3 mẫu sẵn, ẩn/hiện khung, đảo thứ tự Bảng–Biểu đồ) rồi nhấn Lưu bố cục để hệ thống ghi nhớ tự động cho mọi buổi dạy sau.',
-          'Học sinh cũng có nút phóng to/thu nhỏ riêng cho Đề bài, Biểu đồ, Bảng nháp và Giàn giáo ZPD, kèm Chế độ Học Tập trung (Focus Mode) ẩn các khung phụ; khi hỏi bài có 2 tab riêng: Bảng Nháp Câu Hỏi Riêng (tự chụp PNG gửi thầy) và Bảng Chung Của Lớp (xem lời giải thầy, gợi ý bạn bè và nhấn +1 Em cũng vướng ý này).',
+          'Gom / Tách 2, 3, 4 bảng siêu tốc ngay trên Thanh Điều Phối Cụm Bảng: bấm 1 chạm mẫu sẵn (4 Rời, 2+2, 3+1, 4→1) HOẶC tích chọn bất kỳ 2–4 bảng nào (kể cả không kề nhau như B1 + B3) rồi bấm "Gom bảng đã chọn". Khi gom cụm, các lớp dùng chung 1 bảng vẽ CAD + đồ thị đồng bộ nhưng vẫn giữ riêng Tab đề từng lớp; bấm "× Tách" hoặc "Hoàn tác" để tách lại mà không mất nét vẽ cũ trên từng bảng gốc.',
+          'Giáo viên có thể bấm "Đổi lớp 4 bảng" để gán nhanh bất kỳ khối lớp/chủ đề nào lên B1–B4, bấm "Sơ đồ mẫu" để lưu/gọi lại bố cục hay dùng, hoặc bấm "AI Gợi ý gom" để hệ thống tự phát hiện điểm nghẽn trùng lặp và đề xuất sơ đồ gom 1 chạm.',
+          'Học sinh làm bài ngay trên bảng được phân bổ (tự động chuyển sang bảng chung khi thầy gom cụm và giữ sẵn Tab đề lớp mình); khi cần gấp hãy nhấn Giơ tay khẩn cấp hoặc gửi câu hỏi vào Bảng Nháp Riêng / Bảng Chung Của Lớp.',
+          'Phụ huynh dự thính luôn ở chế độ im lặng (không mở mic để giữ không gian tập trung cho lớp), theo dõi trực tiếp bảng của con và xem Tóm tắt An tâm 10 giây.',
         ],
         keyTerms: [
-          'Vào lớp nhanh bằng Gmail',
-          'Lưu bố cục làm việc cá nhân của Giáo viên',
+          'Gom / Tách tuỳ chọn 2–3–4 bảng (kể cả B1 + B3)',
+          'Chung 1 bảng vẽ CAD · Giữ riêng Tab đề từng lớp',
+          'Hoàn tác 1 chạm · Lưu sơ đồ mẫu · AI Gợi ý gom',
+          'Đổi khối lớp & chủ đề 4 bảng trực tiếp',
           'Chế độ Học Tập trung & Phóng to từng khung',
-          'Bảng Nháp Riêng & Bảng Chung Của Lớp',
-          'Nút Đóng màu đỏ khi phóng to tài liệu',
         ],
       },
       level2ZpdDeep: {
         headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Hiểu bản chất & Liên hệ đa chiều',
         whyItWorks:
-          'Lớp học Khai Sáng vận hành theo thuyết Vùng Phát Triển Gần của Vygotsky: thay vì ép mọi học sinh học cùng một tốc độ, giáo viên điều phối 4 bảng song song (Độc lập – Đang trong ZPD – Cần gợi mở) để học sinh nào cũng được tôn trọng nhịp tư duy riêng.',
+          'Lớp học Khai Sáng vận hành theo thuyết Vùng Phát Triển Gần của Vygotsky: thay vì ép mọi học sinh học cùng một tốc độ, giáo viên điều phối 4 bảng song song và gom–tách cụm bảng tức thời khi 2 hoặc 3 lớp chạm cùng một bản chất toán học.',
         multidimensionalInsights: [
-          'Liên kết Spotlight đồng bộ ↔ Tập trung học thuật: Khi giáo viên bấm nút "Chiếu Spotlight" trên Đề bài hay Biểu đồ nào, màn hình toàn bộ học sinh lập tức nhận dải tiêu điểm hướng mắt về đúng vùng đang giảng, tránh xao nhãng.',
-          'Liên kết Bảng Chung Của Lớp ↔ Trí tuệ tập thể: Khi nhiều học sinh cùng bấm "+1 Em cũng vướng ý này" trên một câu hỏi, giáo viên phát hiện ngay điểm nghẽn chung của lớp để giảng chốt một lần cho cả tập thể.',
-          'Liên kết Văn hóa Nhẫn nại ↔ Tôn trọng nhịp tư duy: Khi thầy tắt mic để hoàn tất một mạch chứng minh, hệ thống gom gọn tín hiệu Giơ tay khẩn cấp thành lời nhắc mềm để thầy chủ động chọn thời điểm dừng hợp lý.',
-          'Liên kết Diễn tuyến lớp học ↔ Kho Video: Mọi vấn đề, đề bài, lời giải trên bảng đều được ghi nhận theo mốc thời gian để cuối buổi tự động tạo Timeline gắn trực tiếp vào tài liệu tương ứng trong Thư viện.',
+          'Tách biệt Bảng vẽ Cụm (cluster-1..4) ↔ Bảo toàn Bảng gốc (board-1..4): Khi thầy gom B1 + B3 để giảng 5 phút bản chất Δy/Δx, nét giảng nằm trên bảng chung của cụm; ngay khi bấm "× Tách" hoặc "Hoàn tác", học sinh B1 và B3 quay về nguyên vẹn bài đang viết dở trước đó mà không bị ghi đè.',
+          'Liên kết Tab đề từng lớp ↔ Đồng bộ 1 bảng vẽ: Các khối lớp khác nhau trong cùng cụm vẫn nhìn rõ đúng đề bài & giàn giáo ZPD theo trình độ lớp mình ở cột trái, trong khi cùng quan sát trực tiếp 1 bảng vẽ & đồ thị Mafs của thầy ở cột phải.',
+          'Liên kết AI Gợi ý gom ↔ Điểm nghẽn thực tế: AI phân tích trạng thái bế tắc ZPD và câu hỏi đang chờ giải ở cả 4 bảng để gợi ý đúng cặp/nhóm bảng cần gom ngay trong giờ dạy.',
+          'Liên kết Spotlight đồng bộ ↔ Bảng Chung Của Lớp: Bấm Chiếu Spotlight để kéo sự tập trung cả lớp về đúng khối đang giảng, kết hợp nút "+1 Em cũng vướng ý này" để chốt nhanh điểm nghẽn chung.',
         ],
         keyTerms: [
-          'Vùng Phát Triển Gần (ZPD)',
+          'Bảo toàn nét vẽ gốc khi Tách bảng',
+          'Phân hoạch cụm bảng 1+1+1+1 · 2+2 · 3+1 · 4→1',
+          'AI phát hiện trùng điểm nghẽn để gợi ý gom',
           'Spotlight đồng bộ Giáo viên sang Học sinh',
-          'Bảng Chung Của Lớp & Bình chọn +1 điểm nghẽn',
-          'Nhật ký diễn tuyến lớp học',
         ],
       },
       level3Mastery: {
         headline: 'Nấc 3 · Vùng Làm Chủ — Xử lý tình huống nâng cao & Tối ưu giảng dạy',
         advancedScenarios: [
-          'Giáo viên chọn bố cục "Tập trung 2 bảng" hoặc "Chuyên sâu Biểu đồ", chỉnh tỷ lệ zoom ưa thích cho Biểu đồ lên 115% rồi nhấn Lưu bố cục (đồng bộ máy chủ + trình duyệt) để lần sau vào lớp giữ nguyên không gian làm việc quen thuộc.',
-          'Khi Hiệu trưởng hoặc Quản lý chuyên môn dự giờ trực tiếp và gửi "Lời nhắc kín" (Whisper), thông điệp chỉ hiển thị riêng trên màn hình Giáo viên (tuyệt đối ẩn với Học sinh và Phụ huynh) để hỗ trợ sư phạm tinh tế.',
-          'Giáo viên cấp mic đồng thời cho 2 học sinh tranh biện một bài hình học, sau đó bấm Tắt mic toàn lớp chỉ với 1 chạm để chốt phương pháp phân tích ngược.',
+          'Giáo viên dạy ghép Lớp 5–6 (B1), Lớp 8 (B2), Lớp 9 (B3), Lớp 11 (B4): đầu giờ để 4 bảng rời cho học sinh khởi động 5 phút; phát hiện B1 và B3 cùng vướng tỉ số đồ thị → tích chọn B1 + B3 bấm Gom để giảng chung 3 phút, sau đó bấm Hoàn tác để cả 4 bảng làm tiếp bài riêng.',
+          'Giáo viên lưu sẵn 3 sơ đồ quen dùng (ví dụ: "Cặp chéo B1+B3 | B2+B4", "Ôn hàm số 3+1", "Chốt toàn lớp 4→1") trong mục Sơ đồ mẫu để chuyển trạng thái cả phòng học chỉ với 1 cú nhấp chuột.',
+          'Khi Hiệu trưởng dự giờ trực tiếp và gửi "Lời nhắc kín" (Whisper), thông điệp chỉ hiển thị riêng trên màn hình Giáo viên (tuyệt đối ẩn với Học sinh và Phụ huynh) để hỗ trợ sư phạm tinh tế.',
         ],
         proTips: [
+          'Bấm nút "× Tách" ngay trên tên từng lớp trong tiêu đề cụm nếu chỉ muốn tách riêng 1 lớp đã hiểu bài ra làm tiếp, vẫn giữ 2–3 lớp còn lại học chung.',
           'Dùng phím Esc để đóng tức thì mọi cửa sổ phóng to Đề bài, Biểu đồ, Bảng vẽ hay Máy tính mà không cần rê chuột xa.',
-          'Học sinh làm bài dài nên bật "Chế độ Học Tập trung" để mở rộng tối đa Bảng viết và ẩn các thanh thông báo phụ.',
         ],
         keyTerms: [
-          'Cầu nối ZPD liên khối',
+          'Tách lẻ 1 bảng khỏi cụm 3 bảng',
+          'Thư viện Sơ đồ mẫu dùng lại mọi buổi học',
           'Lời nhắc kín từ Hiệu trưởng (chỉ Giáo viên thấy)',
-          'Kiểm soát Bảo mật lớp học',
         ],
       },
     },
@@ -715,9 +716,255 @@ export const FRONTEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
     ],
     quickAction: { label: 'Vào góc Phụ huynh Lớp #zpd', actionId: 'open_zpd' },
   },
+  {
+    id: 'fe-whip-live-public-watch',
+    surface: 'frontend',
+    contextKey: 'live_studio',
+    roleTier: 'teacher',
+    roleLabel: 'Giáo viên · Phụ huynh · Tuyển sinh',
+    numberLabel: '10',
+    title: 'Phát Live 1-Chạm Chuẩn WHIP (Không Cần OBS) & Trang Xem Live Tuyển Sinh (#live)',
+    subtitle:
+      'Ghép bảng toán + camera góc của Thầy ngay trên trình duyệt với lá chắn ẩn học sinh tự động, đẩy thẳng Cloudflare Stream và chuyển đổi người xem tại trang #live có gắn Affiliate Phụ huynh.',
+    readTimeLabel: '5 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Lên sóng Livestream 1 chạm không cần cài OBS',
+        durationLabel: '45 giây',
+        steps: [
+          'Trong Phòng học #zpd (chế độ Giáo viên), bấm nút đỏ "Studio Live 1-Chạm (WHIP)" trên thanh công cụ tầng 2 để mở bàn trộn hình 1280×720@30fps ngay trên trình duyệt.',
+          'Chọn nguồn Bảng dạy / Màn hình chia sẻ, bật Camera góc (PiP) của Thầy, chỉnh tiêu đề buổi học và thanh chữ chạy thương hiệu; giữ nguyên công tắc "Lá chắn Che Học sinh" ở trạng thái Bật.',
+          'Bấm "Phát Live 1-Chạm (WHIP)" để gửi 1 luồng WebRTC duy nhất tới Cloudflare Stream (hoặc bấm Ghi hình WebM cục bộ rồi đẩy 1 chạm lên Cloudflare R2 0đ băng thông sau buổi học).',
+          'Bấm "Trang Xem Live (#live)" để kiểm tra màn hình người ngoài đang xem: mở mượt ngay trong Zalo/điện thoại, có khung chat trực tiếp, nút làm bài đánh giá ZPD và biểu mẫu đăng ký học thử.',
+        ],
+        keyTerms: [
+          'Studio Live 1-Chạm chuẩn WHIP (không cần OBS)',
+          'Lá chắn Che Học sinh tự động trên khung hình Live',
+          'Trang Xem Live Công Khai (#live / ?watch=live)',
+          'Ghi hình WebM dự phòng & Tải 1 chạm lên Cloudflare R2',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Biến mỗi buổi giảng hay thành cỗ máy tuyển sinh an toàn',
+        whyItWorks:
+          'Cài đặt OBS phức tạp khiến nhiều thầy cô ngại Livestream, còn chia sẻ link phòng họp lại gây rủi ro mất trật tự và lộ thông tin học sinh. Cặp đôi WHIP Studio + Trang #live tách biệt hoàn toàn phòng học nội bộ với luồng phát công khai.',
+        multidimensionalInsights: [
+          '100% trên trình duyệt, không nặng máy: Khung Canvas ghép sẵn giao diện thương hiệu Toán Học Khai Sáng, chỉ đẩy 1 luồng WebRTC WHIP qua proxy bảo mật của máy chủ lên Cloudflare Stream để phát song song YouTube, Facebook và LL-HLS.',
+          'Tự động ghi nhận mã giới thiệu Phụ huynh (?ref=...): Khi Phụ huynh chia sẻ đường link /?watch=live&ref=MA_GIA_DINH lên nhóm Zalo, bất kỳ người quen nào đăng ký học thử ngay cạnh khung video đều được tự động gán công giới thiệu cho gia đình đó.',
+          'An toàn cho Zalo WebView & Smartphone: Trang #live được thiết kế nhẹ, nút bấm lớn ≥ 44px, không bắt cài ứng dụng phụ nên phụ huynh bấm từ tin nhắn Zalo là xem được ngay lập tức.',
+        ],
+        keyTerms: [
+          'Proxy WHIP bảo mật (RFC 9725)',
+          'Ghi nhận Affiliate tự động qua ?watch=live&ref=...',
+          'Tối ưu trải nghiệm Zalo WebView trên di động',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Kết hợp nhịp giảng công khai & chuyển đổi tự nhiên',
+        advancedScenarios: [
+          'Ở phút thứ 20 của buổi giảng lý thuyết, Thầy nhắc người xem trên trang #live có thể bấm ngay nút "Đánh giá nhanh ZPD 3 câu" ngay dưới video để nhận lộ trình học cá nhân hóa cho con.',
+          'Sau khi tắt Live, bấm "Tải bản ghi lên Cloudflare R2" ngay trong Studio WHIP để file ghi hình sẵn sàng chuyển sang Xưởng Clip 9:16 AI và Báo cáo Zalo 3 tầng.',
+        ],
+        proTips: [
+          'Đặt thanh chữ chạy (Ticker) ghi rõ lịch học thử miễn phí hoặc chuyên đề tuần tới để người xem vào giữa buổi vẫn nắm ngay thông tin.',
+          'Luôn kiểm tra biểu tượng lá chắn "Đã ẩn học sinh" sáng xanh trước khi bấm Phát Live.',
+        ],
+        keyTerms: [
+          'Thanh chữ chạy Ticker tuyển sinh trong khung Live',
+          'Chuyển đổi trực tiếp từ người xem Live sang đánh giá ZPD',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'fe-ai-clips-r2-zalo-digest',
+        targetSurface: 'frontend',
+        label: 'Xưởng Cắt Video Ngắn 9:16 AI & Báo cáo Zalo R2 sau buổi Live',
+        connectionReason: 'Bước tiếp theo ngay sau khi kết thúc buổi phát Live WHIP để cắt 3 clip dọc và gửi bài ôn tập.',
+      },
+      {
+        targetChapterId: 'be-live-clips-r2-zalo-ops',
+        targetSurface: 'backend',
+        label: 'Vận hành phễu Live → Lead #live → Affiliate (Backend)',
+        connectionReason: 'Xem cách theo dõi danh sách khách đăng ký từ #live và đối soát mã giới thiệu phụ huynh.',
+      },
+    ],
+    masteryChecklist: [
+      'Mở thử "Studio Live 1-Chạm (WHIP)" trong Phòng học #zpd và kiểm tra khung ghép hình 1280×720',
+      'Mở thử "Trang Xem Live (#live)" và gửi 1 tin nhắn thử vào khung chat trực tiếp',
+      'Kiểm tra biểu mẫu đăng ký học thử có tự nhận mã giới thiệu (?ref=...) trên đường dẫn',
+    ],
+    quickAction: { label: 'Mở Trang Xem Live (#live)', actionId: 'open_live_watch' },
+  },
+  {
+    id: 'fe-ai-clips-r2-zalo-digest',
+    surface: 'frontend',
+    contextKey: 'recordings',
+    roleTier: 'teacher',
+    roleLabel: 'Giáo viên · Truyền thông · Phụ huynh',
+    numberLabel: '11',
+    title: 'Xưởng Cắt Video Ngắn 9:16 AI & Kho Ghi Hình R2 Gửi Báo Cáo Zalo 3 Tầng (Sau 10 Phút)',
+    subtitle:
+      'Biến mỗi buổi dạy thành 3 clip dọc TikTok/Shorts/Reels có phụ đề .SRT + ảnh bìa PNG 1080×1920, đồng thời gửi Báo cáo Zalo 3 tầng kèm link video/PDF Cloudflare R2 miễn phí băng thông.',
+    readTimeLabel: '4 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Cắt 3 clip dọc & Tạo Báo cáo Zalo trong 60 giây',
+        durationLabel: '60 giây',
+        steps: [
+          'Mở Kho Video Buổi Học (#recordings), chọn buổi học vừa kết thúc rồi bấm sang tab đỏ thứ 4: "Xưởng Clip 9:16 AI & Zalo R2 (0đ)".',
+          'Ở cột Xưởng Clip 9:16 AI, bấm "AI Tạo 3 Clip 9:16 Viral": hệ thống tự chọn 3 đoạn giảng 45–60 giây đắt giá nhất, hiển thị công thức KaTeX điểm nhấn, caption và hashtag sẵn sàng.',
+          'Trên từng clip, bấm "Tải .SRT" để lấy phụ đề chuẩn thời gian, bấm "Tải Ảnh Bìa 1080×1920 PNG" để xuất bìa dọc sắc nét và bấm "Sao chép Caption" để đăng TikTok/YouTube Shorts/Facebook Reels.',
+          'Ở cột Báo Cáo Zalo 3 Tầng (Cloudflare R2), nhập tên học sinh và số Zalo phụ huynh rồi bấm "Tạo & Hẹn gửi sau 10 phút" (hoặc "Gửi ngay / Sao chép Zalo") kèm sẵn link xem lại video & phiếu bài tập PDF 0đ băng thông.',
+        ],
+        keyTerms: [
+          'Tab Xưởng Clip 9:16 AI & Zalo R2 (0đ)',
+          'Xuất phụ đề .SRT & Ảnh bìa dọc 1080×1920 PNG',
+          'Báo cáo Zalo 3 tầng đính kèm link Cloudflare R2',
+          'Lịch hẹn tự gửi sau 10 phút kết thúc buổi học',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Vì sao gửi báo cáo sau 10 phút tạo ấn tượng vượt trội',
+        whyItWorks:
+          'Ngay sau khi con vừa gấp sách bước ra khỏi bàn học (khoảng 10 phút), phụ huynh rất muốn biết hôm nay con học được gì, còn vướng chỗ nào và tối nay cần ôn 15 phút ra sao. Gửi báo cáo đúng thời điểm vàng với video R2 mượt mà tạo niềm tin tuyệt đối.',
+        multidimensionalInsights: [
+          'Cấu trúc Báo cáo Zalo 3 tầng rõ ràng: Tầng 1 (3–5 ý cốt lõi con đã nắm) · Tầng 2 (Các lỗi sai dễ gặp cần tránh) · Tầng 3 (Bài tập 15 phút đúng vùng ZPD kèm link Video & PDF trên Cloudflare R2).',
+          'Chi phí băng thông 0 đồng với Cloudflare R2: Dù hàng trăm phụ huynh và học sinh mở lại video và tải phiếu PDF nhiều lần trước kỳ thi, trung tâm vẫn không phát sinh phí Egress.',
+          'Tái sử dụng chất xám giảng dạy: 1 buổi dạy 90 phút tự động sinh ra 3 video ngắn 9:16 chất lượng cao giúp kênh của Thầy và Trung tâm duy trì tần suất đăng đều đặn mỗi tuần.',
+        ],
+        keyTerms: [
+          'Thời điểm vàng 10 phút sau buổi học',
+          'Báo cáo Zalo 3 tầng (Cốt lõi · Lỗi tránh · Bài tập 15 phút ZPD)',
+          'Lưu trữ & Phát lại 0đ băng thông trên Cloudflare R2',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Quy trình hậu kỳ 3 phút mỗi tối cho giáo viên bận rộn',
+        advancedScenarios: [
+          'Giáo viên chỉ cần ghi ngắn gọn 3–4 mốc Timeline chính trong lúc dạy; cuối giờ bấm 1 nút để AI sinh đồng thời 3 clip dọc cho đội truyền thông và bộ tin nhắn Zalo cá nhân hóa cho từng nhóm học sinh.',
+          'Sao chép đường link R2 công khai của clip 9:16 để nhúng thẳng vào Thư viện Số hoặc gửi riêng cho học sinh bị nghỉ ốm xem tóm tắt nhanh trong 1 phút.',
+        ],
+        proTips: [
+          'Ảnh bìa 1080×1920 PNG được vẽ sẵn công thức toán và thương hiệu TKS — dùng trực tiếp làm Thumbnail cho YouTube Shorts và TikTok giúp tăng tỷ lệ bấm xem rõ rệt.',
+        ],
+        keyTerms: [
+          'Hậu kỳ 3 phút sau buổi dạy',
+          'Thumbnail dọc 1080×1920 tích hợp công thức Toán',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'fe-recordings-youtube',
+        targetSurface: 'frontend',
+        label: 'Kho Video Buổi học, Timeline & YouTube SEO',
+        connectionReason: 'Xem cách gắn mốc Timeline chuẩn để AI chọn chính xác các đoạn giảng hay nhất.',
+      },
+      {
+        targetChapterId: 'be-cloudflare-google-meet-infra',
+        targetSurface: 'backend',
+        label: 'Cấu hình kho lưu trữ Cloudflare R2 0đ Egress',
+        connectionReason: 'Kiểm tra trạng thái R2 SigV4 và tên bucket lưu video/PDF trong Backend Trụ cột 4.',
+      },
+    ],
+    masteryChecklist: [
+      'Mở tab "Xưởng Clip 9:16 AI & Zalo R2 (0đ)" trong Kho Video và thử bấm AI tạo 3 clip dọc',
+      'Thử tải 1 file phụ đề .SRT và 1 ảnh bìa PNG 1080×1920',
+      'Thử tạo 1 Báo cáo Zalo 3 tầng đính kèm link R2 và xem trước nội dung tin nhắn',
+    ],
+    quickAction: { label: 'Mở Kho Video & Xưởng Clip AI', actionId: 'open_recordings' },
+  },
+  {
+    id: 'fe-google-meet-exam-stage',
+    surface: 'frontend',
+    contextKey: 'meet_exam',
+    roleTier: 'all',
+    roleLabel: 'Giáo viên · Học sinh · Giám thị Google Meet',
+    numberLabel: '12',
+    title: 'Phòng Thi & Chấm Bài Trực Tiếp Trên Google Meet Main Stage (AI Soi Lỗi Máy Tính)',
+    subtitle:
+      'Tổ chức thi kiểm tra 20 học sinh có camera giám thị 0đ trên Google Meet, khóa máy tính chuẩn Bộ GD&ĐT ghi nhật ký từng phím bấm DEG/RAD, đếm chuyển tab, AI chấm tức thì và Thầy duyệt điểm chính thức.',
+    readTimeLabel: '4 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Vào Phòng Thi, làm bài và xem AI chẩn đoán tức thì',
+        durationLabel: '45 giây',
+        steps: [
+          'Giáo viên mở Phòng Thi từ nút "Phòng Thi Meet" trên thanh công cụ lớp học #zpd hoặc bấm "Mở Phòng Thi & Chấm Bài AI (Main Stage)" trong Side Panel Google Meet.',
+          'Toàn bộ 20 học sinh vẫn bật camera giám thị xung quanh trên Google Meet (miễn phí 0đ băng thông) trong khi đề thi chuẩn Bộ GD&ĐT (Trắc nghiệm 4 lựa chọn + Trả lời ngắn) hiển thị ngay chính giữa màn hình.',
+          'Học sinh tính toán bằng "Máy tính Khóa Phòng Thi" tích hợp ngay cạnh đề (tự động ghi lại từng phép tính và trạng thái góc DEG/RAD); hệ thống đồng thời theo dõi số lần học sinh rời khỏi tab làm bài.',
+          'Bấm "Nộp Bài & AI Chấm Tức Thì" để nhận ngay điểm sơ bộ thang 10, nhận xét đúng/sai từng câu và chẩn đoán riêng lỗi bấm máy so với lỗi hiểu bản chất trước khi Thầy bấm "Duyệt Điểm Chính Thức".',
+        ],
+        keyTerms: [
+          'Phòng Thi nhúng Google Meet Main Stage',
+          'Máy tính Khóa Phòng Thi ghi nhật ký DEG/RAD',
+          'Bộ đếm chuyển tab giám sát trung thực',
+          'AI phân biệt lỗi bấm máy vs lỗi tư duy & Thầy duyệt điểm',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Biết chính xác học sinh sai ở đâu thay vì chỉ cho con số điểm',
+        whyItWorks:
+          'Một học sinh trả lời sin(30°) + cos(60°) ra số âm không hẳn vì em không thuộc giá trị lượng giác mà do quên đổi máy tính từ RAD sang DEG. Phân tích nhật ký phím bấm kết hợp bài làm giúp Thầy chữa đúng bệnh chỉ trong 2 phút.',
+        multidimensionalInsights: [
+          'Tận dụng tối đa Google Meet làm hệ thống giám thị 0đ: Google Meet đảm nhiệm 20 luồng camera quan sát góc tay và khuôn mặt thí sinh mượt mà, còn web ứng dụng chỉ truyền dữ liệu đề bài và đáp án siêu nhẹ.',
+          'Hai lớp kiểm soát công bằng: (1) Máy tính tự ẩn toàn bộ gói công thức gợi ý khi ở chế độ thi; (2) Tự động ghi nhận cảnh báo mỗi khi thí sinh chuyển sang cửa sổ/tab khác.',
+          'Quy trình AI trợ chấm — Giáo viên chốt điểm: AI chấm xong trong vài giây kèm đề xuất bài luyện ZPD bù lỗ hổng, nhưng bảng điểm chỉ thành chính thức khi Giáo viên kiểm tra nhật ký và bấm phê duyệt.',
+        ],
+        keyTerms: [
+          'Giám thị 20 camera miễn phí qua Google Meet',
+          'Chẩn đoán lỗi bấm nhầm chế độ góc RAD/DEG',
+          'Phê duyệt điểm chính thức 1 chạm của Giáo viên',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Chuyển mượt giữa Phòng Thi ↔ Lớp 4 Bảng để chữa đề nóng',
+        advancedScenarios: [
+          'Ngay sau khi cả lớp nộp bài và Thầy duyệt điểm, bấm nút "Về Lớp 4 Bảng" ngay trên thanh đầu Google Meet Main Stage để chuyển cả 20 em về 4 bảng ZPD chữa nóng những câu có tỷ lệ sai cao nhất.',
+          'Dùng dữ liệu bài luyện ZPD mà AI đề xuất cho từng học sinh để giao bài tập về nhà 15 phút qua Báo cáo Zalo 3 tầng.',
+        ],
+        proTips: [
+          'Nhắc học sinh kiểm tra chữ DEG hay RAD trên góc màn hình máy tính khóa thi trước khi bấm bất kỳ hàm sin, cos, tan nào.',
+          'Học sinh nên giữ nguyên 1 cửa sổ làm bài suốt thời gian thi để giữ chỉ số chuyển tab ở mức 0 (Trung thực tuyệt đối).',
+        ],
+        keyTerms: [
+          'Chuyển 1 chạm Phòng Thi ↔ Lớp 4 Bảng trên Google Meet',
+          'Chữa đề nóng theo dữ liệu sai thực tế của lớp',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'fe-moet-calculator',
+        targetSurface: 'frontend',
+        label: 'Máy tính chuẩn Bộ GD&ĐT & Mẹo tránh lỗi DEG/RAD',
+        connectionReason: 'Nắm vững các phím chức năng và thanh ghi nhớ A/B/C/X trước khi bước vào phòng thi.',
+      },
+      {
+        targetChapterId: 'fe-teacher-meet-cloudflare-live',
+        targetSurface: 'frontend',
+        label: 'Dạy 20 học sinh trên Google Meet 4 Bảng',
+        connectionReason: 'Xem cách mở Side Panel và chuyển qua lại giữa chế độ Dạy 4 Bảng và Phòng Thi trên Google Meet.',
+      },
+    ],
+    masteryChecklist: [
+      'Mở thử "Phòng Thi & Chấm Bài AI" trên Google Meet Main Stage',
+      'Thử bấm 1 phép tính trên Máy tính Khóa Phòng Thi ở chế độ DEG/RAD rồi bấm Nộp bài để xem AI soi lỗi',
+      'Chuyển sang góc nhìn Giáo viên và bấm thử nút "Duyệt Điểm Chính Thức"',
+    ],
+    quickAction: { label: 'Mở Phòng Thi & Chấm AI (Google Meet)', actionId: 'open_meet_exam' },
+  },
 ];
 
-export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
+export const FRONTEND_HANDBOOK_CHAPTERS: HandbookChapter[] = RAW_FRONTEND_HANDBOOK_CHAPTERS.map(
+  (ch) => ({
+    ...ch,
+    visualWorkflow: ch.visualWorkflow || CHAPTER_VISUAL_WORKFLOWS[ch.id],
+  })
+);
+
+const RAW_BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
   {
     id: 'be-superadmin-tier',
     surface: 'backend',
@@ -1098,9 +1345,173 @@ export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = [
       'Tải thử file google-meet-addon-manifest.json và xem trước chế độ Side Panel / Main Stage',
       'Xuất thử file tks-d1-migration.sql và wrangler.toml để kiểm tra bảng kiểm kê dữ liệu',
     ],
-    quickAction: { label: 'Mở Quản trị Hạ tầng & Bảo mật', actionId: 'open_backend_platform' },
+    quickAction: { label: 'Mở Hạ tầng Cloudflare & Google Meet', actionId: 'open_backend_cloudflare' },
+  },
+  {
+    id: 'be-erp-4pillars-pos-tax',
+    surface: 'backend',
+    contextKey: 'erp_overview',
+    roleTier: 'admin',
+    roleLabel: 'Phân cấp 1–2 · Ban Giám Đốc · Kế toán · Giáo vụ',
+    numberLabel: 'B6',
+    title: 'Bản Đồ Backend 4 Trụ Cột: Tổng Quan ERP, POS Học Phí – Máy Tính, Kế Toán Thuế & Phím Tắt Ctrl+K',
+    subtitle:
+      'Làm chủ cấu trúc menu Backend tối giản 4 trụ cột, bộ lọc theo vai trò, bảng lệnh nhanh Ctrl+K, quầy POS thu học phí/bán máy tính, báo cáo thuế VAT/CIT/HKD và gói Giáo viên Pro SaaS.',
+    readTimeLabel: '5 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Đi tới đúng chức năng Backend trong 3 giây',
+        durationLabel: '45 giây',
+        steps: [
+          'Nắm vững 4 Trụ cột ở thanh menu bên trái (có nút thu gọn thành cột biểu tượng để mở rộng không gian bảng dữ liệu): (1) Kinh doanh & Tài chính (ERP · POS · Thuế · GV Pro) · (2) Đào tạo & Học vụ (CRM · Lịch học · Dự giờ) · (3) Tuyển sinh & Nội dung (CMS · Marketing · Affiliate · YouTube) · (4) Hệ thống & Bảo mật (Cloudflare/Meet · Phân quyền · Hộp thư .md).',
+          'Bấm bộ lọc Vai trò ở đầu trang (Tất cả · Kinh doanh · Học vụ · Tuyển sinh · Hệ thống) để chỉ hiển thị đúng nhóm menu thuộc trách nhiệm hàng ngày của bạn.',
+          'Nhấn phím tắt Ctrl+K (hoặc biểu tượng kính lúp Tìm lệnh nhanh) để gõ thẳng tên nghiệp vụ như "thuế", "pos", "cloudflare", "học sinh" và nhảy ngay tới màn hình đó.',
+          'Trong Trụ cột 1, sử dụng Quầy POS để thu học phí & tạo đơn máy tính GD&ĐT (hỗ trợ mã khuyến mãi tự động) và mở Kế toán Thuế để theo dõi doanh thu, lãi gộp, nghĩa vụ thuế theo tháng/quý.',
+        ],
+        keyTerms: [
+          'Cấu trúc Backend 4 Trụ cột gọn sạch',
+          'Phím tắt Ctrl+K mở Bảng Lệnh Nhanh',
+          'Quầy POS Học phí & Máy tính GD&ĐT',
+          'Báo cáo Thuế Doanh nghiệp (VAT/CIT) & Hộ Kinh Doanh',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Dòng dữ liệu thống nhất từ Frontend về ERP Tài chính',
+        whyItWorks:
+          'Trước đây, trung tâm thường quản lý rời rạc giữa file Excel học phí, đơn mua máy tính, công nợ hoa hồng giới thiệu và bảng chấm công giáo viên. Kiến trúc ERP hợp nhất nối thẳng mọi hành động ngoài Frontend về 1 sổ cái duy nhất.',
+        multidimensionalInsights: [
+          'Cửa hàng Frontend ↔ POS & Tồn kho Backend: Khi phụ huynh đặt mua máy tính từ Cửa hàng TKS hoặc đăng ký khóa học, đơn hàng chảy thẳng vào Quầy POS và cập nhật doanh thu ERP theo thời gian thực.',
+          'Banner ưu đãi động: Chiến dịch khuyến mãi bật trong tab Marketing & Affiliate sẽ tự hiển thị thành 1 dải thông báo mỏng gọn trên đầu trang chủ kèm nút mở Cửa hàng tự điền sẵn mã giảm giá.',
+          'Gói Giáo viên Pro SaaS: Quản lý giáo án, nhật ký giờ dạy và phân phối gói AI Agent Soạn Đề cho giáo viên trong và ngoài trung tâm ngay trong Trụ cột 1.',
+        ],
+        keyTerms: [
+          'Đồng bộ 1 sổ cái Frontend ↔ ERP POS',
+          'Banner chiến dịch khuyến mãi động từ ERP',
+          'Quản trị Gói Giáo viên Pro SaaS',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Đối chiếu nhanh sổ sách cuối tháng & Xuất báo cáo lãnh đạo',
+        advancedScenarios: [
+          'Cuối tháng, Kế toán chọn bộ lọc kỳ "Tháng này" hoặc "Quý này" trong tab Kế toán Thuế để đối chiếu tổng thu học phí, doanh thu bán máy tính, chiết khấu Affiliate đã chi và số thuế dự kiến.',
+          'Ban Giám Đốc mở tab Tổng quan ERP mỗi sáng thứ Hai để xem đồng thời doanh thu, số đơn chờ duyệt, cảnh báo hệ thống và thông báo chưa đọc trên 1 màn hình duy nhất.',
+        ],
+        proTips: [
+          'Thu gọn thanh menu trái khi làm việc trên laptop 13 inch để xem trọn bảng POS và Kế toán mà không phải cuộn ngang.',
+          'Dùng Ctrl+K là cách nhanh nhất để di chuyển giữa POS, CRM Học sinh và Cloudflare Edge.',
+        ],
+        keyTerms: [
+          'Đối chiếu tài chính – thuế theo Tháng/Quý',
+          'Thu gọn Sidebar tối ưu màn hình laptop nhỏ',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'be-admin-tier',
+        targetSurface: 'backend',
+        label: 'Trụ cột 2 · CRM 5 Phân hệ, Lịch học & Dự giờ',
+        connectionReason: 'Liên kết dữ liệu học viên, nhóm lớp và hoa hồng giới thiệu với Quầy POS.',
+      },
+      {
+        targetChapterId: 'be-cloudflare-google-meet-infra',
+        targetSurface: 'backend',
+        label: 'Trụ cột 4 · Hạ tầng Cloudflare Free Tier & Google Meet',
+        connectionReason: 'Tối ưu chi phí vận hành công nghệ về gần 0 đồng để tăng biên lợi nhuận trên ERP.',
+      },
+    ],
+    masteryChecklist: [
+      'Thử bấm phím tắt Ctrl+K trong Backend và tìm nhanh 1 phân hệ bất kỳ',
+      'Thử thu gọn/mở rộng thanh menu trái và lọc nhanh theo Vai trò',
+      'Mở tab Tổng quan ERP và kiểm tra chuyển đổi chế độ Kế toán Thuế (Doanh nghiệp ↔ Hộ Kinh Doanh)',
+    ],
+    quickAction: { label: 'Mở Tổng quan ERP & POS', actionId: 'open_backend_erp' },
+  },
+  {
+    id: 'be-live-clips-r2-zalo-ops',
+    surface: 'backend',
+    contextKey: 'live_ops',
+    roleTier: 'admin',
+    roleLabel: 'Phân cấp 1–3 · Quản trị · Tuyển sinh · Giáo viên',
+    numberLabel: 'B7',
+    title: 'Vận Hành Chuỗi Live → Lead #live → Clip 9:16 AI → Báo Cáo Zalo R2 & Giám Khảo Phòng Thi',
+    subtitle:
+      'Kết nối trọn vòng khép kín 5 tính năng mới từ lúc Thầy bấm Live 1-chạm WHIP cho tới khi thu học viên từ #live, xuất bản clip dọc 9:16, tự gửi Zalo R2 sau 10 phút và duyệt bảng điểm thi Google Meet.',
+    readTimeLabel: '4 phút đọc',
+    zpdContent: {
+      level1Independent: {
+        headline: 'Nấc 1 · Vùng Độc Lập — Vận hành trọn vòng 5 bước trong 1 ca dạy',
+        durationLabel: '60 giây',
+        steps: [
+          'Bước 1 (Thiết lập 1 lần tại Trụ cột 4): Vào tab "Cloudflare Edge & Google Meet" điền link YouTube Live, Facebook Live, Zalo OA và bật bắt buộc ẩn mặt/tên học sinh khi Livestream.',
+          'Bước 2 (Trong ca dạy): Giáo viên mở "Studio Live 1-Chạm (WHIP)" trong #zpd; đội tuyển sinh hoặc phụ huynh chia sẻ đường dẫn /?watch=live&ref=MA_GIOI_THIEU để khách xem trực tiếp trên trang #live.',
+          'Bước 3 (Thu Lead tự động): Mọi khách để lại thông tin học thử trên trang #live được lưu ngay kèm mã giới thiệu phụ huynh (refCode) để bộ phận tư vấn gọi lại và hệ thống tính điểm tri ân.',
+          'Bước 4 (10 phút sau buổi học): Mở Kho Video → tab "Xưởng Clip 9:16 AI & Zalo R2 (0đ)" để xuất 3 clip dọc (.SRT + PNG 1080×1920) cho kênh TikTok/Shorts và kích hoạt báo cáo Zalo 3 tầng gắn link video/PDF R2.',
+          'Bước 5 (Ngày kiểm tra định kỳ): Mở "Phòng Thi & Chấm AI (Google Meet)" từ Trụ cột 4 hoặc #zpd để giám thị 20 em, xem AI soi lỗi máy tính DEG/RAD và phê duyệt bảng điểm chính thức.',
+        ],
+        keyTerms: [
+          'Vòng khép kín Live WHIP → #live → Clip 9:16 → Zalo R2',
+          'Ghi nhận Lead kèm mã giới thiệu refCode từ #live',
+          'Giám khảo Phòng Thi Google Meet & Duyệt điểm AI',
+        ],
+      },
+      level2ZpdDeep: {
+        headline: 'Nấc 2 · Vùng Phát Triển Gần (ZPD) — Phối hợp nhịp nhàng giữa Chuyên môn, Tuyển sinh và Kỹ thuật',
+        whyItWorks:
+          'Thay vì để Giáo viên gánh thêm việc cắt video hay nhân viên tuyển sinh phải hỏi xin nội dung giảng dạy, chuỗi tự động hóa 5 bước chia rõ vai trò: Thầy tập trung dạy hay, AI làm hậu kỳ clip & tóm tắt, Cloudflare gánh băng thông 0đ.',
+        multidimensionalInsights: [
+          'Bảo mật tuyệt đối qua Secrets máy chủ: Cả cầu nối WHIP Cloudflare Stream, ký URL tải R2 (SigV4) lẫn AI Gemini chấm bài/cắt clip đều chạy 100% ở phía máy chủ — không bao giờ lộ khóa bí mật ra trình duyệt.',
+          'Một nguồn dữ liệu duy nhất: Mọi trạng thái phiên Live, khung chat công khai #live, Lead đăng ký, Clip 9:16, lịch gửi Zalo và bài nộp Phòng Thi đều được lưu bền vững để đội ngũ mở từ bất kỳ máy nào cũng thấy đồng nhất.',
+        ],
+        keyTerms: [
+          'Xử lý AI & Cloudflare 100% an toàn phía máy chủ',
+          'Phối hợp Chuyên môn – Tuyển sinh – Chăm sóc phụ huynh',
+        ],
+      },
+      level3Mastery: {
+        headline: 'Nấc 3 · Vùng Làm Chủ — Checklist kiểm soát chất lượng hằng tuần cho Ban Điều Hành',
+        advancedScenarios: [
+          'Mỗi thứ Sáu, Trưởng nhóm Tuyển sinh kiểm tra số Lead mới từ trang #live, tỷ lệ có mã giới thiệu phụ huynh và chọn 3 clip 9:16 có tỷ lệ giữ chân ước tính cao nhất để đăng lịch cuối tuần.',
+          'Trưởng bộ môn xem tổng hợp các lỗi bấm máy DEG/RAD hay gặp trong Phòng Thi Google Meet để bổ sung bài rèn phản xạ 5 phút đầu giờ tuần kế tiếp.',
+        ],
+        proTips: [
+          'Dùng ngay 4 nút mở nhanh trong Trụ cột 4 (Side Panel · Main Stage · Phòng Thi Meet · Trang #live) để tập huấn nhân sự mới chỉ trong 10 phút.',
+        ],
+        keyTerms: [
+          'Checklist chất lượng hằng tuần Live & Clip 9:16',
+          'Đào tạo nhân sự mới trong 10 phút qua Trụ cột 4',
+        ],
+      },
+    },
+    crossLinks: [
+      {
+        targetChapterId: 'fe-whip-live-public-watch',
+        targetSurface: 'frontend',
+        label: 'Hướng dẫn thao tác Studio Live WHIP & Trang #live (Frontend)',
+        connectionReason: 'Xem từng nút bấm thực tế Giáo viên và khách xem thao tác ngoài giao diện.',
+      },
+      {
+        targetChapterId: 'fe-google-meet-exam-stage',
+        targetSurface: 'frontend',
+        label: 'Hướng dẫn Phòng Thi & Chấm Bài AI Google Meet (Frontend)',
+        connectionReason: 'Xem quy trình học sinh làm bài trên Máy tính khóa thi và Thầy duyệt điểm.',
+      },
+    ],
+    masteryChecklist: [
+      'Mở Trụ cột 4 → tab Cloudflare Edge & Google Meet và bấm thử 4 nút mở nhanh (Side Panel · Main Stage · Phòng Thi · #live)',
+      'Kiểm tra luồng tạo Clip 9:16 AI và Báo cáo Zalo R2 trong Kho Video',
+      'Nắm vững quy tắc phân công giữa Giáo viên, Tuyển sinh và Quản trị hệ thống',
+    ],
+    quickAction: { label: 'Mở Trung tâm Cloudflare & Live', actionId: 'open_backend_cloudflare' },
   },
 ];
+
+export const BACKEND_HANDBOOK_CHAPTERS: HandbookChapter[] = RAW_BACKEND_HANDBOOK_CHAPTERS.map(
+  (ch) => ({
+    ...ch,
+    visualWorkflow: ch.visualWorkflow || CHAPTER_VISUAL_WORKFLOWS[ch.id],
+  })
+);
 
 export const ALL_HANDBOOK_CHAPTERS: HandbookChapter[] = [
   ...FRONTEND_HANDBOOK_CHAPTERS,
