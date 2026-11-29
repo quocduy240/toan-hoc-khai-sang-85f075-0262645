@@ -1,0 +1,533 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  EyeOff,
+  Gift,
+  MessageSquare,
+  Radio,
+  Send,
+  Share2,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  Youtube,
+} from 'lucide-react';
+import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
+
+interface PublicLiveSession {
+  sessionId: string;
+  title: string;
+  teacherName: string;
+  gradeLabel: string;
+  topicSummary: string;
+  isLive: boolean;
+  viewerCount: number;
+  hideStudentsEnforced: boolean;
+  sharePolicy: 'locked' | 'public_watch' | 'public_affiliate';
+  playbackHlsUrl: string;
+  youtubeLiveUrl: string;
+  facebookLiveUrl: string;
+  zaloOaUrl: string;
+}
+
+interface ChatMsg {
+  id: string;
+  authorName: string;
+  authorRole: 'guest' | 'parent' | 'student' | 'teacher';
+  refCode?: string;
+  text: string;
+  pinned?: boolean;
+  createdAt: string;
+}
+
+interface PublicLiveWatchPageProps {
+  refCode?: string | null;
+  onBackToHome: () => void;
+  onStartZpdTest: () => void;
+}
+
+function getYoutubeEmbedSrc(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.hostname.includes('youtu.be')) {
+      const id = u.pathname.replace(/^\/+/, '');
+      return id ? `https://www.youtube.com/embed/${id}?autoplay=0&rel=0` : null;
+    }
+    if (u.hostname.includes('youtube.com')) {
+      const v = u.searchParams.get('v');
+      if (v) return `https://www.youtube.com/embed/${v}?autoplay=0&rel=0`;
+    }
+  } catch {
+    // non-embeddable channel URL
+  }
+  return null;
+}
+
+export function PublicLiveWatchPage({
+  refCode,
+  onBackToHome,
+  onStartZpdTest,
+}: PublicLiveWatchPageProps) {
+  const [session, setSession] = useState<PublicLiveSession | null>(null);
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [totalLeads, setTotalLeads] = useState<number>(0);
+
+  const [chatAuthor, setChatAuthor] = useState('');
+  const [chatText, setChatText] = useState('');
+  const [sendingChat, setSendingChat] = useState(false);
+
+  const [leadName, setLeadName] = useState('');
+  const [leadPhone, setLeadPhone] = useState('');
+  const [leadGrade, setLeadGrade] = useState('Lớp 9');
+  const [leadNote, setLeadNote] = useState('');
+  const [leadSubmitting, setLeadSubmitting] = useState(false);
+  const [leadSuccess, setLeadSuccess] = useState<string | null>(null);
+  const [sharePayload, setSharePayload] = useState<SocialSharePayload | null>(null);
+
+  const fetchWatchState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/live-suite/watch/chat');
+      if (res.ok) {
+        const json = await res.json();
+        setSession(json.activeSession);
+        setMessages(Array.isArray(json.messages) ? json.messages : []);
+        setTotalLeads(Number(json.totalLeads || 0));
+      }
+    } catch {
+      // silent retry on next poll
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchWatchState();
+    const id = window.setInterval(() => {
+      void fetchWatchState();
+    }, 4500);
+    return () => window.clearInterval(id);
+  }, [fetchWatchState]);
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatText.trim()) return;
+    setSendingChat(true);
+    try {
+      const res = await fetch('/api/live-suite/watch/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: session?.sessionId,
+          authorName: chatAuthor.trim() || 'Phụ huynh theo dõi Live',
+          authorRole: 'parent',
+          refCode: refCode || undefined,
+          text: chatText.trim(),
+        }),
+      });
+      if (res.ok) {
+        setChatText('');
+        void fetchWatchState();
+      }
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
+  const handleSubmitLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leadName.trim() || !leadPhone.trim()) return;
+    setLeadSubmitting(true);
+    setLeadSuccess(null);
+    try {
+      const res = await fetch('/api/live-suite/watch/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: session?.sessionId,
+          parentName: leadName.trim(),
+          phone: leadPhone.trim(),
+          studentGrade: leadGrade,
+          note: leadNote.trim() || 'Đăng ký học thử & đánh giá năng lực ZPD từ Trang Xem Live Công Khai.',
+          refCode: refCode || undefined,
+          utmSource: refCode ? 'parent_live_affiliate' : 'public_live_watch',
+        }),
+      });
+      if (res.ok) {
+        setLeadSuccess(
+          refCode
+            ? `Đã đăng ký thành công! Đã ghi nhận mã giới thiệu ${refCode} (tặng suất Đánh giá ZPD miễn phí & ưu đãi 10% học phí). Giáo vụ sẽ liên hệ Zalo trong 10 phút.`
+            : 'Đã đăng ký thành công suất Đánh giá Năng lực ZPD miễn phí! Giáo vụ Toán Học Khai Sáng sẽ liên hệ Zalo ngay.'
+        );
+        setLeadName('');
+        setLeadPhone('');
+        setLeadNote('');
+        void fetchWatchState();
+      }
+    } finally {
+      setLeadSubmitting(false);
+    }
+  };
+
+  const ytEmbed = session?.youtubeLiveUrl ? getYoutubeEmbedSrc(session.youtubeLiveUrl) : null;
+  const currentWatchUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?watch=live${refCode ? `&ref=${encodeURIComponent(refCode)}` : ''}#live`
+      : 'https://toankhaisang.app/#live';
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
+      {/* Slim Top Navigation Bar */}
+      <header className="sticky top-0 z-30 bg-[#0F2D52] text-white border-b border-white/10">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="min-h-[36px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Trang chủ</span>
+            </button>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold truncate">
+                Toán Học Khai Sáng · Kênh Phát Trực Tiếp Công Khai
+              </p>
+              <p className="text-[11px] text-white/75 truncate hidden sm:block">
+                Xem mượt ngay trong Zalo & Trình duyệt — Không cần đăng nhập
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setSharePayload({
+                  kind: 'achievement',
+                  title: session?.title || 'Buổi giảng trực tiếp Toán Học Khai Sáng (4 Bảng ZPD)',
+                  subtitle: refCode
+                    ? `Xem trực tiếp miễn phí (Mã giới thiệu ${refCode} · Tặng suất Test trình độ ZPD)`
+                    : 'Xem trực tiếp phương pháp Vùng Phát Triển Gần (ZPD) — Ẩn 100% thông tin học sinh',
+                  highlightStat: 'Xem ngay trên Zalo / Facebook / YouTube không cần cài app',
+                  studentOrAuthorName: session?.teacherName || 'ThS. Nguyễn Minh Khôi',
+                  gradeLabel: session?.gradeLabel || 'Lớp 4 Bảng ZPD',
+                  shareUrl: currentWatchUrl,
+                })
+              }
+              className="min-h-[36px] px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Chia sẻ Zalo · FB</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Referral Attribution Welcome Banner */}
+      {refCode && (
+        <div className="bg-emerald-900 text-white border-b border-emerald-700">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <Gift className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>
+                Bạn đang xem buổi Live qua lời giới thiệu mã{' '}
+                <strong className="font-mono text-amber-200">{refCode}</strong> — Tặng ngay{' '}
+                <strong>1 suất Đánh giá năng lực ZPD miễn phí</strong> & ưu đãi 10% học phí khi đăng ký bên dưới.
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Left 8 cols: Public Live Stage + Privacy Notice + Public Chat */}
+        <div className="lg:col-span-8 space-y-4">
+          {/* Video Stage */}
+          <div className="bg-[#0A203C] rounded-xl overflow-hidden border border-slate-200 shadow-sm">
+            <div className="px-4 py-2.5 bg-[#0F2D52] text-white flex flex-wrap items-center justify-between gap-2 text-xs border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`px-2 py-0.5 rounded font-mono text-[11px] font-bold inline-flex items-center gap-1 ${
+                    session?.isLive ? 'bg-[#C8102E] text-white' : 'bg-slate-600 text-white'
+                  }`}
+                >
+                  <Radio className="w-3 h-3" aria-hidden="true" />
+                  <span>{session?.isLive ? 'ĐANG PHÁT TRỰC TIẾP' : 'CHỜ PHÁT SÓNG'}</span>
+                </span>
+                <span className="font-mono text-[11px] text-sky-200 inline-flex items-center gap-1 tabular-nums">
+                  <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{session?.viewerCount || 48} người đang xem</span>
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 font-semibold">
+                <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Đã ẩn 100% camera & tên học sinh</span>
+              </span>
+            </div>
+
+            {ytEmbed ? (
+              <iframe
+                src={ytEmbed}
+                title={session?.title || 'Livestream Toán Học Khai Sáng'}
+                className="w-full aspect-video border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+              />
+            ) : (
+              <div className="aspect-video w-full flex flex-col items-center justify-center p-6 text-center text-white bg-gradient-to-br from-[#0F2D52] via-[#133866] to-[#0A203C] space-y-3">
+                <span className="text-[11px] font-mono uppercase tracking-widest text-sky-300">
+                  Cloudflare LL-HLS · YouTube · Facebook Multi-Platform Watch
+                </span>
+                <h1 className="text-lg sm:text-2xl font-bold max-w-2xl leading-snug">
+                  {session?.title || 'Lớp Học 4 Bảng ZPD · Toán Học Khai Sáng'}
+                </h1>
+                <p className="text-xs sm:text-sm text-white/80 max-w-xl leading-relaxed">
+                  {session?.topicSummary}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                  {session?.youtubeLiveUrl && (
+                    <a
+                      href={session.youtubeLiveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Youtube className="w-4 h-4" aria-hidden="true" />
+                      <span>Xem trên YouTube Live</span>
+                    </a>
+                  )}
+                  {session?.facebookLiveUrl && (
+                    <a
+                      href={session.facebookLiveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-4 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <span>Xem trên Facebook Live</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="px-4 py-3 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-t border-slate-200">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-[#0F2D52]">
+                  {session?.title || 'Buổi giảng trực tuyến Toán Học Khai Sáng'}
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Giảng viên: <strong className="text-[#0F2D52]">{session?.teacherName}</strong> ·{' '}
+                  {session?.gradeLabel}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onStartZpdTest}
+                className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                <span>Làm bài Test ZPD miễn phí (3p)</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Public Live Chat */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-4 py-3 border-b border-slate-200 bg-[#F8FAFC] flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
+                <MessageSquare className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                <span>Bình luận & Hỏi đáp Công khai ({messages.length})</span>
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Tách biệt hoàn toàn với phòng học nội bộ
+              </span>
+            </div>
+
+            <div className="p-4 space-y-2.5 max-h-72 overflow-y-auto">
+              {messages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`rounded-lg px-3 py-2 text-xs border ${
+                    m.authorRole === 'teacher'
+                      ? 'bg-[#F8FAFC] border-[#0F2D52]/25'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                    <span className="font-bold text-[#0F2D52]">
+                      {m.authorName}
+                      {m.authorRole === 'teacher' && (
+                        <span className="ml-1.5 text-[10px] font-mono text-[#C8102E] uppercase">
+                          Giảng viên
+                        </span>
+                      )}
+                    </span>
+                    {m.refCode && (
+                      <span className="text-[10px] font-mono text-emerald-700">
+                        Ref: {m.refCode}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-slate-700 leading-relaxed">{m.text}</p>
+                </div>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSendChat(e)}
+              className="p-3 border-t border-slate-200 bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-12 gap-2"
+            >
+              <input
+                type="text"
+                value={chatAuthor}
+                onChange={(e) => setChatAuthor(e.target.value)}
+                placeholder="Tên Phụ huynh / Học sinh..."
+                className="sm:col-span-4 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
+              />
+              <div className="sm:col-span-8 flex gap-2">
+                <input
+                  type="text"
+                  value={chatText}
+                  onChange={(e) => setChatText(e.target.value)}
+                  placeholder="Đặt câu hỏi cho Thầy về bài toán đang giảng..."
+                  className="flex-1 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingChat || !chatText.trim()}
+                  className="min-h-[40px] px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Gửi</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        {/* Right 4 cols: High-Conversion Trial Booking & Affiliate Attribution Card */}
+        <div className="lg:col-span-4 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="space-y-1 border-b border-slate-100 pb-3">
+              <span className="text-[11px] font-mono uppercase text-[#C8102E] font-bold">
+                Đăng ký 1 chạm từ Buổi Live
+              </span>
+              <h2 className="text-base font-bold text-[#0F2D52]">
+                Nhận 1 Suất Đánh Giá Trình Độ ZPD Miễn Phí Cho Con
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Phân tích chính xác vùng hổng kiến thức, gợi ý lộ trình học 4 Bảng ZPD và tặng
+                phiếu bài tập PDF qua Zalo. ({totalLeads} phụ huynh đã đăng ký)
+              </p>
+            </div>
+
+            {leadSuccess ? (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-2 text-xs text-emerald-900">
+                <div className="flex items-center gap-2 font-bold">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <span>Đăng ký thành công!</span>
+                </div>
+                <p className="leading-relaxed">{leadSuccess}</p>
+                <button
+                  type="button"
+                  onClick={onStartZpdTest}
+                  className="w-full min-h-[40px] mt-2 rounded-lg bg-[#0F2D52] text-white font-bold cursor-pointer"
+                >
+                  Làm ngay bài Test 3 phút trong lúc chờ Zalo
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleSubmitLead(e)} className="space-y-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-[#0F2D52]">
+                    Họ tên Phụ huynh *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={leadName}
+                    onChange={(e) => setLeadName(e.target.value)}
+                    placeholder="Ví dụ: Chị Minh Hằng"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-[#0F2D52]">
+                    Số Zalo / Điện thoại nhận lịch *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={leadPhone}
+                    onChange={(e) => setLeadPhone(e.target.value)}
+                    placeholder="09xx xxx xxx"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-[#0F2D52]">Khối lớp của con</label>
+                  <select
+                    value={leadGrade}
+                    onChange={(e) => setLeadGrade(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52] bg-white"
+                  >
+                    {['Lớp 5', 'Lớp 6', 'Lớp 7', 'Lớp 8', 'Lớp 9 (Ôn thi vào 10)', 'Lớp 10', 'Lớp 11', 'Lớp 12 (Ôn thi THPT)'].map(
+                      (g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-[#0F2D52]">
+                    Phần kiến thức con đang vướng (tùy chọn)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={leadNote}
+                    onChange={(e) => setLeadNote(e.target.value)}
+                    placeholder="Ví dụ: Con hay mất điểm phần Hình học / Hàm số bậc hai..."
+                    className="w-full p-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
+                  />
+                </div>
+
+                {refCode && (
+                  <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-900 font-medium">
+                    Mã giới thiệu áp dụng tự động: <strong className="font-mono">{refCode}</strong>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={leadSubmitting}
+                  className="w-full min-h-[46px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                >
+                  {leadSubmitting
+                    ? 'Đang gửi đăng ký...'
+                    : 'Đăng ký Học thử & Test ZPD Miễn Phí'}
+                </button>
+              </form>
+            )}
+
+            <div className="border-t border-slate-100 pt-3 space-y-1.5 text-[11px] text-slate-600">
+              <p className="flex items-start gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Trang phát công khai bảo vệ 100% quyền riêng tư học sinh đang học trong lớp và không cho phép người ngoài truy cập phòng nội bộ.
+                </span>
+              </p>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <SocialShareKitModal
+        isOpen={Boolean(sharePayload)}
+        payload={sharePayload}
+        onClose={() => setSharePayload(null)}
+      />
+    </div>
+  );
+}

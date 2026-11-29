@@ -18,6 +18,7 @@ import {
   Play,
   Plus,
   Radio,
+  Scissors,
   Search,
   Settings,
   ShieldCheck,
@@ -53,6 +54,7 @@ import {
   updateRecordingApi,
 } from '../services/recordingsService';
 import { ThreeTierExplanationPanel } from './ThreeTierExplanationPanel';
+import { AiShortClipAndZaloDigestPanel } from './AiShortClipAndZaloDigestPanel';
 
 interface ClassRecordingsArchiveProps {
   onBackHome: () => void;
@@ -90,7 +92,7 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
   // Selected recording & active seek timestamp
   const [selectedId, setSelectedId] = useState<string>('');
   const [activeStartSec, setActiveStartSec] = useState<number>(0);
-  const [activeTab, setActiveTab] = useState<'watch' | 'youtube_studio' | 'feedback'>('watch');
+  const [activeTab, setActiveTab] = useState<'watch' | 'youtube_studio' | 'feedback' | 'ai_clips_r2'>('watch');
 
   // Interactive states
   const [statusBanner, setStatusBanner] = useState<string>('');
@@ -913,7 +915,7 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveTab('feedback')}
-                        className={`px-3.5 py-2 text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                        className={`px-3.5 py-2 text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                           activeTab === 'feedback'
                             ? 'bg-[#0F2D52] text-white'
                             : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -921,6 +923,18 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
                       >
                         <MessageSquarePlus className="w-3.5 h-3.5" />
                         Góp ý Chuyên môn & Phụ huynh ({selectedRecording.feedbackComments.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('ai_clips_r2')}
+                        className={`px-3.5 py-2 text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                          activeTab === 'ai_clips_r2'
+                            ? 'bg-[#C8102E] text-white'
+                            : 'bg-rose-50 text-[#C8102E] border border-rose-200 hover:bg-rose-100'
+                        }`}
+                      >
+                        <Scissors className="w-3.5 h-3.5" />
+                        Xưởng Clip 9:16 AI & Zalo R2 (0đ)
                       </button>
                     </div>
                   </div>
@@ -1549,6 +1563,21 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
                           ))
                         )}
                       </div>
+                    </div>
+                  )}
+
+                  {/* TAB 4: AI 9:16 SHORT CLIPS STUDIO + CLOUDFLARE R2 ZALO 3-TIER DIGEST */}
+                  {activeTab === 'ai_clips_r2' && (
+                    <div className="p-5">
+                      <AiShortClipAndZaloDigestPanel
+                        defaultRecordingId={selectedRecording.id}
+                        defaultRecordingTitle={selectedRecording.title}
+                        defaultSubjectTopic={selectedRecording.subjectTopic}
+                        defaultTeacherName={selectedRecording.teacherName}
+                        defaultTimelineNotes={editChapters
+                          .map((c) => `${c.timeLabel} — ${c.topicTitle}: ${c.summaryVi}`)
+                          .join('\n')}
+                      />
                     </div>
                   )}
                 </div>

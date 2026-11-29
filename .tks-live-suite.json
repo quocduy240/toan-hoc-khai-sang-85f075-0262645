@@ -1,0 +1,258 @@
+{
+  "activeSession": {
+    "sessionId": "tks-live-main",
+    "title": "Bản chất Hàm Số Bậc Hai & Cầu nối Tư duy ZPD (Lớp 9 → Lớp 10 → Lớp 12)",
+    "teacherName": "ThS. Nguyễn Minh Khôi",
+    "gradeLabel": "Khối 8–9–12 · Lớp 4 Bảng ZPD",
+    "topicSummary": "Phân tích trực quan đỉnh Parabol, hệ số góc tiếp tuyến và chiến thuật kiểm chứng bằng máy tính Casio fx-580VN X chuẩn Bộ GD&ĐT.",
+    "isLive": true,
+    "viewerCount": 48,
+    "hideStudentsEnforced": true,
+    "sharePolicy": "public_affiliate",
+    "playbackHlsUrl": "https://toankhaisang.app/#zpd?watch=live",
+    "youtubeLiveUrl": "https://www.youtube.com/@ToanHocKhaiSang/live",
+    "facebookLiveUrl": "https://www.facebook.com/toanhockhaisang/live",
+    "zaloOaUrl": "https://zalo.me/toanhockhaisang",
+    "startedAt": "2026-11-28T23:57:43.308Z",
+    "updatedAt": "2026-11-28T23:57:43.308Z"
+  },
+  "chatMessages": [
+    {
+      "id": "chat-seed-1",
+      "sessionId": "tks-live-main",
+      "authorName": "ThS. Nguyễn Minh Khôi",
+      "authorRole": "teacher",
+      "text": "Chào quý phụ huynh và các em đang theo dõi luồng phát công khai! Khung hình đã tự động ẩn toàn bộ học sinh trong lớp — quý phụ huynh cứ đặt câu hỏi ngay tại đây nhé.",
+      "pinned": true,
+      "createdAt": "2026-11-28T23:57:43.308Z"
+    },
+    {
+      "id": "chat-seed-2",
+      "sessionId": "tks-live-main",
+      "authorName": "Chị Lan Anh (PH Lớp 9)",
+      "authorRole": "parent",
+      "refCode": "PH-LANANH",
+      "text": "Thầy giảng phần đổi đỉnh Parabol dễ hiểu quá, mình vừa gửi link cho 2 phụ huynh cùng lớp con xem ngay trên Zalo!",
+      "createdAt": "2026-11-28T23:57:43.308Z"
+    }
+  ],
+  "liveLeads": [
+    {
+      "id": "lead-seed-1",
+      "sessionId": "tks-live-main",
+      "parentName": "Anh Trần Quốc Bảo",
+      "phone": "0912 345 678",
+      "studentGrade": "Lớp 9",
+      "note": "Xem buổi Live qua link chia sẻ của chị Lan Anh, muốn đăng ký đánh giá trình độ ZPD miễn phí.",
+      "refCode": "PH-LANANH",
+      "utmSource": "zalo_live_share",
+      "createdAt": "2026-11-28T23:57:43.308Z"
+    }
+  ],
+  "shortClips": [
+    {
+      "id": "clip-17ddd31f",
+      "recordingId": "rec-test",
+      "recordingTitle": "Hàm số bậc hai & Cực trị ZPD",
+      "hookTitle": "Quên công thức đỉnh Parabol? Xem ngay mẹo hiểu bản chất trong 3 giây!",
+      "startSec": 120,
+      "endSec": 172,
+      "durationSec": 52,
+      "aspectRatio": "9:16",
+      "mathLatexHighlight": "y = a\\left(x + \\frac{b}{2a}\\right)^2 - \\frac{\\Delta}{4a}",
+      "verticalSubtitles": [
+        "00:00 - 00:15: Đừng học vẹt -b/2a, hãy nhìn cách thầy Khôi tách hằng đẳng thức.",
+        "00:15 - 00:38: Vì bình phương luôn không âm nên cực trị xuất hiện ngay tại dấu bằng.",
+        "00:38 - 00:52: Hiểu gốc rễ giúp em tự tin chinh phục mọi bài toán hàm số bậc hai."
+      ],
+      "socialCaption": "Học Toán tư duy gốc rễ cùng ThS. Nguyễn Minh Khôi để không còn áp lực học thuộc công thức. Phụ huynh và học sinh muốn biết năng lực hiện tại có thể đăng ký đánh giá ZPD miễn phí tại link bio của Toán Học Khai Sáng nhé.",
+      "hashtags": [
+        "#ToanHocKhaiSang",
+        "#HamSoBacHai",
+        "#Parabol",
+        "#TuDuyToanHoc",
+        "#ThayNguyenMinhKhoi"
+      ],
+      "estimatedRetentionPct": 89,
+      "r2ObjectKey": "clips/rec-test-short-1-mx12lw60.mp4",
+      "r2PublicUrl": "https://media.toankhaisang.app/clips/rec-test-short-1-mx12lw60.mp4",
+      "status": "ready",
+      "createdAt": "2026-11-28T23:57:43.365Z"
+    },
+    {
+      "id": "clip-d8ab4111",
+      "recordingId": "rec-test",
+      "recordingTitle": "Hàm số bậc hai & Cực trị ZPD",
+      "hookTitle": "90% học sinh mất điểm câu Vi-ét chỉ vì bỏ quên đúng 1 điều kiện này!",
+      "startSec": 450,
+      "endSec": 505,
+      "durationSec": 55,
+      "aspectRatio": "9:16",
+      "mathLatexHighlight": "\\Delta = b^2 - 4ac \\ge 0 \\implies S = -\\frac{b}{a},\\; P = \\frac{c}{a}",
+      "verticalSubtitles": [
+        "00:00 - 00:18: Cắm đầu thay tổng tích Vi-ét ngay lập tức là bẫy sai kinh điển.",
+        "00:18 - 00:40: Phương trình phải có nghiệm thực trước thì Vi-ét mới có nghĩa.",
+        "00:40 - 00:55: Ghi nhớ quy trình 2 bước: Kiểm tra Delta trước, biến đổi đối xứng sau."
+      ],
+      "socialCaption": "Tránh ngay lỗi mất điểm oan trong đề thi vào 10 và THPT cùng ThS. Nguyễn Minh Khôi. Để nhận lộ trình bứt phá phù hợp với vùng phát triển gần nhất, ba mẹ hãy đăng ký đánh giá ZPD miễn phí cho con ngay hôm nay.",
+      "hashtags": [
+        "#DinhLyViet",
+        "#LoiSaiThuongGap",
+        "#Toan9",
+        "#Toan10",
+        "#ToanHocKhaiSang"
+      ],
+      "estimatedRetentionPct": 93,
+      "r2ObjectKey": "clips/rec-test-short-2-mx12lw61.mp4",
+      "r2PublicUrl": "https://media.toankhaisang.app/clips/rec-test-short-2-mx12lw61.mp4",
+      "status": "ready",
+      "createdAt": "2026-11-28T23:57:43.365Z"
+    },
+    {
+      "id": "clip-75ee48e8",
+      "recordingId": "rec-test",
+      "recordingTitle": "Hàm số bậc hai & Cực trị ZPD",
+      "hookTitle": "Kiểm chứng nhanh tọa độ đỉnh Parabol chỉ trong 5 giây bằng Casio 580!",
+      "startSec": 840,
+      "endSec": 890,
+      "durationSec": 50,
+      "aspectRatio": "9:16",
+      "mathLatexHighlight": "x_I = -\\frac{b}{2a},\\quad y_I = f(x_I)",
+      "verticalSubtitles": [
+        "00:00 - 00:15: Tính tay xong mà vẫn run? Hãy dùng Casio fx-580VN X kiểm tra lại ngay.",
+        "00:15 - 00:35: Bấm Menu 9 2 2, nhập hệ số a b c và bấm dấu bằng liên tiếp.",
+        "00:35 - 00:50: Máy tự động báo giá trị nhỏ nhất hoặc lớn nhất cực chuẩn xác trong phòng thi."
+      ],
+      "socialCaption": "Kết hợp tư duy bản chất và kỹ năng kiểm chứng bằng Casio fx-580VN X giúp tối ưu thời gian làm bài thi. Quý phụ huynh quan tâm có thể nhắn tin đăng ký đánh giá ZPD miễn phí cùng đội ngũ Toán Học Khai Sáng.",
+      "hashtags": [
+        "#Casio580VNX",
+        "#CucTriParabol",
+        "#MeoThiToan",
+        "#ToanHocKhaiSang"
+      ],
+      "estimatedRetentionPct": 95,
+      "r2ObjectKey": "clips/rec-test-short-3-mx12lw61.mp4",
+      "r2PublicUrl": "https://media.toankhaisang.app/clips/rec-test-short-3-mx12lw61.mp4",
+      "status": "ready",
+      "createdAt": "2026-11-28T23:57:43.365Z"
+    },
+    {
+      "id": "clip-seed-1",
+      "recordingId": "rec-zpd-01",
+      "recordingTitle": "Chuyên đề Hàm Số & Đồ Thị ZPD 4 Bảng",
+      "hookTitle": "Tại sao 80% học sinh bấm sai dấu đỉnh Parabol x = -b/(2a)?",
+      "startSec": 420,
+      "endSec": 475,
+      "durationSec": 55,
+      "aspectRatio": "9:16",
+      "mathLatexHighlight": "x_I = -\\frac{b}{2a},\\quad y_I = -\\frac{\\Delta}{4a}",
+      "verticalSubtitles": [
+        "00:00 — Sai lầm kinh điển: quên dấu trừ trước b khi a âm!",
+        "00:18 — Mẹo kiểm chứng 3 giây bằng trục đối xứng trên đồ thị Mafs.",
+        "00:36 — Bấm EQN trên Casio fx-580VN X soi ngay tọa độ đỉnh (xI; yI)."
+      ],
+      "socialCaption": "Chỉ 55 giây gỡ nút thắt Hàm số bậc hai theo phương pháp Vùng Phát Triển Gần (ZPD) — Toán Học Khai Sáng. Tặng suất test trình độ miễn phí ở link bio!",
+      "hashtags": [
+        "#ToanHocKhaiSang",
+        "#ToanZPD",
+        "#OnThiVao10",
+        "#Casio580VNX",
+        "#Shorts"
+      ],
+      "estimatedRetentionPct": 86,
+      "r2ObjectKey": "clips/2026-11/clip-parabol-55s.mp4",
+      "r2PublicUrl": "https://media.toankhaisang.app/clips/2026-11/clip-parabol-55s.mp4",
+      "status": "ready",
+      "createdAt": "2026-11-28T23:57:43.308Z"
+    }
+  ],
+  "zaloDigests": [
+    {
+      "id": "zalo-47ced51e",
+      "recordingId": "rec-test",
+      "classTitle": "Lớp 8A · Khai Sáng",
+      "teacherName": "ThS. Nguyễn Minh Khôi",
+      "studentName": "Minh Quân",
+      "parentZaloPhone": "0901234567",
+      "parentEmail": "",
+      "r2VideoUrl": "https://media.toankhaisang.app/recordings/rec-test-mx12lw6q.mp4",
+      "r2WorksheetPdfUrl": "https://media.toankhaisang.app/worksheets/rec-test-phieu-on-tap.pdf",
+      "coreTakeaways": [
+        "Minh Quân đã nắm được phương pháp tư duy bản chất theo vùng phát triển gần (ZPD), biết phân tích đề bài từ gốc thay vì học vẹt công thức.",
+        "Con thực hành tốt kỹ năng trình bày bài giải tự luận mạch lạc, đầy đủ lập luận theo chuẩn chấm điểm của Bộ GD&ĐT.",
+        "Con biết cách sử dụng máy tính cầm tay đúng quy định để kiểm tra chéo và xác nhận độ chính xác của kết quả sau khi tính tay."
+      ],
+      "commonPitfalls": [
+        "Đôi khi con vẫn có thói quen làm tắt một số bước biến đổi trung gian, dễ làm mất điểm thành phần trong bài kiểm tra.",
+        "Con đôi lúc quên đối chiếu lại điều kiện xác định của ẩn số sau khi bấm máy tính tìm ra đáp án."
+      ],
+      "nextZpdAction": "Tối nay, Minh Quân dành 15 phút tự làm lại 2 bài toán trọng tâm trong phiếu Lớp 8A của ThS. Nguyễn Minh Khôi: trình bày chi tiết từng bước ra vở (không làm tắt), sau đó dùng máy tính cầm tay kiểm tra lại kết quả và khoanh tròn điều kiện bài toán để rèn phản xạ cẩn thận.",
+      "zaloMessageText": "[TOÁN HỌC KHAI SÁNG · BÁO CÁO ZALO 3 TẦNG]\nKính gửi Quý Phụ huynh em Minh Quân,\n• Buổi học: Lớp 8A · Khai Sáng (ThS. Nguyễn Minh Khôi)\n• Trọng tâm đã nắm vững:\n  1. Minh Quân đã nắm được phương pháp tư duy bản chất theo vùng phát triển gần (ZPD), biết phân tích đề bài từ gốc thay vì học vẹt công thức.\n  2. Con thực hành tốt kỹ năng trình bày bài giải tự luận mạch lạc, đầy đủ lập luận theo chuẩn chấm điểm của Bộ GD&ĐT.\n  3. Con biết cách sử dụng máy tính cầm tay đúng quy định để kiểm tra chéo và xác nhận độ chính xác của kết quả sau khi tính tay.\n• Lưu ý tránh mất điểm:\n  - Đôi khi con vẫn có thói quen làm tắt một số bước biến đổi trung gian, dễ làm mất điểm thành phần trong bài kiểm tra.\n  - Con đôi lúc quên đối chiếu lại điều kiện xác định của ẩn số sau khi bấm máy tính tìm ra đáp án.\n• Lộ trình ZPD 15 phút tại nhà: Tối nay, Minh Quân dành 15 phút tự làm lại 2 bài toán trọng tâm trong phiếu Lớp 8A của ThS. Nguyễn Minh Khôi: trình bày chi tiết từng bước ra vở (không làm tắt), sau đó dùng máy tính cầm tay kiểm tra lại kết quả và khoanh tròn điều kiện bài toán để rèn phản xạ cẩn thận.\n• Video xem lại tốc độ cao (Cloudflare R2 · 0đ lưu lượng): https://media.toankhaisang.app/recordings/rec-test-mx12lw6q.mp4\n• Phiếu bài tập PDF: https://media.toankhaisang.app/worksheets/rec-test-phieu-on-tap.pdf",
+      "autoDispatchMinutesAfterClass": 10,
+      "status": "scheduled_10m",
+      "createdAt": "2026-11-28T23:57:54.098Z"
+    },
+    {
+      "id": "zalo-seed-1",
+      "recordingId": "rec-zpd-01",
+      "classTitle": "Lớp 9A1 · Hàm số bậc hai & Phương trình bậc hai",
+      "teacherName": "ThS. Nguyễn Minh Khôi",
+      "studentName": "Nguyễn Minh Quân",
+      "parentZaloPhone": "0908 662 419",
+      "parentEmail": "phuhuynh.minhquan@gmail.com",
+      "r2VideoUrl": "https://media.toankhaisang.app/recordings/rec-zpd-01-720p.mp4",
+      "r2WorksheetPdfUrl": "https://media.toankhaisang.app/worksheets/ws-parabol-zpd.pdf",
+      "coreTakeaways": [
+        "Hiểu bản chất đối xứng của Parabol y = ax^2 + bx + c thay vì học thuộc máy móc.",
+        "Biết cách biến đổi tách bình phương để tìm giá trị lớn nhất / nhỏ nhất trong 2 dòng.",
+        "Thành thạo bước kiểm tra nghiệm và tọa độ đỉnh bằng Casio fx-580VN X (chế độ DEG/EQN)."
+      ],
+      "commonPitfalls": [
+        "Dễ nhầm dấu khi hệ số a < 0 lúc xét chiều biến thiên đồng biến / nghịch biến.",
+        "Quên đối chiếu điều kiện xác định trước khi kết luận nghiệm cuối cùng."
+      ],
+      "nextZpdAction": "Làm 3 bài tự luyện mức ZPD-2 trên phiếu PDF đính kèm (15 phút) trước buổi thứ 5.",
+      "zaloMessageText": "[TOÁN HỌC KHAI SÁNG · BÁO CÁO SAU 10 PHÚT]\nKính gửi Phụ huynh em Nguyễn Minh Quân,\n• Buổi học: Lớp 9A1 · Hàm số bậc hai\n• Trạng thái ZPD: Tập trung tốt, đã tự giải được bài vận dụng đỉnh Parabol.\n• Trọng tâm cần nhớ: Bản chất trục đối xứng x = -b/(2a) & kiểm chứng Casio.\n• Video xem lại (0đ tải nhanh R2) & Phiếu bài tập đã đính kèm ngay bên dưới.",
+      "autoDispatchMinutesAfterClass": 10,
+      "status": "scheduled_10m",
+      "createdAt": "2026-11-28T23:57:43.308Z"
+    }
+  ],
+  "examSubmissions": [
+    {
+      "id": "sub-1a802dc0",
+      "roomId": "meet-room-1",
+      "examTitle": "Kiểm tra ZPD 15 phút",
+      "studentName": "Nguyễn Gia Huy",
+      "studentGrade": "Lớp 9",
+      "answers": {},
+      "calculatorKeystrokes": [
+        "[RAD] sin(30) = -0.988032",
+        "[DEG] cos(60) = 0.5"
+      ],
+      "tabSwitchWarnings": 0,
+      "aiScore10": 0,
+      "aiBreakdown": [
+        {
+          "questionId": "q1",
+          "isCorrect": false,
+          "earnedPoints": 0,
+          "maxPoints": 5,
+          "feedback": "Đáp án chuẩn là \"x = 2\" (em chọn \"bỏ trống\"). Cần ôn lại phần undefined."
+        },
+        {
+          "questionId": "q3",
+          "isCorrect": false,
+          "earnedPoints": 0,
+          "maxPoints": 5,
+          "feedback": "Đáp án chuẩn là \"1\" (em chọn \"bỏ trống\"). Cần ôn lại phần undefined."
+        }
+      ],
+      "calculatorDiagnostic": "Học sinh mắc lỗi thiết lập đơn vị góc khi để chế độ RAD để bấm sin(30) ra kết quả sai -0.988032 trước khi kịp chuyển sang chế độ DEG để tính cos(60) = 0.5. Em cần rèn thói quen kiểm tra màn hình hiển thị ký hiệu chữ D (DEG) trước khi thực hiện các phép tính lượng giác lớp 9.",
+      "conceptualSummary": "Với điểm số 0/10 do bỏ trống toàn bộ bài thi dù có ý thức tập trung tốt (0 lần rời tab), em Nguyễn Gia Huy đang gặp hổng kiến thức nền tảng và thiếu tự tin xử lý kết quả trung gian dưới ngưỡng ZPD. Em cần được củng cố đồng thời kỹ năng giải phương trình tìm x cơ bản và nhận biết giá trị lượng giác của các góc đặc biệt.",
+      "recommendedZpdDrill": "Bài tập bổ túc 10 phút: Giải 3 phương trình bậc nhất tìm x cơ bản (tương tự câu q1) và tính giá trị 2 biểu thức dạng sin(30 độ) + cos(60 độ) bằng cách đối chiếu giữa nhẩm bảng góc đặc biệt với bấm máy tính ở chế độ DEG.",
+      "teacherApproved": false,
+      "submittedAt": "2026-11-28T23:58:00.014Z"
+    }
+  ]
+}

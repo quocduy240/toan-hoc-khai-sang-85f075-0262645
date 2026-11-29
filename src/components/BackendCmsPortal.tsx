@@ -95,7 +95,8 @@ interface BackendCmsPortalProps {
   onOpenOperationsPortal: () => void;
   onOpenLibrary?: () => void;
   onOpenRecordingsArchive?: () => void;
-  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage') => void;
+  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage' | 'exam') => void;
+  onOpenPublicLiveWatch?: () => void;
   initialTab?: BackendTab;
 }
 
@@ -131,6 +132,7 @@ export function BackendCmsPortal({
   onOpenLibrary,
   onOpenRecordingsArchive,
   onOpenGoogleMeetPreview,
+  onOpenPublicLiveWatch,
   initialTab,
 }: BackendCmsPortalProps) {
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
@@ -2395,7 +2397,10 @@ export function BackendCmsPortal({
           {activeTab === 'pos_ai_commerce' && <AdminCommerceAndAiAgentPanel />}
 
           {activeTab === 'cloudflare_edge' && (
-            <CloudflareEdgeAndMeetPanel onOpenGoogleMeetPreview={onOpenGoogleMeetPreview} />
+            <CloudflareEdgeAndMeetPanel
+              onOpenGoogleMeetPreview={onOpenGoogleMeetPreview}
+              onOpenPublicLiveWatch={onOpenPublicLiveWatch}
+            />
           )}
 
           {activeTab === 'backend_handbook' && (

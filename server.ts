@@ -22,6 +22,17 @@ import {
   proxyCloudflareSfuTracks,
   saveCloudflareRoutingConfig,
 } from './server/cloudflareBridge.ts';
+import {
+  addPublicLiveChatMessage,
+  approveMeetExamSubmission,
+  generateAiShortClips,
+  generateAndQueueZaloParentDigest,
+  gradeMeetExamSubmission,
+  loadLiveSuiteStore,
+  proxyWhipOfferToCloudflare,
+  recordPublicLiveLead,
+  updateActiveLiveSession,
+} from './server/liveSuiteBridge.ts';
 import { INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
@@ -9886,6 +9897,173 @@ app.get('/api/integrations/google-meet/manifest.json', (req: Request, res: Respo
     (process.env.APP_URL || '').trim() ||
     `${req.protocol}://${req.get('host') || 'toankhaisang.app'}`;
   res.json(buildGoogleMeetAddonManifest(origin));
+});
+
+// =============================================================================
+// SECTION 27: 5-IN-1 LIVE SUITE (WHIP STUDIO · PUBLIC WATCH · AI CLIPS · R2 ZALO · MEET EXAM)
+// =============================================================================
+app.get('/api/live-suite/state', (_req: Request, res: Response) => {
+  const store = loadLiveSuiteStore();
+  res.json(store);
+});
+
+app.put('/api/live-suite/session', (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const next = updateActiveLiveSession({
+    title: typeof body.title === 'string' ? cleanText(body.title, 180) : undefined,
+    teacherName: typeof body.teacherName === 'string' ? cleanText(body.teacherName, 80) : undefined,
+    gradeLabel: typeof body.gradeLabel === 'string' ? cleanText(body.gradeLabel, 80) : undefined,
+    topicSummary: typeof body.topicSummary === 'string' ? cleanText(body.topicSummary, 400) : undefined,
+    isLive: typeof body.isLive === 'boolean' ? body.isLive : undefined,
+    hideStudentsEnforced:
+      typeof body.hideStudentsEnforced === 'boolean' ? body.hideStudentsEnforced : undefined,
+    sharePolicy:
+      body.sharePolicy === 'locked' ||
+      body.sharePolicy === 'public_watch' ||
+      body.sharePolicy === 'public_affiliate'
+        ? body.sharePolicy
+        : undefined,
+    playbackHlsUrl:
+      typeof body.playbackHlsUrl === 'string' ? cleanText(body.playbackHlsUrl, 300) : undefined,
+    youtubeLiveUrl:
+      typeof body.youtubeLiveUrl === 'string' ? cleanText(body.youtubeLiveUrl, 300) : undefined,
+    facebookLiveUrl:
+      typeof body.facebookLiveUrl === 'string' ? cleanText(body.facebookLiveUrl, 300) : undefined,
+    zaloOaUrl: typeof body.zaloOaUrl === 'string' ? cleanText(body.zaloOaUrl, 300) : undefined,
+  });
+  res.json({ ok: true, activeSession: next });
+});
+
+app.post('/api/live-suite/whip/proxy', async (req: Request, res: Response) => {
+  const sdpOffer = typeof req.body?.sdpOffer === 'string' ? req.body.sdpOffer : '';
+  const whipUrl = typeof req.body?.whipUrl === 'string' ? req.body.whipUrl : '';
+  if (!sdpOffer || !sdpOffer.includes('v=0')) {
+    res.status(400).json({ ok: false, error: 'Thiếu SDP Offer hợp lệ từ trình duyệt.' });
+    return;
+  }
+  const result = await proxyWhipOfferToCloudflare({ sdpOffer, whipUrl });
+  res.json(result);
+});
+
+app.get('/api/live-suite/watch/chat', (_req: Request, res: Response) => {
+  const store = loadLiveSuiteStore();
+  res.json({
+    activeSession: store.activeSession,
+    messages: store.chatMessages,
+    totalLeads: store.liveLeads.length,
+  });
+});
+
+app.post('/api/live-suite/watch/chat', (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const text = cleanText(String(body.text || ''), 400);
+  if (!text) {
+    res.status(400).json({ ok: false, error: 'Vui lòng nhập nội dung bình luận.' });
+    return;
+  }
+  const authorRole =
+    body.authorRole === 'teacher' ||
+    body.authorRole === 'student' ||
+    body.authorRole === 'parent' ||
+    body.authorRole === 'guest'
+      ? body.authorRole
+      : 'parent';
+  const msg = addPublicLiveChatMessage({
+    sessionId: typeof body.sessionId === 'string' ? cleanText(body.sessionId, 60) : undefined,
+    authorName: cleanText(String(body.authorName || 'Phụ huynh'), 60),
+    authorRole,
+    refCode: typeof body.refCode === 'string' ? cleanText(body.refCode, 40) : undefined,
+    text,
+  });
+  res.json({ ok: true, message: msg });
+});
+
+app.post('/api/live-suite/watch/leads', (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const parentName = cleanText(String(body.parentName || ''), 80);
+  const phone = cleanText(String(body.phone || ''), 32);
+  if (!parentName || !phone) {
+    res.status(400).json({ ok: false, error: 'Vui lòng nhập Họ tên Phụ huynh và Số điện thoại / Zalo.' });
+    return;
+  }
+  const lead = recordPublicLiveLead({
+    sessionId: typeof body.sessionId === 'string' ? cleanText(body.sessionId, 60) : undefined,
+    parentName,
+    phone,
+    studentGrade: cleanText(String(body.studentGrade || 'Lớp 9'), 32),
+    note: cleanText(String(body.note || ''), 300),
+    refCode: typeof body.refCode === 'string' ? cleanText(body.refCode, 40) : undefined,
+    utmSource: typeof body.utmSource === 'string' ? cleanText(body.utmSource, 40) : 'public_live_watch',
+  });
+  res.json({ ok: true, lead });
+});
+
+app.post('/api/live-suite/clips/generate', async (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const clips = await generateAiShortClips({
+    recordingId: cleanText(String(body.recordingId || `rec-${Date.now()}`), 64),
+    recordingTitle: cleanText(String(body.recordingTitle || 'Buổi học Toán Khai Sáng ZPD'), 160),
+    subjectTopic: cleanText(String(body.subjectTopic || 'Hàm số & Đồ thị ZPD'), 160),
+    teacherName: cleanText(String(body.teacherName || 'ThS. Nguyễn Minh Khôi'), 80),
+    timelineNotes: cleanText(String(body.timelineNotes || ''), 1200),
+  });
+  res.json({ ok: true, clips });
+});
+
+app.post('/api/live-suite/zalo-digest/generate', async (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const result = await generateAndQueueZaloParentDigest({
+    recordingId: cleanText(String(body.recordingId || `rec-${Date.now()}`), 64),
+    classTitle: cleanText(String(body.classTitle || 'Lớp Toán ZPD 4 Bảng'), 160),
+    teacherName: cleanText(String(body.teacherName || 'ThS. Nguyễn Minh Khôi'), 80),
+    studentName: cleanText(String(body.studentName || 'Nguyễn Minh Quân'), 80),
+    parentZaloPhone: cleanText(String(body.parentZaloPhone || '0908 662 419'), 32),
+    parentEmail: cleanText(String(body.parentEmail || ''), 120),
+    lessonSummaryNotes: cleanText(String(body.lessonSummaryNotes || ''), 1200),
+    sendImmediately: Boolean(body.sendImmediately),
+  });
+  res.json({ ok: true, ...result });
+});
+
+app.post('/api/live-suite/exam/grade', async (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const questions = Array.isArray(body.questions) ? body.questions : [];
+  if (questions.length === 0) {
+    res.status(400).json({ ok: false, error: 'Thiếu danh sách câu hỏi đề thi.' });
+    return;
+  }
+  const record = await gradeMeetExamSubmission({
+    roomId: cleanText(String(body.roomId || 'tks-zpd-4board-live'), 64),
+    examTitle: cleanText(String(body.examTitle || 'Đề kiểm tra nhanh chuẩn Bộ GD&ĐT'), 160),
+    studentName: cleanText(String(body.studentName || 'Học sinh dự thi'), 80),
+    studentGrade: cleanText(String(body.studentGrade || 'Lớp 9'), 32),
+    questions,
+    answers: body.answers && typeof body.answers === 'object' ? body.answers : {},
+    calculatorKeystrokes: Array.isArray(body.calculatorKeystrokes)
+      ? body.calculatorKeystrokes.map((k: unknown) => cleanText(String(k), 60))
+      : [],
+    tabSwitchWarnings: Number(body.tabSwitchWarnings || 0),
+  });
+  res.json({ ok: true, submission: record });
+});
+
+app.post('/api/live-suite/exam/approve', (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const submissionId = cleanText(String(body.submissionId || ''), 64);
+  if (!submissionId) {
+    res.status(400).json({ ok: false, error: 'Thiếu mã bài nộp.' });
+    return;
+  }
+  const updated = approveMeetExamSubmission({
+    submissionId,
+    teacherFinalScore10: Number(body.teacherFinalScore10 ?? 0),
+    teacherNote: cleanText(String(body.teacherNote || ''), 300),
+  });
+  if (!updated) {
+    res.status(404).json({ ok: false, error: 'Không tìm thấy bài nộp.' });
+    return;
+  }
+  res.json({ ok: true, submission: updated });
 });
 
 async function startServer() {

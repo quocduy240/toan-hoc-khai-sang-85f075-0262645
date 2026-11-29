@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  GraduationCap,
   Layers,
   Lock,
   MonitorPlay,
@@ -16,10 +17,11 @@ import {
 import { meet } from '@googleworkspace/meet-addons';
 import type { MeetSidePanelClient } from '@googleworkspace/meet-addons';
 import { ZpdMultiBoardClassroom } from './ZpdMultiBoardClassroom';
+import { GoogleMeetExamStage } from './GoogleMeetExamStage';
 import type { ClassroomRole, LivePublicSharePolicy } from '../types/zpdWhiteboard';
 
 export interface GoogleMeetAddonShellProps {
-  initialView: 'sidepanel' | 'mainstage';
+  initialView: 'sidepanel' | 'mainstage' | 'exam';
   initialRoomId?: string;
   initialRole?: ClassroomRole;
   onExitEmbed?: () => void;
@@ -31,7 +33,7 @@ export function GoogleMeetAddonShell({
   initialRole = 'teacher',
   onExitEmbed,
 }: GoogleMeetAddonShellProps) {
-  const [view, setView] = useState<'sidepanel' | 'mainstage'>(initialView);
+  const [view, setView] = useState<'sidepanel' | 'mainstage' | 'exam'>(initialView);
   const [roomId, setRoomId] = useState<string>(initialRoomId);
   const [role, setRole] = useState<ClassroomRole>(initialRole);
   const [sharePolicy, setSharePolicy] = useState<LivePublicSharePolicy>('public_watch');
@@ -131,6 +133,37 @@ export function GoogleMeetAddonShell({
     );
   };
 
+  const buildExamStageUrl = () => {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://toankhaisang.app';
+    const params = new URLSearchParams({
+      embed: 'google-meet',
+      view: 'exam',
+      room: roomId.trim() || 'tks-zpd-4board-live',
+      role,
+    });
+    return `${origin}/?${params.toString()}`;
+  };
+
+  const handleLaunchExamStage = async () => {
+    const examUrl = buildExamStageUrl();
+    const sidePanelUrl = buildSidePanelUrl();
+    if (sidePanelClient) {
+      try {
+        await sidePanelClient.startActivity({
+          mainStageUrl: examUrl,
+          sidePanelUrl,
+          additionalData: JSON.stringify({ roomId, mode: 'exam' }),
+        });
+        setActionMsg('Đã kích hoạt Phòng Thi & Chấm Bài AI lên Màn hình Chính Google Meet!');
+        return;
+      } catch {
+        setActionMsg('Đã chuyển sang chế độ Phòng Thi & Chấm Bài Trực Tiếp Google Meet tại chỗ.');
+      }
+    }
+    setView('exam');
+  };
+
   const handleCopy = (key: string, text: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       void navigator.clipboard.writeText(text);
@@ -138,6 +171,58 @@ export function GoogleMeetAddonShell({
       window.setTimeout(() => setCopiedKey(null), 1800);
     }
   };
+
+  if (view === 'exam') {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+        <header className="sticky top-0 z-40 bg-[#0F2D52] text-white border-b border-white/15 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <GraduationCap className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+            <span className="text-xs font-bold tracking-tight truncate">
+              Google Meet Main Stage · Phòng Thi & Chấm Bài Trực Tiếp
+            </span>
+            <span className="hidden sm:inline text-[11px] text-white/75 truncate">
+              · Camera giám thị 20 HS chạy trực tiếp trên Google Meet (0đ)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setView('mainstage')}
+              className="min-h-[34px] px-2.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white cursor-pointer"
+            >
+              Về Lớp 4 Bảng
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('sidepanel')}
+              className="min-h-[34px] px-2.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white cursor-pointer"
+            >
+              Side Panel GV
+            </button>
+            {onExitEmbed && (
+              <button
+                type="button"
+                onClick={onExitEmbed}
+                className="min-h-[34px] px-2.5 rounded-md bg-[#C8102E] hover:bg-[#A30D25] text-[11px] font-semibold text-white cursor-pointer"
+              >
+                Về trang chính
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 min-w-0">
+          <GoogleMeetExamStage
+            roomId={roomId}
+            role={role}
+            onSwitchToFourBoards={() => setView('mainstage')}
+          />
+        </main>
+      </div>
+    );
+  }
 
   if (view === 'mainstage') {
     return (
@@ -155,6 +240,14 @@ export function GoogleMeetAddonShell({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setView('exam')}
+              className="min-h-[34px] px-2.5 rounded-md bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-[11px] font-semibold text-amber-100 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Phòng Thi & Chấm AI</span>
+            </button>
             <button
               type="button"
               onClick={() => setView('sidepanel')}
@@ -315,15 +408,26 @@ export function GoogleMeetAddonShell({
             </label>
           </div>
 
-          {/* Primary CTA: Launch on Google Meet Main Stage */}
-          <button
-            type="button"
-            onClick={() => void handleLaunchMainStage()}
-            className="w-full min-h-[46px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-          >
-            <MonitorPlay className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Mở Lớp 4 Bảng lên Màn hình Chính Google Meet</span>
-          </button>
+          {/* Primary CTAs: Launch 4-Board or Exam Stage on Google Meet Main Stage */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => void handleLaunchMainStage()}
+              className="w-full min-h-[46px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            >
+              <MonitorPlay className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Mở Lớp 4 Bảng lên Màn hình Chính Google Meet</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLaunchExamStage()}
+              className="w-full min-h-[42px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#173D6E] text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <GraduationCap className="w-4 h-4 shrink-0 text-amber-300" aria-hidden="true" />
+              <span>Mở Phòng Thi & Chấm Bài AI (Main Stage)</span>
+            </button>
+          </div>
 
           {/* Quick Share Links */}
           <div className="border-t border-slate-200 pt-3 space-y-2">

@@ -48,6 +48,7 @@ import { CertificateVerificationModal } from './components/CertificateVerificati
 import { OperationsPortal } from './components/OperationsPortal';
 import { BackendCmsPortal, type BackendTab } from './components/BackendCmsPortal';
 import { GoogleMeetAddonShell } from './components/GoogleMeetAddonShell';
+import { PublicLiveWatchPage } from './components/PublicLiveWatchPage';
 import { ZpdMultiBoardClassroom } from './components/ZpdMultiBoardClassroom';
 import { ClassScheduleHub } from './components/ClassScheduleHub';
 import { ResourceLibraryHub } from './components/ResourceLibraryHub';
@@ -77,11 +78,15 @@ type ActiveView =
   | 'schedule'
   | 'library'
   | 'recordings'
-  | 'handbook';
+  | 'handbook'
+  | 'live';
 
 function getInitialViewFromHash(): ActiveView {
   if (typeof window === 'undefined') return 'public';
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('watch') === 'live') return 'live';
   const hash = window.location.hash.toLowerCase();
+  if (hash.startsWith('#live') || hash.startsWith('#xem-live')) return 'live';
   if (hash.startsWith('#backend') || hash.startsWith('#admin') || hash.startsWith('#cms')) return 'backend';
   if (hash.startsWith('#zpd') || hash.startsWith('#classroom')) return 'zpd';
   if (hash.startsWith('#schedule') || hash.startsWith('#lich-hoc')) return 'schedule';
@@ -101,17 +106,19 @@ function getInitialLibraryItemIdFromHash(): string | null {
   return params.get('item');
 }
 
-function getInitialGoogleMeetEmbedFromUrl(): 'sidepanel' | 'mainstage' | null {
+function getInitialGoogleMeetEmbedFromUrl(): 'sidepanel' | 'mainstage' | 'exam' | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   if (params.get('embed') === 'google-meet') {
-    return params.get('view') === 'mainstage' ? 'mainstage' : 'sidepanel';
+    const v = params.get('view');
+    if (v === 'exam') return 'exam';
+    return v === 'mainstage' ? 'mainstage' : 'sidepanel';
   }
   return null;
 }
 
 export default function App() {
-  const [googleMeetEmbedView, setGoogleMeetEmbedView] = useState<'sidepanel' | 'mainstage' | null>(
+  const [googleMeetEmbedView, setGoogleMeetEmbedView] = useState<'sidepanel' | 'mainstage' | 'exam' | null>(
     getInitialGoogleMeetEmbedFromUrl
   );
   const [activeView, setActiveView] = useState<ActiveView>(getInitialViewFromHash);
@@ -168,6 +175,8 @@ export default function App() {
           ? '#recordings'
           : nextView === 'handbook'
           ? '#handbook'
+          : nextView === 'live'
+          ? '#live'
           : nextView === 'operations'
           ? '#operations'
           : '';
@@ -184,6 +193,8 @@ export default function App() {
         window.location.hash.startsWith('#kho-video') ||
         window.location.hash.startsWith('#handbook') ||
         window.location.hash.startsWith('#cam-nang') ||
+        window.location.hash.startsWith('#live') ||
+        window.location.hash.startsWith('#xem-live') ||
         window.location.hash.startsWith('#operations')
       ) {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -536,6 +547,7 @@ export default function App() {
           onOpenLibrary={() => navigateView('library')}
           onOpenRecordingsArchive={() => navigateView('recordings')}
           onOpenGoogleMeetPreview={(v) => setGoogleMeetEmbedView(v)}
+          onOpenPublicLiveWatch={() => navigateView('live')}
           initialTab={backendInitialTab}
         />
         {quickJoinModalEl}
@@ -674,6 +686,22 @@ export default function App() {
     );
   }
 
+  if (activeView === 'live') {
+    return (
+      <ErrorBoundary>
+        <PublicLiveWatchPage
+          refCode={incomingRefCode}
+          onBackToHome={() => navigateView('public')}
+          onStartZpdTest={() => {
+            navigateView('public');
+            window.setTimeout(() => scrollToSection('phong-hoc-thong-minh'), 180);
+          }}
+        />
+        {quickJoinModalEl}
+      </ErrorBoundary>
+    );
+  }
+
   if (activeView === 'zpd') {
     return (
       <ErrorBoundary>
@@ -688,6 +716,7 @@ export default function App() {
           onOpenLibrary={() => navigateView('library')}
           onOpenRecordingsArchive={() => navigateView('recordings')}
           onOpenGoogleMeetPreview={(v) => setGoogleMeetEmbedView(v)}
+          onOpenPublicLiveWatch={() => navigateView('live')}
         />
         {quickJoinModalEl}
       </ErrorBoundary>

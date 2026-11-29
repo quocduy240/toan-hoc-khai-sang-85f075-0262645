@@ -110,6 +110,7 @@ import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal
 import { ZoomableClassroomBlock } from './ZoomableClassroomBlock';
 import { PrincipalLiveObservationBar } from './PrincipalLiveObservationBar';
 import { DraggableFloatingSurface } from './DraggableFloatingSurface';
+import { WhipLiveStudioModal } from './WhipLiveStudioModal';
 import type { ClassroomActivityLogEntry } from '../types/recordings';
 
 interface ZpdMultiBoardClassroomProps {
@@ -124,7 +125,8 @@ interface ZpdMultiBoardClassroomProps {
   onOpenScheduleHub?: () => void;
   onOpenLibrary?: () => void;
   onOpenRecordingsArchive?: () => void;
-  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage') => void;
+  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage' | 'exam') => void;
+  onOpenPublicLiveWatch?: () => void;
 }
 
 interface ZpdAiMessage {
@@ -359,6 +361,7 @@ export function ZpdMultiBoardClassroom({
   onOpenLibrary,
   onOpenRecordingsArchive,
   onOpenGoogleMeetPreview,
+  onOpenPublicLiveWatch,
 }: ZpdMultiBoardClassroomProps) {
   // Ergonomic Universal Zoom, Per-Board Individual Zoom, Full-Stage Expand & Teacher Calm Focus Mode
   const [stageZoom, setStageZoom] = useState<number>(100);
@@ -368,6 +371,7 @@ export function ZpdMultiBoardClassroom({
   const [showMoetCalculator, setShowMoetCalculator] = useState<boolean>(false);
   const [calcTargetBoardId, setCalcTargetBoardId] = useState<string | null>(null);
   const [calcRestoreSignal, setCalcRestoreSignal] = useState<number>(0);
+  const [showWhipStudio, setShowWhipStudio] = useState<boolean>(false);
   const [governanceConfig, setGovernanceConfig] = useState<PlatformGovernanceConfig>(
     createInitialPlatformGovernanceConfig
   );
@@ -2198,17 +2202,49 @@ export function ZpdMultiBoardClassroom({
                 </div>
               )}
 
-              {!embeddedInGoogleMeet && onOpenGoogleMeetPreview && (
+              {roleView === 'teacher' && (
                 <button
                   type="button"
-                  onClick={() =>
-                    onOpenGoogleMeetPreview(roleView === 'teacher' ? 'sidepanel' : 'mainstage')
-                  }
-                  className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  onClick={() => setShowWhipStudio(true)}
+                  className="h-8 px-2.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <Video className="w-3.5 h-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
-                  <span>Nhúng Google Meet (0đ)</span>
+                  <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Studio Live 1-Chạm (WHIP)</span>
                 </button>
+              )}
+
+              {onOpenPublicLiveWatch && (
+                <button
+                  type="button"
+                  onClick={onOpenPublicLiveWatch}
+                  className="h-8 px-2.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[#C8102E] text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Trang Xem Live (#live)</span>
+                </button>
+              )}
+
+              {!embeddedInGoogleMeet && onOpenGoogleMeetPreview && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenGoogleMeetPreview(roleView === 'teacher' ? 'sidepanel' : 'mainstage')
+                    }
+                    className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Video className="w-3.5 h-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+                    <span>Nhúng Google Meet (0đ)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenGoogleMeetPreview('exam')}
+                    className="h-8 px-2.5 rounded-lg border border-[#0F2D52]/30 bg-white hover:border-[#0F2D52] text-[#0F2D52] text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <GraduationCap className="w-3.5 h-3.5 shrink-0 text-[#0F2D52]" aria-hidden="true" />
+                    <span>Phòng Thi Meet</span>
+                  </button>
+                </>
               )}
 
               {embeddedInGoogleMeet && (
@@ -4294,6 +4330,18 @@ export function ZpdMultiBoardClassroom({
         userUid={auth.currentUser?.uid || `zpd-${roleView}`}
         userRoleLabel={roleView}
         onOpenUpgradeProposal={(contextModule) => setUpgradeProposalCtx(contextModule)}
+      />
+
+      {/* 1-CLICK WHIP BROWSER LIVE COMPOSITOR STUDIO (NO OBS) */}
+      <WhipLiveStudioModal
+        isOpen={showWhipStudio}
+        onClose={() => setShowWhipStudio(false)}
+        teacherName={currentDisplayName}
+        initialTitle={`Lớp Học 4 Bảng ZPD · ${studentResolvedBoard.topicVi}`}
+        initialGradeLabel="Đa khối Lớp 5 · 8 · 9 · 11"
+        initialSharePolicy={liveBroadcast.publicSharePolicy || 'public_affiliate'}
+        onSyncClassroomBroadcast={(patch) => handleUpdateBroadcast(patch)}
+        onOpenPublicWatchPage={onOpenPublicLiveWatch}
       />
 
       {/* CONTEXTUAL UPGRADE PROPOSAL MODAL */}

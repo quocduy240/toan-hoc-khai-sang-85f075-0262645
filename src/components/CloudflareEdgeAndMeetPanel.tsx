@@ -6,6 +6,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  GraduationCap,
   HardDrive,
   Layers,
   MonitorPlay,
@@ -105,7 +106,8 @@ interface CloudflareStatusResponse {
 }
 
 interface CloudflareEdgeAndMeetPanelProps {
-  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage') => void;
+  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage' | 'exam') => void;
+  onOpenPublicLiveWatch?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -116,6 +118,7 @@ function formatBytes(bytes: number): string {
 
 export function CloudflareEdgeAndMeetPanel({
   onOpenGoogleMeetPreview,
+  onOpenPublicLiveWatch,
 }: CloudflareEdgeAndMeetPanelProps) {
   const [data, setData] = useState<CloudflareStatusResponse | null>(null);
   const [draft, setDraft] = useState<CloudflareRoutingConfig | null>(null);
@@ -630,6 +633,24 @@ export function CloudflareEdgeAndMeetPanel({
                 <MonitorPlay className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Mở Main Stage (4 Bảng trong Meet)</span>
               </button>
+              <button
+                type="button"
+                onClick={() => onOpenGoogleMeetPreview?.('exam')}
+                className="min-h-[42px] px-3 rounded-lg border border-[#0F2D52] bg-white hover:bg-[#0F2D52] hover:text-white text-[#0F2D52] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Phòng Thi & Chấm AI (Google Meet)</span>
+              </button>
+              {onOpenPublicLiveWatch && (
+                <button
+                  type="button"
+                  onClick={onOpenPublicLiveWatch}
+                  className="min-h-[42px] px-3 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-[#C8102E] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Radio className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Trang Xem Live Công Khai (#live)</span>
+                </button>
+              )}
             </div>
           </div>
 
