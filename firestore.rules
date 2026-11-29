@@ -276,7 +276,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'roomId', 'teacherUid', 'teacherName', 'bridgeActive', 'bridgeScaffoldStep',
-          'slopeParam', 'interceptParam', 'tangentX', 'boardTiers', 'zpdDistribution',
+          'slopeParam', 'interceptParam', 'tangentX', 'boardTiers', 'boardClusters',
+          'savedClusterPresets', 'boardMetaOverrides', 'zpdDistribution',
           'boardWhiteboards', 'studentsState', 'updatedAt'
         ]) &&
         isValidId(data.roomId) &&
@@ -292,9 +293,12 @@ service cloud.firestore {
         data.interceptParam is number &&
         data.tangentX is number &&
         data.boardTiers is map &&
+        (!('boardClusters' in data) || isBoundedMapList(data.boardClusters, 6)) &&
+        (!('savedClusterPresets' in data) || isBoundedMapList(data.savedClusterPresets, 16)) &&
+        (!('boardMetaOverrides' in data) || data.boardMetaOverrides is map) &&
         data.zpdDistribution is map &&
         data.boardWhiteboards is map &&
-        isBoundedMapList(data.studentsState, 24) &&
+        isBoundedMapList(data.studentsState, 60) &&
         data.updatedAt is timestamp;
     }
 
@@ -379,8 +383,8 @@ service cloud.firestore {
         isValidId(data.teacherId) &&
         isValidString(data.teacherName, 2, 80) &&
         isValidString(data.teacherEmail, 5, 160) &&
-        isBoundedStringList(data.studentIds, 30) &&
-        isBoundedStringList(data.studentEmails, 30) &&
+        isBoundedStringList(data.studentIds, 60) &&
+        isBoundedStringList(data.studentEmails, 60) &&
         isValidId(data.roomId) &&
         data.roomId.size() >= 2 &&
         data.roomId.size() <= 64 &&
@@ -409,7 +413,7 @@ service cloud.firestore {
         data.roomId.size() <= 64 &&
         isValidString(data.teacherName, 2, 80) &&
         isValidString(data.teacherEmail, 5, 160) &&
-        isBoundedStringList(data.participantEmails, 35) &&
+        isBoundedStringList(data.participantEmails, 65) &&
         isValidString(data.startAtIso, 10, 40) &&
         isValidString(data.endAtIso, 10, 40) &&
         data.status in ['scheduled', 'live', 'completed', 'cancelled'] &&
@@ -505,7 +509,7 @@ service cloud.firestore {
         isValidString(data.grade, 2, 40) &&
         isValidString(data.teacherName, 2, 80) &&
         isValidString(data.teacherEmail, 5, 160) &&
-        isBoundedStringList(data.participantEmails, 35) &&
+        isBoundedStringList(data.participantEmails, 65) &&
         isValidString(data.recordedAtIso, 10, 40) &&
         data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 600 &&
         isValidString(data.topic, 2, 140) &&

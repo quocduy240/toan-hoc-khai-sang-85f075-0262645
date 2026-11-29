@@ -47,6 +47,7 @@ import {
 } from 'lucide-react';
 import { AdminAcademyManager } from './AdminAcademyManager';
 import { AdminPlatformGovernancePanel } from './AdminPlatformGovernancePanel';
+import { AdminSystemAuditPanel } from './AdminSystemAuditPanel';
 import { AdminCommerceAndAiAgentPanel } from './AdminCommerceAndAiAgentPanel';
 import { ErpExecutiveOverviewPanel } from './ErpExecutiveOverviewPanel';
 import { ErpPosTerminalPanel } from './ErpPosTerminalPanel';
@@ -2001,6 +2002,7 @@ export function BackendCmsPortal({
           {/* TAB 7: GOVERNANCE & AUDIT */}
           {activeTab === 'governance' && (
             <section className="space-y-5">
+              <AdminSystemAuditPanel />
               <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                 <h2 className="font-display text-lg font-bold text-[#0F2D52]">
                   Cơ cấu Phân quyền Quản trị TKS (SuperAdmin & Admin)

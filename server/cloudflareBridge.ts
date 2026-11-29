@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  sanitizeR2ObjectKey,
+  securityMetrics,
+  writeJsonFileAtomic,
+} from './securityGuard.ts';
 
 export type ClassroomVideoTransportMode =
   | 'google_meet_addon'
@@ -129,7 +134,7 @@ export function saveCloudflareRoutingConfig(
     updatedAt: new Date().toISOString(),
   };
   try {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(next, null, 2), 'utf8');
+    writeJsonFileAtomic(CONFIG_PATH, next);
   } catch {
     // Non-fatal in read-only runtimes
   }
@@ -406,7 +411,17 @@ export function createCloudflareR2PresignedPutUrl(params: {
   const secretAccessKey = (process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || '').trim();
   const routing = loadCloudflareRoutingConfig();
   const bucket = (process.env.CLOUDFLARE_R2_BUCKET || routing.r2BucketName || 'toankhaisang-media').trim();
-  const safeKey = params.objectKey.replace(/^\/+/, '').replace(/[^a-zA-Z0-9._/\-]/g, '_');
+  const keyCheck = sanitizeR2ObjectKey(params.objectKey);
+  if (!keyCheck.ok) {
+    securityMetrics.r2PathTraversalBlocks += 1;
+    return {
+      ok: false,
+      configured: Boolean(accountId && accessKeyId && secretAccessKey),
+      objectKey: '',
+      error: keyCheck.error || 'Đường dẫn tệp R2 không hợp lệ.',
+    };
+  }
+  const safeKey = keyCheck.safeKey;
 
   if (!accountId || !accessKeyId || !secretAccessKey) {
     return {

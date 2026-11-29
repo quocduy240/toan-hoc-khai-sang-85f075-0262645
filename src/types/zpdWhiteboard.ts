@@ -111,6 +111,69 @@ export type TeacherAudioTargetScope =
 
 export type LiveTransportMode = 'google_meet_addon' | 'cloudflare_sfu' | 'p2p_cloudflare_stun';
 export type LivePublicSharePolicy = 'locked' | 'public_watch' | 'public_affiliate';
+export type StreamQualityTier = '720p' | '480p' | '360p' | 'audio_only';
+export type StreamQualityPreference = 'auto' | StreamQualityTier;
+export type StreamDropReasonCode =
+  | 'none'
+  | 'offline'
+  | 'ice_failed_nat'
+  | 'bandwidth_congested'
+  | 'p2p_overload'
+  | 'ws_disconnected'
+  | 'device_track_ended';
+
+export interface StreamHealthSnapshot {
+  status: 'idle' | 'healthy' | 'degraded' | 'reconnecting' | 'dropped';
+  activeTier: StreamQualityTier;
+  preference: StreamQualityPreference;
+  rttMs: number | null;
+  packetLossPct: number;
+  jitterMs: number;
+  bitrateKbps: number;
+  fps: number;
+  dropReasonCode: StreamDropReasonCode;
+  dropReasonVi: string;
+  reconnectAttempt: number;
+  maxReconnectAttempts: number;
+  nextReconnectSec: number;
+  lastUpdatedMs: number;
+}
+
+export interface RoomCapacityScenario {
+  targetStudents: 25 | 30 | 40;
+  recommendedTransport: LiveTransportMode;
+  p2pUploadMbps: number;
+  sfuUploadMbps: number;
+  meetUploadMbps: number;
+  canHandleNow: boolean;
+  verdictVi: string;
+  actionLabelVi: string;
+}
+
+export interface RoomCapacitySnapshot {
+  roomId: string;
+  maxStudentsPerRoom: number;
+  connectedPeers: number;
+  activeStudents: number;
+  activeTeachers: number;
+  activeParents: number;
+  currentTransportMode: LiveTransportMode;
+  recommendedTransportMode: LiveTransportMode;
+  loadStatus: 'safe' | 'elevated' | 'scale_recommended';
+  largeClassMode: boolean;
+  streamQualityPolicy: StreamQualityPreference;
+  wsBackpressureDrops: number;
+  cloudflareReadiness: {
+    stunFree: boolean;
+    turnReady: boolean;
+    sfuReady: boolean;
+    streamLiveReady: boolean;
+    googleMeetReady: boolean;
+  };
+  scaleScenarios: RoomCapacityScenario[];
+  advisoryVi: string;
+  updatedAt: string;
+}
 
 export interface TeacherLiveBroadcastState {
   audioScope: TeacherAudioTargetScope;
@@ -124,6 +187,8 @@ export interface TeacherLiveBroadcastState {
   publicSharePolicy?: LivePublicSharePolicy;
   hideStudentsInLivestream?: boolean;
   livestreamActive?: boolean;
+  largeClassMode?: boolean;
+  streamQualityPolicy?: StreamQualityPreference;
   publicWatchUrl?: string;
   youtubeLiveUrl?: string;
   facebookLiveUrl?: string;
@@ -520,6 +585,8 @@ export const DEFAULT_LIVE_BROADCAST: TeacherLiveBroadcastState = {
   publicSharePolicy: 'locked',
   hideStudentsInLivestream: true,
   livestreamActive: false,
+  largeClassMode: false,
+  streamQualityPolicy: 'auto',
   publicWatchUrl: 'https://toankhaisang.app/#zpd?watch=live',
   youtubeLiveUrl: 'https://www.youtube.com/@ToanHocKhaiSang/live',
   facebookLiveUrl: 'https://www.facebook.com/toanhockhaisang/live',
@@ -671,6 +738,7 @@ export type ClientWsEvent =
         zpdLevel?: StudentZpdState;
         mediaActive?: boolean;
         silentObserver?: boolean;
+        idToken?: string;
       };
     }
   | {
@@ -898,6 +966,12 @@ export type ClientWsEvent =
         text: string;
         targetBoardId?: string;
       };
+    }
+  | {
+      type: 'ws:ping';
+      payload: {
+        sentAtMs: number;
+      };
     };
 
 export type ServerWsEvent =
@@ -1052,6 +1126,14 @@ export type ServerWsEvent =
   | {
       type: 'principal:whisper_received';
       payload: PrincipalWhisperMessage;
+    }
+  | {
+      type: 'ws:pong';
+      payload: {
+        sentAtMs: number;
+        serverTimeMs: number;
+        connectedPeers: number;
+      };
     }
   | {
       type: 'error';

@@ -181,7 +181,9 @@ export default function App() {
           ? '#operations'
           : '';
       if (targetHash) {
-        window.history.replaceState(null, '', targetHash);
+        if (window.location.hash !== targetHash) {
+          window.history.pushState(null, '', targetHash);
+        }
       } else if (
         window.location.hash.startsWith('#backend') ||
         window.location.hash.startsWith('#zpd') ||
@@ -197,7 +199,7 @@ export default function App() {
         window.location.hash.startsWith('#xem-live') ||
         window.location.hash.startsWith('#operations')
       ) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        window.history.pushState(null, '', window.location.pathname + window.location.search);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -211,16 +213,18 @@ export default function App() {
   }
 
   useEffect(() => {
-    const onHashChange = () => {
+    const syncViewFromLocation = () => {
       const next = getInitialViewFromHash();
       const deepItem = getInitialLibraryItemIdFromHash();
       if (deepItem) setLibraryDeepLinkItemId(deepItem);
-      if (next !== 'public') {
-        setActiveView(next);
-      }
+      setActiveView(next);
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', syncViewFromLocation);
+    window.addEventListener('popstate', syncViewFromLocation);
+    return () => {
+      window.removeEventListener('hashchange', syncViewFromLocation);
+      window.removeEventListener('popstate', syncViewFromLocation);
+    };
   }, []);
 
   // Track Parent/Affiliate Referral Code (?ref=...) and Unified Store deep-link (?store=1&code=...)

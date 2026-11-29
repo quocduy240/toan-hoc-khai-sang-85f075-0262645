@@ -497,6 +497,7 @@ export function ZpdMultiBoardClassroom({
     useState<BaseBoardId | null>(null);
 
   const [wsStatus, setWsStatus] = useState<RealtimeConnectionStatus>('connecting');
+  const [wsLatencyMs, setWsLatencyMs] = useState<number | null>(null);
   const [peers, setPeers] = useState<ClassroomPeer[]>([]);
   const [selfPeerId, setSelfPeerId] = useState<string | null>(null);
   const [incomingSignal, setIncomingSignal] = useState<IncomingWebRtcSignal | null>(null);
@@ -816,6 +817,7 @@ export function ZpdMultiBoardClassroom({
       },
       {
         onStatus: setWsStatus,
+        onLatency: setWsLatencyMs,
         onEvent: (evt) => {
           setSharedState((prev) => applyServerWsEvent(prev, evt));
         },
@@ -2817,6 +2819,7 @@ export function ZpdMultiBoardClassroom({
             !(roleView === 'principal' && !principalObservingClass) &&
             videoDisplayMode === 'inline' && (
               <LiveMeetStage
+                roomId={roomId}
                 roleView={roleView}
                 displayName={currentDisplayName}
                 peers={peers}
@@ -2828,6 +2831,9 @@ export function ZpdMultiBoardClassroom({
                 activeStudentGrade={activeStudent.grade}
                 activeStudentBoardId={studentResolvedBoard.id}
                 incomingSignal={incomingSignal}
+                wsStatus={wsStatus}
+                wsLatencyMs={wsLatencyMs}
+                onForceReconnectWs={() => clientRef.current?.forceReconnect()}
                 onUpdateBroadcast={handleUpdateBroadcast}
                 onMicCommand={(ev: ClientWsEvent) => {
                   clientRef.current?.send(ev);
@@ -2878,6 +2884,7 @@ export function ZpdMultiBoardClassroom({
               >
                 <div className="p-2">
                   <LiveMeetStage
+                    roomId={roomId}
                     roleView={roleView}
                     displayName={currentDisplayName}
                     peers={peers}
@@ -2889,6 +2896,9 @@ export function ZpdMultiBoardClassroom({
                     activeStudentGrade={activeStudent.grade}
                     activeStudentBoardId={studentResolvedBoard.id}
                     incomingSignal={incomingSignal}
+                    wsStatus={wsStatus}
+                    wsLatencyMs={wsLatencyMs}
+                    onForceReconnectWs={() => clientRef.current?.forceReconnect()}
                     onUpdateBroadcast={handleUpdateBroadcast}
                     onMicCommand={(ev: ClientWsEvent) => {
                       clientRef.current?.send(ev);

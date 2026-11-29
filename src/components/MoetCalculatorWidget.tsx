@@ -277,6 +277,9 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
       return katex.renderToString(tex, {
         throwOnError: false,
         displayMode: false,
+        trust: false,
+        strict: 'ignore',
+        maxExpand: 500,
       });
     } catch {
       return '';

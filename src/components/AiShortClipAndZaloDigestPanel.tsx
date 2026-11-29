@@ -70,7 +70,13 @@ function formatClock(sec: number): string {
 
 function renderLatexSafe(latex: string): string {
   try {
-    return katex.renderToString(latex, { throwOnError: false, displayMode: false });
+    return katex.renderToString(latex, {
+      throwOnError: false,
+      displayMode: false,
+      trust: false,
+      strict: 'ignore',
+      maxExpand: 500,
+    });
   } catch {
     return latex;
   }

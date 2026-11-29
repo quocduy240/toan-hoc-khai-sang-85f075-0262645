@@ -1,5 +1,6 @@
 import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { getCurrentFirebaseIdToken } from './authFetch';
 import {
   INITIAL_ZPD_BOARDS,
   INITIAL_ZPD_STUDENTS,
@@ -277,6 +278,7 @@ export interface ZpdRealtimeCallbacks {
   onSignal?: (signal: IncomingWebRtcSignal) => void;
   onCalcMirror?: (event: CalcMirrorKeystroke) => void;
   onPrincipalWhisper?: (msg: PrincipalWhisperMessage) => void;
+  onLatency?: (rttMs: number) => void;
   onError: (msg: string) => void;
 }
 
@@ -296,9 +298,12 @@ export class ZpdRealtimeClient {
   private callbacks: ZpdRealtimeCallbacks;
   private queue: ClientWsEvent[] = [];
   private reconnectTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
+  private lastPongAtMs = 0;
   private reconnectAttempt = 0;
   private closedManually = false;
   private selfPeerId: string | null = null;
+  private onlineHandler: (() => void) | null = null;
 
   constructor(roomId: string, identity: ZpdPeerIdentity, callbacks: ZpdRealtimeCallbacks) {
     this.roomId = roomId;
@@ -312,7 +317,64 @@ export class ZpdRealtimeClient {
 
   connect() {
     this.closedManually = false;
+    if (typeof window !== 'undefined' && !this.onlineHandler) {
+      this.onlineHandler = () => {
+        if (!this.closedManually && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+          this.forceReconnect();
+        }
+      };
+      window.addEventListener('online', this.onlineHandler);
+    }
     this.openSocket();
+  }
+
+  forceReconnect() {
+    if (this.closedManually) return;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.stopHeartbeat();
+    this.reconnectAttempt = 0;
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.close();
+      } catch {
+        // Ignore close error
+      }
+      this.ws = null;
+    }
+    this.openSocket();
+  }
+
+  private startHeartbeat(ws: WebSocket) {
+    this.stopHeartbeat();
+    this.lastPongAtMs = Date.now();
+    this.heartbeatTimer = window.setInterval(() => {
+      if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) {
+        this.stopHeartbeat();
+        return;
+      }
+      const now = Date.now();
+      if (now - this.lastPongAtMs > 24_000) {
+        // Stale silent drop detected -> force immediate reconnect
+        this.forceReconnect();
+        return;
+      }
+      try {
+        ws.send(JSON.stringify({ type: 'ws:ping', payload: { sentAtMs: now } } satisfies ClientWsEvent));
+      } catch {
+        // onclose handles reconnect
+      }
+    }, 10_000);
+  }
+
+  private stopHeartbeat() {
+    if (this.heartbeatTimer !== null) {
+      window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   private openSocket() {
@@ -344,6 +406,35 @@ export class ZpdRealtimeClient {
       ws.onopen = () => {
         this.reconnectAttempt = 0;
         this.callbacks.onStatus('connected');
+        this.startHeartbeat(ws);
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'ws:ping',
+              payload: { sentAtMs: Date.now() },
+            } satisfies ClientWsEvent)
+          );
+        } catch {
+          // Ignore
+        }
+        // Authenticate WebSocket peer identity with verified Firebase ID Token when signed in
+        void getCurrentFirebaseIdToken().then((idToken) => {
+          if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(
+                JSON.stringify({
+                  type: 'presence:identify',
+                  payload: {
+                    ...this.identity,
+                    ...(idToken ? { idToken } : {}),
+                  },
+                } satisfies ClientWsEvent)
+              );
+            } catch {
+              // Ignore
+            }
+          }
+        });
         while (this.queue.length > 0 && ws.readyState === WebSocket.OPEN) {
           const next = this.queue.shift();
           if (next) ws.send(JSON.stringify(next));
@@ -353,6 +444,12 @@ export class ZpdRealtimeClient {
       ws.onmessage = (evt) => {
         try {
           const parsed = JSON.parse(String(evt.data)) as ServerWsEvent;
+          this.lastPongAtMs = Date.now();
+          if (parsed.type === 'ws:pong') {
+            const rtt = Math.max(1, Date.now() - parsed.payload.sentAtMs);
+            this.callbacks.onLatency?.(rtt);
+            return;
+          }
           if (parsed.type === 'session:init') {
             this.selfPeerId = parsed.payload.peerId;
             this.callbacks.onPeers(parsed.payload.peers, this.selfPeerId);
@@ -375,6 +472,7 @@ export class ZpdRealtimeClient {
 
       ws.onclose = () => {
         this.ws = null;
+        this.stopHeartbeat();
         if (this.closedManually) {
           this.callbacks.onStatus('offline');
           return;
@@ -395,17 +493,39 @@ export class ZpdRealtimeClient {
 
   send(event: ClientWsEvent) {
     if (event.type === 'presence:identify') {
-      this.identity = { ...this.identity, ...event.payload };
+      const { idToken: _ignoredToken, ...cleanIdentity } = event.payload;
+      void _ignoredToken;
+      this.identity = { ...this.identity, ...cleanIdentity };
+      void getCurrentFirebaseIdToken().then((idToken) => {
+        const enriched: ClientWsEvent = {
+          type: 'presence:identify',
+          payload: {
+            ...event.payload,
+            ...(idToken ? { idToken } : {}),
+          },
+        };
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(JSON.stringify(enriched));
+        } else {
+          this.queue = [...this.queue.slice(-79), enriched];
+        }
+      });
+      return;
     }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(event));
     } else {
-      this.queue = [...this.queue.slice(-29), event];
+      this.queue = [...this.queue.slice(-79), event];
     }
   }
 
   disconnect() {
     this.closedManually = true;
+    this.stopHeartbeat();
+    if (typeof window !== 'undefined' && this.onlineHandler) {
+      window.removeEventListener('online', this.onlineHandler);
+      this.onlineHandler = null;
+    }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -447,8 +567,7 @@ export async function saveZpdSessionToFirestore(params: {
     };
   }
 
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'zpd_sessions', sessionId), {
+  const sessionDocPayload = {
     roomId: sessionId,
     teacherUid: user.uid,
     teacherName,
@@ -458,11 +577,17 @@ export async function saveZpdSessionToFirestore(params: {
     interceptParam: Number(params.state.interceptParam) || -1,
     tangentX: Number(params.state.tangentX) || 1,
     boardTiers: params.state.boardTiers,
+    boardClusters: (params.state.boardClusters || []).slice(0, 6),
+    savedClusterPresets: (params.state.savedClusterPresets || []).slice(0, 16),
+    boardMetaOverrides: params.state.boardMetaOverrides || {},
     zpdDistribution: params.state.zpdDistribution,
     boardWhiteboards: compactWhiteboards,
-    studentsState: (params.state.students || []).slice(0, 24),
+    studentsState: (params.state.students || []).slice(0, 60),
     updatedAt: serverTimestamp(),
-  });
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'zpd_sessions', sessionId), sessionDocPayload);
 
   const logId = `log-zpd-${Date.now()}`;
   batch.set(doc(db, 'audit_logs', logId), {
@@ -481,21 +606,7 @@ export async function saveZpdSessionToFirestore(params: {
   try {
     await batch.commit();
   } catch (err) {
-    await setDoc(doc(db, 'zpd_sessions', sessionId), {
-      roomId: sessionId,
-      teacherUid: user.uid,
-      teacherName,
-      bridgeActive: Boolean(params.state.bridgeActive),
-      bridgeScaffoldStep: Math.max(0, Math.min(3, Math.round(params.state.bridgeScaffoldStep))),
-      slopeParam: Number(params.state.slopeParam) || 2,
-      interceptParam: Number(params.state.interceptParam) || -1,
-      tangentX: Number(params.state.tangentX) || 1,
-      boardTiers: params.state.boardTiers,
-      zpdDistribution: params.state.zpdDistribution,
-      boardWhiteboards: compactWhiteboards,
-      studentsState: (params.state.students || []).slice(0, 24),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'zpd_sessions', sessionId), sessionDocPayload);
     void err;
   }
 }
@@ -575,6 +686,7 @@ export async function submitZpdClassRequestToFirestore(
     principalNote: '',
     requesterUid: user.uid,
     createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   });
   return true;
 }

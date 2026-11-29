@@ -6,6 +6,13 @@ import {
   createCloudflareR2PresignedPutUrl,
   loadCloudflareRoutingConfig,
 } from './cloudflareBridge.ts';
+import {
+  isSafeCloudflareWhipUrl,
+  maskEmailAddress,
+  maskPhoneNumber,
+  securityMetrics,
+  writeJsonFileAtomic,
+} from './securityGuard.ts';
 
 export interface PublicLiveSessionState {
   sessionId: string;
@@ -268,10 +275,26 @@ export function loadLiveSuiteStore(): LiveSuiteStore {
 function saveLiveSuiteStore(store: LiveSuiteStore) {
   cachedStore = store;
   try {
-    fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+    writeJsonFileAtomic(STORE_PATH, store);
   } catch {
     // non-fatal
   }
+}
+
+export function getPublicSafeLiveSuiteStore(): LiveSuiteStore {
+  const store = loadLiveSuiteStore();
+  return {
+    ...store,
+    liveLeads: store.liveLeads.map((lead) => ({
+      ...lead,
+      phone: maskPhoneNumber(lead.phone),
+    })),
+    zaloDigests: store.zaloDigests.map((d) => ({
+      ...d,
+      parentZaloPhone: maskPhoneNumber(d.parentZaloPhone),
+      parentEmail: maskEmailAddress(d.parentEmail),
+    })),
+  };
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -293,20 +316,18 @@ export async function proxyWhipOfferToCloudflare(params: {
 
   let targetWhipUrl = (params.whipUrl || '').trim();
 
-  // Only allow trusted Cloudflare Stream WHIP hostnames (prevent SSRF)
+  // Strictly allow only HTTPS official Cloudflare Stream WHIP endpoints (no HTTP, userinfo, custom port)
   if (targetWhipUrl) {
-    try {
-      const parsed = new URL(targetWhipUrl);
-      if (!parsed.hostname.endsWith('.cloudflarestream.com')) {
-        return {
-          ok: false,
-          configured: false,
-          error: 'Chỉ cho phép kết nối WHIP tới tên miền *.cloudflarestream.com để đảm bảo an toàn.',
-        };
-      }
-    } catch {
-      return { ok: false, configured: false, error: 'Định dạng WHIP URL không hợp lệ.' };
+    const check = isSafeCloudflareWhipUrl(targetWhipUrl);
+    if (!check.ok) {
+      securityMetrics.whipUrlBlocks += 1;
+      return {
+        ok: false,
+        configured: false,
+        error: check.error || 'Địa chỉ WHIP không hợp lệ.',
+      };
     }
+    targetWhipUrl = check.normalizedUrl;
   } else if (accountId && apiToken && liveInputUid) {
     // Retrieve live input WHIP URL from Cloudflare Stream API
     try {

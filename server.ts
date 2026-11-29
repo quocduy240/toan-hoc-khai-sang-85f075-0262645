@@ -27,12 +27,25 @@ import {
   approveMeetExamSubmission,
   generateAiShortClips,
   generateAndQueueZaloParentDigest,
+  getPublicSafeLiveSuiteStore,
   gradeMeetExamSubmission,
   loadLiveSuiteStore,
   proxyWhipOfferToCloudflare,
   recordPublicLiveLead,
   updateActiveLiveSession,
 } from './server/liveSuiteBridge.ts';
+import {
+  createOptionalAuthMiddleware,
+  createSlidingRateLimiter,
+  maskEmailAddress as maskPiiEmail,
+  maskPhoneNumber,
+  requireVerifiedAdmin,
+  requireVerifiedStaff,
+  securityMetrics,
+  verifyFirebaseIdToken,
+  writeJsonFileAtomic,
+  type AuthenticatedRequest,
+} from './server/securityGuard.ts';
 import { INITIAL_ZPD_BOARDS, INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
@@ -84,6 +97,10 @@ import {
   isBaseBoardId,
   sanitizeBoardClusters,
 } from './src/utils/boardClusterUtils.ts';
+import {
+  MAX_STUDENTS_PER_ROOM,
+  buildRoomCapacitySnapshot,
+} from './src/utils/streamResilienceUtils.ts';
 import {
   createInitialAcademySnapshot,
   type AcademySnapshot,
@@ -752,20 +769,62 @@ async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Pr
 }
 
 const app = express();
+app.set('trust proxy', 1);
 const defaultJsonParser = express.json({ limit: '128kb' });
 const multimodalJsonParser = express.json({ limit: '6mb' });
 
 app.use((req, res, next) => {
-  if (req.path === '/api/tutor') {
+  if (req.path === '/api/tutor' || req.path === '/api/zpd/handwriting-to-latex') {
     multimodalJsonParser(req, res, next);
   } else {
     defaultJsonParser(req, res, next);
   }
 });
 
+// Clean malformed JSON error response (never leaks stack traces)
+app.use((err: unknown, _req: Request, res: Response, next: express.NextFunction) => {
+  if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.parse.failed') {
+    res.status(400).json({ ok: false, error: 'Định dạng dữ liệu JSON không hợp lệ.' });
+    return;
+  }
+  next(err);
+});
+
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  next();
+});
+
+// Verify optional Firebase ID Token on all /api/* routes (zero-IAM Google X.509 cert check)
+app.use('/api', createOptionalAuthMiddleware());
+
+// Global sliding-window rate limiter protecting all Gemini AI endpoints against quota abuse
+const aiRouteRateLimiter = createSlidingRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 25,
+  bucketName: 'ai',
+  errorMessageVi: 'Bạn đã gửi quá nhiều yêu cầu AI trong 1 phút',
+});
+app.use(
+  /^\/api\/(tutor|zpd\/(analyze-session|suggest-clusters|handwriting-to-latex)|exam-studio\/ai-generate-exam|recordings\/ai-(seo|moderate)|live-suite\/(clips\/generate|zalo-digest\/generate|exam\/grade)|handbook\/explain-term|calculator\/diagnose-keylog|explanations\/tier[13]|parent\/session-digest)/,
+  aiRouteRateLimiter
+);
+
+// Sliding-window write rate limiter for state-changing API mutations
+const mutationRouteRateLimiter = createSlidingRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 90,
+  bucketName: 'mutation',
+  errorMessageVi: 'Tốc độ gửi thao tác cập nhật quá nhanh',
+});
+app.use('/api', (req, res, next) => {
+  if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') {
+    mutationRouteRateLimiter(req, res, next);
+    return;
+  }
   next();
 });
 
@@ -779,7 +838,7 @@ app.get('/api/cms', (_req: Request, res: Response) => {
   res.json(cmsState);
 });
 
-app.put('/api/cms', (req: Request, res: Response) => {
+app.put('/api/cms', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>;
   if (!body || typeof body !== 'object') {
     res.status(400).json({ error: 'Dữ liệu cập nhật không hợp lệ.' });
@@ -926,7 +985,7 @@ app.put('/api/cms', (req: Request, res: Response) => {
   res.json(cmsState);
 });
 
-app.post('/api/cms/reset', (_req: Request, res: Response) => {
+app.post('/api/cms/reset', requireVerifiedAdmin, (_req: Request, res: Response) => {
   cmsState = createDefaultCms();
   res.json(cmsState);
 });
@@ -2345,14 +2404,22 @@ const ALLOWED_TIERS = new Set(['auto', 'current', 'zpd', 'stretch']);
 interface ZpdPeerConnection {
   ws: WebSocket;
   peer: ClassroomPeer;
+  lastSeenMs: number;
+  canActAsTeacher: boolean;
+  verifiedEmail?: string;
+  msgTimestamps: number[];
 }
 
 interface ZpdRoomRuntime {
   state: SharedClassroomState;
   connections: Map<string, ZpdPeerConnection>;
+  wsBackpressureDrops: number;
+  lastActivityMs: number;
   emergencyTimer?: ReturnType<typeof setTimeout>;
 }
 
+const MAX_CONCURRENT_ROOMS = 200;
+const IDLE_ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 const zpdRooms = new Map<string, ZpdRoomRuntime>();
 
 function sanitizeRoomId(raw: unknown): string {
@@ -2380,7 +2447,7 @@ const ALLOWED_ASSIGNED_BOARDS = new Set<'board-1' | 'board-2' | 'board-3' | 'boa
 function parseRole(raw: unknown): ClassroomRole {
   return typeof raw === 'string' && ALLOWED_ROLES.has(raw as ClassroomRole)
     ? (raw as ClassroomRole)
-    : 'teacher';
+    : 'student';
 }
 
 function sanitizeDataUrl(raw: unknown, allowedPrefix: string, maxLen: number): string | undefined {
@@ -2447,11 +2514,30 @@ function getOrCreateZpdRoom(roomId: string): ZpdRoomRuntime {
   const safeId = sanitizeRoomId(roomId);
   let room = zpdRooms.get(safeId);
   if (!room) {
+    if (zpdRooms.size >= MAX_CONCURRENT_ROOMS) {
+      // Evict oldest empty non-default room to cap RAM usage
+      let evictKey: string | null = null;
+      let oldestTs = Infinity;
+      for (const [key, r] of zpdRooms.entries()) {
+        if (key !== 'tks-zpd-room-1' && r.connections.size === 0 && r.lastActivityMs < oldestTs) {
+          oldestTs = r.lastActivityMs;
+          evictKey = key;
+        }
+      }
+      if (evictKey) {
+        zpdRooms.delete(evictKey);
+        securityMetrics.evictedIdleRooms += 1;
+      }
+    }
     room = {
       state: createInitialZpdRoomState(safeId),
       connections: new Map(),
+      wsBackpressureDrops: 0,
+      lastActivityMs: Date.now(),
     };
     zpdRooms.set(safeId, room);
+  } else {
+    room.lastActivityMs = Date.now();
   }
   return room;
 }
@@ -2743,11 +2829,22 @@ function sanitizeBoardData(
   };
 }
 
+const WS_BACKPRESSURE_LIMIT_BYTES = 512 * 1024; // 512KB per-peer send buffer cap
+
 function broadcastToRoom(room: ZpdRoomRuntime, event: ServerWsEvent) {
   const encoded = JSON.stringify(event);
   for (const conn of room.connections.values()) {
     if (conn.ws.readyState === WebSocket.OPEN) {
-      conn.ws.send(encoded);
+      // Backpressure protection: 1 slow 3G peer must never stall broadcasts to 39 other peers
+      if (conn.ws.bufferedAmount > WS_BACKPRESSURE_LIMIT_BYTES && event.type !== 'session:init') {
+        room.wsBackpressureDrops += 1;
+        continue;
+      }
+      try {
+        conn.ws.send(encoded);
+      } catch {
+        room.wsBackpressureDrops += 1;
+      }
     }
   }
 }
@@ -3402,7 +3499,7 @@ app.get('/api/recordings/config', (_req: Request, res: Response) => {
   res.json(recordingsState.config);
 });
 
-app.put('/api/recordings/config', (req: Request, res: Response) => {
+app.put('/api/recordings/config', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = (req.body || {}) as Partial<YoutubePublishConfig>;
   const nowIso = new Date().toISOString();
   const validVis = ['unlisted', 'private', 'public'];
@@ -4247,6 +4344,37 @@ app.get('/api/zpd/rooms/:roomId', (req: Request, res: Response) => {
   });
 });
 
+app.get('/api/zpd/rooms/:roomId/capacity', (req: Request, res: Response) => {
+  const room = getOrCreateZpdRoom(req.params.roomId);
+  const peersList = getRoomPeers(room);
+  const envReadiness = getCloudflareEnvReadiness();
+  const activeStudents = Math.max(
+    room.state.students.length,
+    peersList.filter((p) => p.role === 'student').length
+  );
+  const activeTeachers = peersList.filter((p) => p.role === 'teacher').length;
+  const activeParents = peersList.filter((p) => p.role === 'parent').length;
+  const capacity = buildRoomCapacitySnapshot({
+    roomId: room.state.roomId,
+    connectedPeers: peersList.length,
+    activeStudents,
+    activeTeachers,
+    activeParents,
+    currentTransportMode: room.state.liveBroadcast.transportMode || 'google_meet_addon',
+    largeClassMode: Boolean(room.state.liveBroadcast.largeClassMode),
+    streamQualityPolicy: room.state.liveBroadcast.streamQualityPolicy || 'auto',
+    wsBackpressureDrops: room.wsBackpressureDrops,
+    cloudflareReadiness: {
+      stunFree: envReadiness.stunEdgeFree,
+      turnReady: envReadiness.turnRelayReady,
+      sfuReady: envReadiness.realtimeSfuReady,
+      streamLiveReady: envReadiness.streamLiveReady,
+      googleMeetReady: true,
+    },
+  });
+  res.json({ capacity });
+});
+
 // ============================================================================
 // ZPD SMART BOARD CLUSTERING AI SUGGESTION (gemini-4-hydrogen + Instant Fallback)
 // ============================================================================
@@ -4463,7 +4591,7 @@ app.get('/api/platform/config', (_req: Request, res: Response) => {
   res.json(platformGovernanceState);
 });
 
-app.put('/api/platform/config', (req: Request, res: Response) => {
+app.put('/api/platform/config', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = req.body as Partial<PlatformGovernanceConfig> | null;
   if (!body || typeof body !== 'object') {
     res.status(400).json({ error: 'Dữ liệu cấu hình nền tảng không hợp lệ.' });
@@ -5004,7 +5132,7 @@ app.post('/api/classroom/session/checkout', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-app.get('/api/classroom/security/monitor', (req: Request, res: Response) => {
+app.get('/api/classroom/security/monitor', requireVerifiedStaff, (req: Request, res: Response) => {
   pruneStaleClassroomSessions();
   const roomId = typeof req.query.roomId === 'string' ? cleanText(req.query.roomId, 64) : '';
   const sessions = Array.from(activeClassroomSessions.values()).filter(
@@ -5014,7 +5142,7 @@ app.get('/api/classroom/security/monitor', (req: Request, res: Response) => {
   res.json({ sessions, alerts });
 });
 
-app.post('/api/classroom/security/resolve', (req: Request, res: Response) => {
+app.post('/api/classroom/security/resolve', requireVerifiedStaff, (req: Request, res: Response) => {
   const body = (req.body || {}) as {
     alertId?: string;
     action?: 'approve_device_switch' | 'keep_blocked' | 'revoke_session';
@@ -5385,7 +5513,7 @@ function loadUpgradeProposals(): UpgradeProposalRecord[] {
 
 function saveUpgradeProposals(list: UpgradeProposalRecord[]): void {
   try {
-    fs.writeFileSync(UPGRADE_PROPOSALS_FILE, JSON.stringify(list.slice(0, 120), null, 2), 'utf-8');
+    writeJsonFileAtomic(UPGRADE_PROPOSALS_FILE, list.slice(0, 120));
   } catch {
     // Keep in-memory state if filesystem is read-only
   }
@@ -5650,7 +5778,7 @@ app.post('/api/upgrade-proposals/:id/regenerate-md', async (req: Request, res: R
   }
 });
 
-app.patch('/api/upgrade-proposals/:id/status', (req: Request, res: Response) => {
+app.patch('/api/upgrade-proposals/:id/status', requireVerifiedAdmin, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 80);
   const target = upgradeProposalsStore.find((p) => p.id === id);
   if (!target) {
@@ -5847,7 +5975,7 @@ function loadReferrals(): ReferralAttributionRecord[] {
 
 function saveReferrals(list: ReferralAttributionRecord[]): void {
   try {
-    fs.writeFileSync(REFERRALS_FILE, JSON.stringify(list.slice(0, 300), null, 2), 'utf-8');
+    writeJsonFileAtomic(REFERRALS_FILE, list.slice(0, 300));
   } catch {
     // Ignore
   }
@@ -5923,7 +6051,7 @@ function loadJsonFile<T>(filePath: string, fallback: T): T {
 
 function saveJsonFile<T>(filePath: string, data: T): void {
   try {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+    writeJsonFileAtomic(filePath, data);
   } catch {
     // Ignore disk write failure in ephemeral runtime
   }
@@ -7083,7 +7211,7 @@ app.post('/api/exam-studio/agent-request-upgrade', (req: Request, res: Response)
   res.json({ ok: true, license: lic });
 });
 
-app.post('/api/exam-studio/agent-approve', (req: Request, res: Response) => {
+app.post('/api/exam-studio/agent-approve', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = (req.body || {}) as {
     teacherEmail?: string;
     teacherName?: string;
@@ -8044,15 +8172,34 @@ app.get('/api/erp/bootstrap', (req: Request, res: Response) => {
 
   const taxReport = computeErpTaxReport(erpStateStore, regime, period);
   const unreadNotificationsCount = erpStateStore.notifications.filter((n) => !n.read).length;
+  const isVerifiedAdmin = Boolean((req as AuthenticatedRequest).authUser?.isAdmin);
+
+  const safeOrders = isVerifiedAdmin
+    ? erpStateStore.orders
+    : erpStateStore.orders.map((o) => ({
+        ...o,
+        buyerPhone: maskPhoneNumber(o.buyerPhone),
+        buyerEmail: maskPiiEmail(o.buyerEmail),
+      }));
+  const safeAffiliates = isVerifiedAdmin
+    ? erpStateStore.affiliates
+    : erpStateStore.affiliates.map((a) => ({
+        ...a,
+        ownerPhone: maskPhoneNumber(a.ownerPhone),
+        ownerEmail: maskPiiEmail(a.ownerEmail),
+      }));
 
   res.json({
     ...erpStateStore,
+    orders: safeOrders,
+    affiliates: safeAffiliates,
+    previewPiiMasked: !isVerifiedAdmin,
     taxReport,
     unreadNotificationsCount,
   });
 });
 
-app.post('/api/erp/seed-reset', (_req: Request, res: Response) => {
+app.post('/api/erp/seed-reset', requireVerifiedAdmin, (_req: Request, res: Response) => {
   erpStateStore = createFullStandardizedErpSeed();
   pushErpNotification({
     category: 'system',
@@ -8361,7 +8508,7 @@ app.post('/api/erp/pos/orders', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, order: newOrder });
 });
 
-app.patch('/api/erp/pos/orders/:id', (req: Request, res: Response) => {
+app.patch('/api/erp/pos/orders/:id', requireVerifiedAdmin, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 80);
   const idx = erpStateStore.orders.findIndex((o) => o.id === id);
   if (idx < 0) {
@@ -8463,7 +8610,7 @@ app.patch('/api/erp/pos/orders/:id', (req: Request, res: Response) => {
   res.json({ ok: true, order: updated });
 });
 
-app.post('/api/erp/catalog', (req: Request, res: Response) => {
+app.post('/api/erp/catalog', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = (req.body || {}) as Partial<ErpProductItem>;
   const name = cleanText(body.name, 160);
   const sku = cleanText(body.sku, 32).toUpperCase();
@@ -8509,7 +8656,7 @@ app.post('/api/erp/catalog', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, product: created });
 });
 
-app.put('/api/erp/catalog/:id', (req: Request, res: Response) => {
+app.put('/api/erp/catalog/:id', requireVerifiedAdmin, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 80);
   const idx = erpStateStore.catalog.findIndex((p) => p.id === id);
   if (idx < 0) {
@@ -8552,7 +8699,7 @@ app.put('/api/erp/catalog/:id', (req: Request, res: Response) => {
   res.json({ ok: true, product: updated });
 });
 
-app.post('/api/erp/cashbook', (req: Request, res: Response) => {
+app.post('/api/erp/cashbook', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = (req.body || {}) as {
     type?: 'income' | 'expense';
     category?: ErpCashbookCategory;
@@ -8586,7 +8733,7 @@ app.post('/api/erp/cashbook', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, entry });
 });
 
-app.post('/api/erp/campaigns', (req: Request, res: Response) => {
+app.post('/api/erp/campaigns', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = (req.body || {}) as Partial<ErpMarketingCampaign>;
   const code = cleanText(body.code, 32).toUpperCase().replace(/[^A-Z0-9-_]/g, '');
   const title = cleanText(body.title, 160);
@@ -8634,7 +8781,7 @@ app.post('/api/erp/campaigns', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, campaign: created });
 });
 
-app.patch('/api/erp/campaigns/:id', (req: Request, res: Response) => {
+app.patch('/api/erp/campaigns/:id', requireVerifiedAdmin, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 80);
   const idx = erpStateStore.campaigns.findIndex((c) => c.id === id);
   if (idx < 0) {
@@ -8705,7 +8852,7 @@ app.post('/api/erp/affiliates/register', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, affiliate: created });
 });
 
-app.patch('/api/erp/affiliates/:code/payout', (req: Request, res: Response) => {
+app.patch('/api/erp/affiliates/:code/payout', requireVerifiedAdmin, (req: Request, res: Response) => {
   const code = cleanText(req.params.code, 40).toUpperCase();
   const aff = erpStateStore.affiliates.find((a) => a.code.toUpperCase() === code);
   if (!aff) {
@@ -9926,7 +10073,7 @@ app.get('/api/system/seed-summary', (_req: Request, res: Response) => {
   res.json(getMasterSeedSummary());
 });
 
-app.post('/api/system/seed-all', (_req: Request, res: Response) => {
+app.post('/api/system/seed-all', requireVerifiedAdmin, (_req: Request, res: Response) => {
   const summary = seedAllProjectMockdata();
   res.json({
     ok: true,
@@ -9937,6 +10084,60 @@ app.post('/api/system/seed-all', (_req: Request, res: Response) => {
       unreadNotificationsCount: erpStateStore.notifications.filter((n) => !n.read).length,
     },
     cms: cmsState,
+  });
+});
+
+// Deep System Health & Security Posture Telemetry Endpoint
+app.get('/api/system/health-deep', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const isStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
+  const mem = process.memoryUsage();
+  let totalWsPeers = 0;
+  let totalBackpressureDrops = 0;
+  const roomSummaries: Array<{ roomId: string; peers: number; students: number; backpressureDrops: number }> = [];
+  for (const [rId, room] of zpdRooms.entries()) {
+    totalWsPeers += room.connections.size;
+    totalBackpressureDrops += room.wsBackpressureDrops;
+    roomSummaries.push({
+      roomId: rId,
+      peers: room.connections.size,
+      students: room.state.students.length,
+      backpressureDrops: room.wsBackpressureDrops,
+    });
+  }
+
+  res.json({
+    status: 'healthy',
+    authenticatedAs: authUser
+      ? { email: authUser.email, isAdmin: authUser.isAdmin, isTeacher: authUser.isTeacher }
+      : null,
+    previewSafeMode: !isStaff,
+    uptimeSeconds: Math.round(process.uptime()),
+    memoryRssMb: Math.round(mem.rss / (1024 * 1024)),
+    memoryHeapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
+    websocket: {
+      activeRooms: zpdRooms.size,
+      maxConcurrentRooms: MAX_CONCURRENT_ROOMS,
+      totalPeers: totalWsPeers,
+      maxStudentsPerRoom: MAX_STUDENTS_PER_ROOM,
+      totalBackpressureDrops,
+      idleRoomTtlMinutes: Math.round(IDLE_ROOM_TTL_MS / 60000),
+      rooms: isStaff ? roomSummaries.slice(0, 20) : roomSummaries.slice(0, 5),
+    },
+    securityPosture: {
+      firebaseTokenAuthActive: true,
+      aiRateLimitPerMin: 25,
+      mutationRateLimitPerMin: 90,
+      atomicJsonWritesActive: true,
+      whipHttpsAllowlistActive: true,
+      r2PathTraversalGuardActive: true,
+      katexStrictNoTrustActive: true,
+      firestore60StudentRulesSynced: true,
+      wsAntiRoleSpoofActive: true,
+      metrics: securityMetrics,
+    },
+    cloudflare: getCloudflareEnvReadiness(),
+    checkedAt: new Date().toISOString(),
   });
 });
 
@@ -9959,7 +10160,7 @@ app.get('/api/infra/cloudflare/status', (req: Request, res: Response) => {
   });
 });
 
-app.put('/api/infra/cloudflare/routing', (req: Request, res: Response) => {
+app.put('/api/infra/cloudflare/routing', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const allowedTransport = new Set(['google_meet_addon', 'cloudflare_sfu', 'p2p_cloudflare_stun']);
   const allowedStorage = new Set(['cloudflare_r2', 'local']);
@@ -10053,11 +10254,11 @@ app.post('/api/cloudflare/stream/live-input', async (req: Request, res: Response
   res.json(result);
 });
 
-app.post('/api/cloudflare/r2/presign', (req: Request, res: Response) => {
+app.post('/api/cloudflare/r2/presign', requireVerifiedStaff, (req: Request, res: Response) => {
   const objectKey = cleanText(String(req.body?.objectKey || `uploads/tks-${Date.now()}.bin`), 240);
   const contentType = cleanText(String(req.body?.contentType || 'application/octet-stream'), 120);
   const result = createCloudflareR2PresignedPutUrl({ objectKey, contentType });
-  res.json(result);
+  res.status(result.ok || !result.configured ? 200 : 400).json(result);
 });
 
 app.get('/api/cloudflare/migration/inventory', (_req: Request, res: Response) => {
@@ -10088,12 +10289,13 @@ app.get('/api/integrations/google-meet/manifest.json', (req: Request, res: Respo
 // =============================================================================
 // SECTION 27: 5-IN-1 LIVE SUITE (WHIP STUDIO · PUBLIC WATCH · AI CLIPS · R2 ZALO · MEET EXAM)
 // =============================================================================
-app.get('/api/live-suite/state', (_req: Request, res: Response) => {
-  const store = loadLiveSuiteStore();
-  res.json(store);
+app.get('/api/live-suite/state', (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).authUser;
+  const isStaff = Boolean(user && (user.isAdmin || user.isTeacher));
+  res.json(isStaff ? loadLiveSuiteStore() : getPublicSafeLiveSuiteStore());
 });
 
-app.put('/api/live-suite/session', (req: Request, res: Response) => {
+app.put('/api/live-suite/session', requireVerifiedStaff, (req: Request, res: Response) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const next = updateActiveLiveSession({
     title: typeof body.title === 'string' ? cleanText(body.title, 180) : undefined,
@@ -10120,7 +10322,7 @@ app.put('/api/live-suite/session', (req: Request, res: Response) => {
   res.json({ ok: true, activeSession: next });
 });
 
-app.post('/api/live-suite/whip/proxy', async (req: Request, res: Response) => {
+app.post('/api/live-suite/whip/proxy', requireVerifiedStaff, async (req: Request, res: Response) => {
   const sdpOffer = typeof req.body?.sdpOffer === 'string' ? req.body.sdpOffer : '';
   const whipUrl = typeof req.body?.whipUrl === 'string' ? req.body.whipUrl : '';
   if (!sdpOffer || !sdpOffer.includes('v=0')) {
@@ -10303,18 +10505,35 @@ async function startServer() {
     const initialStudentId = cleanText(reqUrl.searchParams.get('studentId'), 40) || undefined;
 
     const room = getOrCreateZpdRoom(roomId);
+    const hasVerifiedTeacherInRoom = Array.from(room.connections.values()).some(
+      (c) => Boolean(c.verifiedEmail) && c.canActAsTeacher
+    );
+    const effectiveInitialRole: ClassroomRole =
+      (initialRole === 'teacher' || initialRole === 'principal') && hasVerifiedTeacherInRoom
+        ? 'student'
+        : initialRole;
+    if (effectiveInitialRole !== initialRole) {
+      securityMetrics.wsRoleSpoofBlocks += 1;
+    }
+
     const peerId = `peer-${crypto.randomBytes(4).toString('hex')}`;
     const peer: ClassroomPeer = {
       peerId,
-      role: initialRole,
+      role: effectiveInitialRole,
       displayName: initialName,
       studentId: initialStudentId,
       mediaActive: false,
-      silentObserver: initialRole === 'parent',
+      silentObserver: effectiveInitialRole === 'parent',
       joinedAt: new Date().toISOString(),
     };
 
-    room.connections.set(peerId, { ws, peer });
+    room.connections.set(peerId, {
+      ws,
+      peer,
+      lastSeenMs: Date.now(),
+      canActAsTeacher: effectiveInitialRole === 'teacher' || effectiveInitialRole === 'principal',
+      msgTimestamps: [],
+    });
 
     // Send full authoritative initial state to connecting client
     const initEvent: ServerWsEvent = {
@@ -10333,7 +10552,7 @@ async function startServer() {
       payload: { peers: getRoomPeers(room) },
     });
 
-    ws.on('message', (rawData) => {
+    ws.on('message', async (rawData) => {
       let msg: ClientWsEvent | null = null;
       try {
         msg = JSON.parse(String(rawData)) as ClientWsEvent;
@@ -10344,12 +10563,74 @@ async function startServer() {
 
       const conn = room.connections.get(peerId);
       if (!conn) return;
+      const nowMs = Date.now();
+      conn.lastSeenMs = nowMs;
+      room.lastActivityMs = nowMs;
+
+      // Per-socket sliding-window message flood protection (60 msgs / 5s)
+      if (msg.type !== 'ws:ping') {
+        const cutoff = nowMs - 5_000;
+        conn.msgTimestamps = conn.msgTimestamps.filter((t) => t > cutoff);
+        if (conn.msgTimestamps.length >= 60) {
+          securityMetrics.wsRateLimitBlocks += 1;
+          return;
+        }
+        conn.msgTimestamps.push(nowMs);
+      }
+
       const nowIso = new Date().toISOString();
 
       switch (msg.type) {
+        case 'ws:ping': {
+          const sentAtMs =
+            typeof msg.payload?.sentAtMs === 'number' ? msg.payload.sentAtMs : Date.now();
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: 'ws:pong',
+                payload: {
+                  sentAtMs,
+                  serverTimeMs: Date.now(),
+                  connectedPeers: room.connections.size,
+                },
+              } satisfies ServerWsEvent)
+            );
+          }
+          break;
+        }
+
         case 'presence:identify': {
-          const p = msg.payload;
-          const nextRole = parseRole(p.role);
+          const p = msg.payload as typeof msg.payload & { idToken?: string };
+          if (typeof p.idToken === 'string' && p.idToken.length > 20) {
+            const verified = await verifyFirebaseIdToken(p.idToken);
+            if (verified && verified.emailVerified) {
+              conn.verifiedEmail = verified.email;
+              if (verified.isAdmin || verified.isTeacher) {
+                conn.canActAsTeacher = true;
+              }
+            }
+          }
+          const requestedRole = parseRole(p.role);
+          let nextRole: ClassroomRole = requestedRole;
+          if (
+            (requestedRole === 'teacher' || requestedRole === 'principal') &&
+            !conn.canActAsTeacher
+          ) {
+            securityMetrics.wsRoleSpoofBlocks += 1;
+            nextRole = 'student';
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'error',
+                  payload: {
+                    message:
+                      'Tài khoản học sinh không thể tự nâng sang quyền Giáo viên. Hãy đăng nhập bằng tài khoản Giáo viên đã xác thực.',
+                  },
+                } satisfies ServerWsEvent)
+              );
+            }
+          }
+
           conn.peer = {
             ...conn.peer,
             role: nextRole,
@@ -10505,7 +10786,11 @@ async function startServer() {
             safePatch.boardTiers = nextTiers;
             room.state.boardTiers = nextTiers;
           }
-          if (Array.isArray(patch.students) && patch.students.length > 0 && patch.students.length <= 24) {
+          if (
+            Array.isArray(patch.students) &&
+            patch.students.length > 0 &&
+            patch.students.length <= MAX_STUDENTS_PER_ROOM
+          ) {
             safePatch.students = patch.students;
             room.state.students = patch.students;
           }
@@ -10637,6 +10922,18 @@ async function startServer() {
           }
           if (typeof p.livestreamActive === 'boolean') {
             nextBroadcast.livestreamActive = p.livestreamActive;
+          }
+          if (typeof p.largeClassMode === 'boolean') {
+            nextBroadcast.largeClassMode = p.largeClassMode;
+          }
+          if (
+            p.streamQualityPolicy === 'auto' ||
+            p.streamQualityPolicy === '720p' ||
+            p.streamQualityPolicy === '480p' ||
+            p.streamQualityPolicy === '360p' ||
+            p.streamQualityPolicy === 'audio_only'
+          ) {
+            nextBroadcast.streamQualityPolicy = p.streamQualityPolicy;
           }
           if (typeof p.publicWatchUrl === 'string') {
             nextBroadcast.publicWatchUrl = cleanText(p.publicWatchUrl, 300);
@@ -11047,7 +11344,7 @@ async function startServer() {
               : r
           );
 
-          if (addToLiveRoom && room.state.students.length < 24) {
+          if (addToLiveRoom && room.state.students.length < MAX_STUDENTS_PER_ROOM) {
             const exists = room.state.students.some(
               (s) => s.name.toLowerCase() === targetReq.studentName.toLowerCase()
             );
@@ -11399,12 +11696,59 @@ async function startServer() {
         }
 
         case 'session:hydrate': {
-          if (conn.peer.role !== 'teacher') return;
+          if (conn.peer.role !== 'teacher' || !conn.canActAsTeacher) return;
           const hydrated = msg.payload?.state;
           if (!hydrated || typeof hydrated !== 'object') return;
+          // Strictly allowlist validated fields (prevents arbitrary state overwrite or prototype injection)
           room.state = {
             ...room.state,
-            ...hydrated,
+            teacherName: cleanText(hydrated.teacherName, 80) || room.state.teacherName,
+            bridgeActive:
+              typeof hydrated.bridgeActive === 'boolean'
+                ? hydrated.bridgeActive
+                : room.state.bridgeActive,
+            bridgeScaffoldStep:
+              hydrated.bridgeScaffoldStep === 0 ||
+              hydrated.bridgeScaffoldStep === 1 ||
+              hydrated.bridgeScaffoldStep === 2 ||
+              hydrated.bridgeScaffoldStep === 3
+                ? hydrated.bridgeScaffoldStep
+                : room.state.bridgeScaffoldStep,
+            slopeParam:
+              typeof hydrated.slopeParam === 'number' && Number.isFinite(hydrated.slopeParam)
+                ? hydrated.slopeParam
+                : room.state.slopeParam,
+            interceptParam:
+              typeof hydrated.interceptParam === 'number' && Number.isFinite(hydrated.interceptParam)
+                ? hydrated.interceptParam
+                : room.state.interceptParam,
+            tangentX:
+              typeof hydrated.tangentX === 'number' && Number.isFinite(hydrated.tangentX)
+                ? hydrated.tangentX
+                : room.state.tangentX,
+            boardTiers:
+              hydrated.boardTiers && typeof hydrated.boardTiers === 'object'
+                ? hydrated.boardTiers
+                : room.state.boardTiers,
+            boardClusters: sanitizeBoardClusters(hydrated.boardClusters, INITIAL_ZPD_BOARDS),
+            savedClusterPresets: Array.isArray(hydrated.savedClusterPresets)
+              ? hydrated.savedClusterPresets.slice(0, 16)
+              : room.state.savedClusterPresets,
+            boardMetaOverrides:
+              hydrated.boardMetaOverrides && typeof hydrated.boardMetaOverrides === 'object'
+                ? hydrated.boardMetaOverrides
+                : room.state.boardMetaOverrides,
+            zpdDistribution:
+              hydrated.zpdDistribution && typeof hydrated.zpdDistribution === 'object'
+                ? hydrated.zpdDistribution
+                : room.state.zpdDistribution,
+            boardWhiteboards:
+              hydrated.boardWhiteboards && typeof hydrated.boardWhiteboards === 'object'
+                ? hydrated.boardWhiteboards
+                : room.state.boardWhiteboards,
+            students: Array.isArray(hydrated.students)
+              ? hydrated.students.slice(0, MAX_STUDENTS_PER_ROOM)
+              : room.state.students,
             roomId: room.state.roomId,
             version: room.state.version + 1,
             updatedAt: nowIso,
@@ -11776,6 +12120,40 @@ async function startServer() {
     void runDueScheduleReminders();
   }, 60_000);
   reminderInterval.unref?.();
+
+  // Stale WebSocket connection & idle room memory reaper (keeps presence & RAM accurate at 25-60 learners)
+  const wsReaperInterval = setInterval(() => {
+    const now = Date.now();
+    for (const [rId, room] of zpdRooms.entries()) {
+      let removed = false;
+      for (const [pId, conn] of room.connections.entries()) {
+        if (conn.ws.readyState !== WebSocket.OPEN || now - conn.lastSeenMs > 45_000) {
+          try {
+            conn.ws.terminate();
+          } catch {
+            // Ignore
+          }
+          room.connections.delete(pId);
+          removed = true;
+        }
+      }
+      if (removed) {
+        broadcastToRoom(room, {
+          type: 'presence:update',
+          payload: { peers: getRoomPeers(room) },
+        });
+      }
+      if (
+        rId !== 'tks-zpd-room-1' &&
+        room.connections.size === 0 &&
+        now - room.lastActivityMs > IDLE_ROOM_TTL_MS
+      ) {
+        zpdRooms.delete(rId);
+        securityMetrics.evictedIdleRooms += 1;
+      }
+    }
+  }, 15_000);
+  wsReaperInterval.unref?.();
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Toán Học Khai Sáng server + ZPD WebSocket running on http://0.0.0.0:${PORT}`);

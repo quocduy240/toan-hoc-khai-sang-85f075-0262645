@@ -20,10 +20,8 @@ import {
   CheckCircle2,
   Clock,
   VolumeX,
-  Cloud,
   Share2,
   MonitorPlay,
-  Wifi,
 } from 'lucide-react';
 import type { ZpdClassroomStudent } from '../data/zpdClassroomData';
 import {
@@ -31,14 +29,33 @@ import {
   type ClassroomPeer,
   type ClassroomRole,
   type ClientWsEvent,
+  type LiveTransportMode,
   type MicGovernanceState,
+  type RoomCapacitySnapshot,
+  type StreamDropReasonCode,
+  type StreamHealthSnapshot,
+  type StreamQualityPreference,
+  type StreamQualityTier,
   type TeacherAudioTargetScope,
   type TeacherLiveBroadcastState,
   type WebRtcSignalPayload,
 } from '../types/zpdWhiteboard';
-import type { IncomingWebRtcSignal } from '../services/zpdRealtimeService';
+import type {
+  IncomingWebRtcSignal,
+  RealtimeConnectionStatus,
+} from '../services/zpdRealtimeService';
+import {
+  RECONNECT_BACKOFF_MS,
+  STREAM_QUALITY_PROFILES,
+  buildRoomCapacitySnapshot,
+  computeReconnectDelayMs,
+  diagnoseStreamIssue,
+  evaluateNextQualityTier,
+} from '../utils/streamResilienceUtils';
+import { StreamResilienceAndScaleBar } from './StreamResilienceAndScaleBar';
 
 interface LiveMeetStageProps {
+  roomId?: string;
   roleView: ClassroomRole;
   displayName: string;
   peers: ClassroomPeer[];
@@ -50,6 +67,9 @@ interface LiveMeetStageProps {
   activeStudentGrade?: string;
   activeStudentBoardId?: string;
   incomingSignal: IncomingWebRtcSignal | null;
+  wsStatus?: RealtimeConnectionStatus;
+  wsLatencyMs?: number | null;
+  onForceReconnectWs?: () => void;
   onUpdateBroadcast: (patch: Partial<TeacherLiveBroadcastState>) => void;
   onMicCommand?: (event: ClientWsEvent) => void;
   onSendSignal: (payload: WebRtcSignalPayload) => void;
@@ -104,6 +124,7 @@ function formatCountdown(ms: number): string {
 }
 
 export function LiveMeetStage({
+  roomId = 'tks-zpd-room-1',
   roleView,
   displayName,
   peers,
@@ -115,6 +136,9 @@ export function LiveMeetStage({
   activeStudentGrade = 'Học sinh',
   activeStudentBoardId = 'board-1',
   incomingSignal,
+  wsStatus = 'connected',
+  wsLatencyMs = null,
+  onForceReconnectWs,
   onUpdateBroadcast,
   onMicCommand,
   onSendSignal,
@@ -128,6 +152,16 @@ export function LiveMeetStage({
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const prevEmergencyIdRef = useRef<string | null>(null);
   const iceConfigRef = useRef<RTCConfiguration>(DEFAULT_ICE_CONFIG);
+  const prevStatsSampleRef = useRef<{ bytes: number; ts: number }>({ bytes: 0, ts: 0 });
+  const abrBadTicksRef = useRef<number>(0);
+  const abrGoodTicksRef = useRef<number>(0);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectCountdownRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef<number>(0);
+  const qualityPreferenceRef = useRef<StreamQualityPreference>(
+    liveBroadcast.streamQualityPolicy || 'auto'
+  );
+  const activeTierRef = useRef<StreamQualityTier>('720p');
 
   const [camOn, setCamOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
@@ -138,42 +172,509 @@ export function LiveMeetStage({
   const [iceProviderLabel, setIceProviderLabel] = useState<string>('Cloudflare Edge STUN');
   const [preflightRttMs, setPreflightRttMs] = useState<number | null>(null);
   const [checkingPreflight, setCheckingPreflight] = useState<boolean>(false);
+  const [sfuProbing, setSfuProbing] = useState<boolean>(false);
+  const [sfuNotice, setSfuNotice] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+  const [capacitySnapshot, setCapacitySnapshot] = useState<RoomCapacitySnapshot | null>(null);
+  const [streamHealth, setStreamHealth] = useState<StreamHealthSnapshot>(() => ({
+    status: 'healthy',
+    activeTier: '720p',
+    preference: liveBroadcast.streamQualityPolicy || 'auto',
+    rttMs: null,
+    packetLossPct: 0,
+    jitterMs: 0,
+    bitrateKbps: 0,
+    fps: 0,
+    dropReasonCode: 'none',
+    dropReasonVi: diagnoseStreamIssue({ code: 'none' }),
+    reconnectAttempt: 0,
+    maxReconnectAttempts: RECONNECT_BACKOFF_MS.length,
+    nextReconnectSec: 0,
+    lastUpdatedMs: Date.now(),
+  }));
   const [remoteStreams, setRemoteStreams] = useState<
     Array<{ peerId: string; name: string; role: ClassroomRole; stream: MediaStream }>
   >([]);
 
-  useEffect(() => {
-    let active = true;
-    fetch('/api/cloudflare/turn/credentials', { method: 'POST' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json) => {
-        if (!active || !json || !Array.isArray(json.iceServers) || json.iceServers.length === 0) return;
-        iceConfigRef.current = { iceServers: json.iceServers };
-        setIceProviderLabel(
-          json.provider === 'cloudflare_turn'
-            ? 'Cloudflare TURN + SFU Ready (1TB Free)'
-            : 'Cloudflare Edge STUN (Miễn phí)'
-        );
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+  const currentTransportMode: LiveTransportMode =
+    liveBroadcast.transportMode || 'p2p_cloudflare_stun';
+  const largeClassMode = Boolean(liveBroadcast.largeClassMode);
+
+  const refreshIceCredentials = useCallback(async () => {
+    try {
+      const r = await fetch('/api/cloudflare/turn/credentials', { method: 'POST' });
+      if (!r.ok) return false;
+      const json = await r.json();
+      if (!json || !Array.isArray(json.iceServers) || json.iceServers.length === 0) return false;
+      iceConfigRef.current = { iceServers: json.iceServers };
+      setIceProviderLabel(
+        json.provider === 'cloudflare_turn'
+          ? 'Cloudflare TURN + SFU Ready (1TB Free)'
+          : 'Cloudflare Edge STUN (Miễn phí)'
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }, []);
+
+  useEffect(() => {
+    void refreshIceCredentials();
+  }, [refreshIceCredentials]);
 
   const runPreflightCheck = useCallback(async () => {
     setCheckingPreflight(true);
     const t0 = performance.now();
     try {
-      await fetch('/api/cloudflare/turn/credentials', { method: 'POST' });
+      const ok = await refreshIceCredentials();
       const rtt = Math.max(1, Math.round(performance.now() - t0));
-      setPreflightRttMs(rtt);
+      setPreflightRttMs(ok ? rtt : -1);
+      if (ok) {
+        setStreamHealth((prev) => ({
+          ...prev,
+          rttMs: rtt,
+          lastUpdatedMs: Date.now(),
+        }));
+      }
     } catch {
       setPreflightRttMs(-1);
     } finally {
       setCheckingPreflight(false);
     }
+  }, [refreshIceCredentials]);
+
+  // Apply chosen ABR tier to active RTCRtpSender encoding parameters & local video track
+  const applyQualityTierToConnections = useCallback((tier: StreamQualityTier) => {
+    activeTierRef.current = tier;
+    const profile = STREAM_QUALITY_PROFILES[tier];
+
+    // Toggle camera video track without disrupting Teacher Audio or 4-Board CAD
+    if (localStreamRef.current) {
+      localStreamRef.current.getVideoTracks().forEach((track) => {
+        track.enabled = !profile.audioOnly;
+        if (!profile.audioOnly && typeof track.applyConstraints === 'function') {
+          void track
+            .applyConstraints({
+              width: { ideal: profile.idealWidth },
+              height: { ideal: profile.idealHeight },
+              frameRate: { ideal: profile.maxFramerate, max: profile.maxFramerate },
+            })
+            .catch(() => {});
+        }
+      });
+    }
+
+    for (const pc of peerConnectionsRef.current.values()) {
+      for (const sender of pc.getSenders()) {
+        if (sender.track?.kind !== 'video') continue;
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+          }
+          params.encodings[0].active = !profile.audioOnly;
+          if (!profile.audioOnly) {
+            params.encodings[0].maxBitrate = profile.maxBitrateBps;
+            params.encodings[0].maxFramerate = profile.maxFramerate;
+            params.encodings[0].scaleResolutionDownBy = profile.scaleResolutionDownBy;
+          }
+          void sender.setParameters(params).catch(() => {});
+        } catch {
+          // Ignore browsers that restrict specific sender parameters
+        }
+      }
+    }
   }, []);
+
+  const clearReconnectTimers = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (reconnectCountdownRef.current !== null) {
+      window.clearInterval(reconnectCountdownRef.current);
+      reconnectCountdownRef.current = null;
+    }
+  }, []);
+
+  const performIceAndMediaRecovery = useCallback(async () => {
+    clearReconnectTimers();
+    if (wsStatus !== 'connected') {
+      onForceReconnectWs?.();
+    }
+    await refreshIceCredentials();
+
+    const activePeers = Array.from(peerConnectionsRef.current.entries());
+    for (const [peerId, pc] of activePeers) {
+      try {
+        if (typeof pc.restartIce === 'function') {
+          pc.restartIce();
+        }
+        const offer = await pc.createOffer({ iceRestart: true });
+        await pc.setLocalDescription(offer);
+        onSendSignal({
+          targetPeerId: peerId,
+          signalType: 'offer',
+          sdp: offer,
+        });
+      } catch {
+        // Ignore individual peer restart failure; next backoff attempt will retry
+      }
+    }
+
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    if (isOnline && wsStatus === 'connected') {
+      reconnectAttemptRef.current = 0;
+      setStreamHealth((prev) => ({
+        ...prev,
+        status: prev.activeTier === 'audio_only' ? 'degraded' : 'healthy',
+        dropReasonCode: prev.activeTier === 'audio_only' ? 'bandwidth_congested' : 'none',
+        dropReasonVi: diagnoseStreamIssue({
+          code: prev.activeTier === 'audio_only' ? 'bandwidth_congested' : 'none',
+          rttMs: prev.rttMs,
+          packetLossPct: prev.packetLossPct,
+        }),
+        reconnectAttempt: 0,
+        nextReconnectSec: 0,
+        lastUpdatedMs: Date.now(),
+      }));
+    }
+  }, [clearReconnectTimers, onForceReconnectWs, onSendSignal, refreshIceCredentials, wsStatus]);
+
+  const scheduleAutoReconnect = useCallback(
+    (reasonCode: StreamDropReasonCode) => {
+      clearReconnectTimers();
+      const attemptIdx = reconnectAttemptRef.current;
+      const maxAttempts = RECONNECT_BACKOFF_MS.length;
+
+      if (attemptIdx >= maxAttempts) {
+        setStreamHealth((prev) => ({
+          ...prev,
+          status: 'dropped',
+          dropReasonCode: reasonCode,
+          dropReasonVi: diagnoseStreamIssue({
+            code: reasonCode,
+            rttMs: prev.rttMs,
+            packetLossPct: prev.packetLossPct,
+            peerCount: peers.length,
+          }),
+          reconnectAttempt: maxAttempts,
+          nextReconnectSec: 0,
+          lastUpdatedMs: Date.now(),
+        }));
+        return;
+      }
+
+      const delayMs = computeReconnectDelayMs(attemptIdx);
+      const nextAttemptNumber = attemptIdx + 1;
+      reconnectAttemptRef.current = nextAttemptNumber;
+      const targetAt = Date.now() + delayMs;
+
+      setStreamHealth((prev) => ({
+        ...prev,
+        status: 'reconnecting',
+        dropReasonCode: reasonCode,
+        dropReasonVi: diagnoseStreamIssue({
+          code: reasonCode,
+          rttMs: prev.rttMs,
+          packetLossPct: prev.packetLossPct,
+          peerCount: peers.length,
+        }),
+        reconnectAttempt: nextAttemptNumber,
+        maxReconnectAttempts: maxAttempts,
+        nextReconnectSec: Math.max(1, Math.ceil(delayMs / 1000)),
+        lastUpdatedMs: Date.now(),
+      }));
+
+      reconnectCountdownRef.current = window.setInterval(() => {
+        const remainSec = Math.max(0, Math.ceil((targetAt - Date.now()) / 1000));
+        setStreamHealth((prev) =>
+          prev.status === 'reconnecting' ? { ...prev, nextReconnectSec: remainSec } : prev
+        );
+      }, 1000);
+
+      reconnectTimerRef.current = window.setTimeout(() => {
+        void performIceAndMediaRecovery();
+      }, delayMs);
+    },
+    [clearReconnectTimers, peers.length, performIceAndMediaRecovery]
+  );
+
+  // Sync teacher's shared quality policy if updated remotely
+  useEffect(() => {
+    if (liveBroadcast.streamQualityPolicy) {
+      qualityPreferenceRef.current = liveBroadcast.streamQualityPolicy;
+      if (liveBroadcast.streamQualityPolicy !== 'auto') {
+        applyQualityTierToConnections(liveBroadcast.streamQualityPolicy);
+      }
+      setStreamHealth((prev) => ({
+        ...prev,
+        preference: liveBroadcast.streamQualityPolicy || 'auto',
+        activeTier:
+          liveBroadcast.streamQualityPolicy && liveBroadcast.streamQualityPolicy !== 'auto'
+            ? liveBroadcast.streamQualityPolicy
+            : prev.activeTier,
+      }));
+    }
+  }, [liveBroadcast.streamQualityPolicy, applyQualityTierToConnections]);
+
+  // Monitor browser offline/online events for instant drop diagnosis & immediate recovery
+  useEffect(() => {
+    const handleOffline = () => {
+      scheduleAutoReconnect('offline');
+    };
+    const handleOnline = () => {
+      reconnectAttemptRef.current = 0;
+      void performIceAndMediaRecovery();
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [performIceAndMediaRecovery, scheduleAutoReconnect]);
+
+  // Reflect WebSocket status into StreamHealthSnapshot
+  useEffect(() => {
+    if (wsStatus === 'offline') {
+      setStreamHealth((prev) => ({
+        ...prev,
+        status: 'dropped',
+        dropReasonCode: 'ws_disconnected',
+        dropReasonVi: diagnoseStreamIssue({ code: 'ws_disconnected' }),
+        lastUpdatedMs: Date.now(),
+      }));
+    } else if (wsStatus === 'reconnecting') {
+      setStreamHealth((prev) => ({
+        ...prev,
+        status: 'reconnecting',
+        dropReasonCode: 'ws_disconnected',
+        dropReasonVi: diagnoseStreamIssue({ code: 'ws_disconnected' }),
+        lastUpdatedMs: Date.now(),
+      }));
+    } else if (wsStatus === 'connected') {
+      setStreamHealth((prev) =>
+        prev.dropReasonCode === 'ws_disconnected'
+          ? {
+              ...prev,
+              status: prev.activeTier === 'audio_only' ? 'degraded' : 'healthy',
+              dropReasonCode: 'none',
+              dropReasonVi: diagnoseStreamIssue({ code: 'none' }),
+              reconnectAttempt: 0,
+              nextReconnectSec: 0,
+              lastUpdatedMs: Date.now(),
+            }
+          : prev
+      );
+    }
+  }, [wsStatus]);
+
+  // Fetch live server capacity & 25/30/40 scale-up scenarios (with instant client fallback)
+  useEffect(() => {
+    let active = true;
+    const fallback = buildRoomCapacitySnapshot({
+      roomId,
+      connectedPeers: Math.max(1, peers.length),
+      activeStudents: students.length,
+      activeTeachers: peers.filter((p) => p.role === 'teacher').length || 1,
+      activeParents: peers.filter((p) => p.role === 'parent').length,
+      currentTransportMode,
+      largeClassMode,
+      streamQualityPolicy: qualityPreferenceRef.current,
+      wsBackpressureDrops: 0,
+      cloudflareReadiness: {
+        stunFree: true,
+        turnReady: iceProviderLabel.includes('TURN'),
+        sfuReady: false,
+        streamLiveReady: Boolean(liveBroadcast.livestreamActive),
+        googleMeetReady: true,
+      },
+    });
+    setCapacitySnapshot((prev) => prev || fallback);
+
+    fetch(`/api/zpd/rooms/${encodeURIComponent(roomId)}/capacity`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { capacity?: RoomCapacitySnapshot } | RoomCapacitySnapshot | null) => {
+        const snap =
+          json && 'capacity' in json && json.capacity
+            ? json.capacity
+            : (json as RoomCapacitySnapshot | null);
+        if (active && snap && typeof snap.maxStudentsPerRoom === 'number') {
+          setCapacitySnapshot(snap);
+        }
+      })
+      .catch(() => {
+        if (active) setCapacitySnapshot(fallback);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    roomId,
+    peers.length,
+    students.length,
+    currentTransportMode,
+    largeClassMode,
+    iceProviderLabel,
+    liveBroadcast.livestreamActive,
+  ]);
+
+  // Real WebRTC getStats() 2-second telemetry & hysteresis-guarded ABR controller
+  useEffect(() => {
+    const intervalId = window.setInterval(async () => {
+      const activePcs = Array.from(peerConnectionsRef.current.values());
+      const now = Date.now();
+
+      if (activePcs.length === 0) {
+        const fallbackRtt = wsLatencyMs ?? (preflightRttMs && preflightRttMs > 0 ? preflightRttMs : null);
+        setStreamHealth((prev) => ({
+          ...prev,
+          rttMs: fallbackRtt,
+          bitrateKbps: 0,
+          fps: 0,
+          packetLossPct: 0,
+          jitterMs: 0,
+          lastUpdatedMs: now,
+        }));
+        return;
+      }
+
+      let rttSum = 0;
+      let rttCount = 0;
+      let jitterMaxMs = 0;
+      let packetsLostTotal = 0;
+      let packetsRecvTotal = 0;
+      let totalBytes = 0;
+      let fpsMax = 0;
+
+      for (const pc of activePcs) {
+        try {
+          const stats = await pc.getStats();
+          stats.forEach((report) => {
+            if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+              const rttSec = Number(report.currentRoundTripTime);
+              if (Number.isFinite(rttSec) && rttSec > 0) {
+                rttSum += rttSec * 1000;
+                rttCount += 1;
+              }
+            } else if (report.type === 'remote-inbound-rtp') {
+              const rttSec = Number(report.roundTripTime);
+              if (Number.isFinite(rttSec) && rttSec > 0) {
+                rttSum += rttSec * 1000;
+                rttCount += 1;
+              }
+              const jitterSec = Number(report.jitter);
+              if (Number.isFinite(jitterSec)) {
+                jitterMaxMs = Math.max(jitterMaxMs, jitterSec * 1000);
+              }
+              const lost = Number(report.packetsLost || 0);
+              if (lost > 0) packetsLostTotal += lost;
+            } else if (report.type === 'inbound-rtp') {
+              const lost = Number(report.packetsLost || 0);
+              const recv = Number(report.packetsReceived || 0);
+              if (lost > 0) packetsLostTotal += lost;
+              if (recv > 0) packetsRecvTotal += recv;
+              const bytes = Number(report.bytesReceived || 0);
+              if (bytes > 0) totalBytes += bytes;
+              const jitterSec = Number(report.jitter);
+              if (Number.isFinite(jitterSec)) {
+                jitterMaxMs = Math.max(jitterMaxMs, jitterSec * 1000);
+              }
+              const fps = Number(report.framesPerSecond || 0);
+              if (fps > 0) fpsMax = Math.max(fpsMax, Math.round(fps));
+            } else if (report.type === 'outbound-rtp') {
+              const bytes = Number(report.bytesSent || 0);
+              if (bytes > 0) totalBytes += bytes;
+              const fps = Number(report.framesPerSecond || 0);
+              if (fps > 0) fpsMax = Math.max(fpsMax, Math.round(fps));
+            }
+          });
+        } catch {
+          // Ignore transient stats read errors on closing PC
+        }
+      }
+
+      const avgRttMs =
+        rttCount > 0
+          ? Math.round(rttSum / rttCount)
+          : wsLatencyMs ?? (preflightRttMs && preflightRttMs > 0 ? preflightRttMs : null);
+      const totalPackets = packetsLostTotal + packetsRecvTotal;
+      const packetLossPct =
+        totalPackets > 0 ? Number(((packetsLostTotal / totalPackets) * 100).toFixed(1)) : 0;
+      const jitterMs = Math.round(jitterMaxMs);
+
+      const prevSample = prevStatsSampleRef.current;
+      let bitrateKbps = 0;
+      if (prevSample.ts > 0 && now > prevSample.ts && totalBytes >= prevSample.bytes) {
+        const dtSec = (now - prevSample.ts) / 1000;
+        bitrateKbps = Math.round(((totalBytes - prevSample.bytes) * 8) / (dtSec * 1000));
+      }
+      prevStatsSampleRef.current = { bytes: totalBytes, ts: now };
+
+      const decision = evaluateNextQualityTier({
+        currentTier: activeTierRef.current,
+        preference: qualityPreferenceRef.current,
+        rttMs: avgRttMs,
+        packetLossPct,
+        jitterMs,
+        consecutiveBad: abrBadTicksRef.current,
+        consecutiveGood: abrGoodTicksRef.current,
+        p2pPeerCount: activePcs.length,
+        transportMode: currentTransportMode,
+      });
+
+      abrBadTicksRef.current = decision.nextBad;
+      abrGoodTicksRef.current = decision.nextGood;
+
+      if (decision.nextTier !== activeTierRef.current) {
+        applyQualityTierToConnections(decision.nextTier);
+      }
+
+      const isP2pOverload =
+        currentTransportMode === 'p2p_cloudflare_stun' && activePcs.length > 8;
+      const nextReasonCode: StreamDropReasonCode = isP2pOverload
+        ? 'p2p_overload'
+        : decision.isDegraded
+          ? 'bandwidth_congested'
+          : 'none';
+
+      setStreamHealth((prev) => {
+        if (prev.status === 'reconnecting' || prev.status === 'dropped') {
+          return {
+            ...prev,
+            rttMs: avgRttMs,
+            packetLossPct,
+            jitterMs,
+            bitrateKbps,
+            fps: fpsMax,
+            lastUpdatedMs: now,
+          };
+        }
+        return {
+          ...prev,
+          status: decision.isDegraded || isP2pOverload ? 'degraded' : 'healthy',
+          activeTier: decision.nextTier,
+          preference: qualityPreferenceRef.current,
+          rttMs: avgRttMs,
+          packetLossPct,
+          jitterMs,
+          bitrateKbps,
+          fps: fpsMax,
+          dropReasonCode: nextReasonCode,
+          dropReasonVi: diagnoseStreamIssue({
+            code: nextReasonCode,
+            rttMs: avgRttMs,
+            packetLossPct,
+            peerCount: activePcs.length,
+          }),
+          lastUpdatedMs: now,
+        };
+      });
+    }, 2000);
+
+    return () => window.clearInterval(intervalId);
+  }, [applyQualityTierToConnections, currentTransportMode, preflightRttMs, wsLatencyMs]);
 
   const isParentObserver = roleView === 'parent';
   const isTeacher = roleView === 'teacher';
@@ -232,6 +733,7 @@ export function LiveMeetStage({
   }, [micGovernance.emergencySpeaker]);
 
   const stopAllTracks = useCallback(() => {
+    clearReconnectTimers();
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -246,7 +748,7 @@ export function LiveMeetStage({
     setMicOn(false);
     setScreenOn(false);
     onMediaStatusChange(false);
-  }, [onMediaStatusChange]);
+  }, [clearReconnectTimers, onMediaStatusChange]);
 
   // Automatically enforce Teacher Mic Governance on Student audio tracks
   useEffect(() => {
@@ -258,6 +760,17 @@ export function LiveMeetStage({
       );
     }
   }, [isStudent, studentCanSpeak, micOn]);
+
+  // Large-Class Mode (25-40 learners): automatically pause student camera when not speaking to save 70% bandwidth
+  useEffect(() => {
+    if (largeClassMode && isStudent && !studentCanSpeak && camOn) {
+      localStreamRef.current?.getVideoTracks().forEach((t) => t.stop());
+      setCamOn(false);
+      setMediaError(
+        'Lớp đang bật Chế độ Lớp Đông (25–40 HS): Camera học sinh tạm tắt khi không phát biểu để ưu tiên 100% độ mượt cho Video Thầy và 4 Bảng Toán.'
+      );
+    }
+  }, [largeClassMode, isStudent, studentCanSpeak, camOn]);
 
   // Automatically lock mic/cam off if user switches to Parent Silent Observer
   useEffect(() => {
@@ -309,8 +822,35 @@ export function LiveMeetStage({
         });
       };
 
+      pc.oniceconnectionstatechange = () => {
+        const state = pc?.iceConnectionState;
+        if (state === 'disconnected' || state === 'failed') {
+          const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+          scheduleAutoReconnect(isOnline ? 'ice_failed_nat' : 'offline');
+        } else if (state === 'connected' || state === 'completed') {
+          clearReconnectTimers();
+          reconnectAttemptRef.current = 0;
+          setStreamHealth((prev) =>
+            prev.status === 'reconnecting' || prev.status === 'dropped'
+              ? {
+                  ...prev,
+                  status: prev.activeTier === 'audio_only' ? 'degraded' : 'healthy',
+                  dropReasonCode: 'none',
+                  dropReasonVi: diagnoseStreamIssue({ code: 'none' }),
+                  reconnectAttempt: 0,
+                  nextReconnectSec: 0,
+                  lastUpdatedMs: Date.now(),
+                }
+              : prev
+          );
+        }
+      };
+
       pc.onconnectionstatechange = () => {
-        if (pc?.connectionState === 'failed' || pc?.connectionState === 'closed') {
+        if (pc?.connectionState === 'failed') {
+          const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+          scheduleAutoReconnect(isOnline ? 'ice_failed_nat' : 'offline');
+        } else if (pc?.connectionState === 'closed') {
           peerConnectionsRef.current.delete(targetPeerId);
           setRemoteStreams((prev) => prev.filter((r) => r.peerId !== targetPeerId));
         }
@@ -318,7 +858,7 @@ export function LiveMeetStage({
 
       return pc;
     },
-    [isParentObserver, onSendSignal]
+    [clearReconnectTimers, isParentObserver, onSendSignal, scheduleAutoReconnect]
   );
 
   useEffect(() => {
@@ -419,12 +959,34 @@ export function LiveMeetStage({
     }
 
     try {
+      const desiredProfile = STREAM_QUALITY_PROFILES[activeTierRef.current];
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: kind === 'video' ? { width: { ideal: 640 }, height: { ideal: 360 } } : camOn,
-        audio: kind === 'audio' ? true : micOn,
+        video:
+          kind === 'video'
+            ? {
+                width: { ideal: desiredProfile.idealWidth || 1280 },
+                height: { ideal: desiredProfile.idealHeight || 720 },
+                frameRate: { ideal: desiredProfile.maxFramerate || 30 },
+              }
+            : camOn,
+        audio:
+          kind === 'audio'
+            ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+            : micOn,
       });
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       localStreamRef.current = stream;
+      stream.getTracks().forEach((track) => {
+        track.onended = () => {
+          setStreamHealth((prev) => ({
+            ...prev,
+            status: 'dropped',
+            dropReasonCode: 'device_track_ended',
+            dropReasonVi: diagnoseStreamIssue({ code: 'device_track_ended' }),
+            lastUpdatedMs: Date.now(),
+          }));
+        };
+      });
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = stream;
       }
@@ -435,12 +997,86 @@ export function LiveMeetStage({
       onMediaStatusChange(true);
       if (isTeacher) onUpdateBroadcast({ cameraOn: hasVid, micOn: hasAud });
       await broadcastOfferToPeers(stream);
+      applyQualityTierToConnections(activeTierRef.current);
     } catch {
       setMediaError(
         'Không tìm thấy thiết bị Camera/Micro hoặc quyền trình duyệt đang bị chặn. Quyền điều phối âm thanh & Bảng Toán vẫn hoạt động đồng bộ.'
       );
     }
   }
+
+  const handleChangeQualityPreference = useCallback(
+    (pref: StreamQualityPreference) => {
+      qualityPreferenceRef.current = pref;
+      abrBadTicksRef.current = 0;
+      abrGoodTicksRef.current = 0;
+      const targetTier: StreamQualityTier = pref === 'auto' ? '720p' : pref;
+      applyQualityTierToConnections(targetTier);
+      setStreamHealth((prev) => ({
+        ...prev,
+        preference: pref,
+        activeTier: targetTier,
+        status: targetTier === 'audio_only' ? 'degraded' : 'healthy',
+        dropReasonCode: targetTier === 'audio_only' ? 'bandwidth_congested' : 'none',
+        dropReasonVi:
+          targetTier === 'audio_only'
+            ? 'Đang ở chế độ Chỉ Audio (32 kbps) + 100% Bảng CAD theo lựa chọn chủ động để tối ưu đường truyền yếu.'
+            : diagnoseStreamIssue({ code: 'none' }),
+        lastUpdatedMs: Date.now(),
+      }));
+      if (isTeacher) {
+        onUpdateBroadcast({ streamQualityPolicy: pref });
+      }
+    },
+    [applyQualityTierToConnections, isTeacher, onUpdateBroadcast]
+  );
+
+  const handleActivateCloudflareSfu = useCallback(async () => {
+    setSfuProbing(true);
+    setSfuNotice(null);
+    try {
+      const resp = await fetch('/api/cloudflare/sfu/session', { method: 'POST' });
+      const data = await resp.json();
+      if (resp.ok && data?.ok && data?.configured) {
+        onUpdateBroadcast({
+          transportMode: 'cloudflare_sfu',
+          largeClassMode: students.length >= 20 ? true : liveBroadcast.largeClassMode,
+        });
+        setSfuNotice({
+          tone: 'ok',
+          text: `Đã kích hoạt Cloudflare Calls SFU (Phiên ${String(data.sessionId || '').slice(0, 10)}...). Thầy chỉ cần upload 1 luồng duy nhất ~1.3–1.5 Mbps cho 25–40 học viên.`,
+        });
+      } else {
+        setSfuNotice({
+          tone: 'warn',
+          text:
+            data?.error ||
+            'Máy chủ chưa cấu hình CLOUDFLARE_CALLS_APP_ID / SECRET. Thầy có thể bấm "Mở Google Meet 0đ" ngay để dạy mượt 25–40–100 học viên miễn phí mà không gián đoạn lớp!',
+        });
+      }
+    } catch {
+      setSfuNotice({
+        tone: 'warn',
+        text: 'Không thể kết nối tới cổng Cloudflare Calls SFU lúc này. Hãy dùng ngay "Mở Google Meet 0đ" hoặc bật "Chế độ Lớp Đông" để đảm bảo lớp học mượt mà.',
+      });
+    } finally {
+      setSfuProbing(false);
+    }
+  }, [liveBroadcast.largeClassMode, onUpdateBroadcast, students.length]);
+
+  const handleSwitchToGoogleMeet = useCallback(() => {
+    if (isTeacher) {
+      onUpdateBroadcast({
+        transportMode: 'google_meet_addon',
+        largeClassMode: true,
+      });
+    }
+    setSfuNotice({
+      tone: 'ok',
+      text: 'Đã chuyển sang chế độ Nhúng 4 Bảng Web vào Google Meet 0đ (hỗ trợ 25–40–100 học viên mượt mà, Thầy upload chỉ ~1.2 Mbps).',
+    });
+    onOpenGoogleMeetAddon?.();
+  }, [isTeacher, onOpenGoogleMeetAddon, onUpdateBroadcast]);
 
   async function toggleScreenShare() {
     if (isParentObserver) return;
@@ -605,42 +1241,53 @@ export function LiveMeetStage({
         )}
       </div>
 
-      {/* CLOUDFLARE EDGE + GOOGLE MEET TRANSPORT & REAL-TIME LIVE-SHARE GOVERNANCE */}
-      <div className="px-4 py-2 bg-[#0A203C] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+      {/* REAL-TIME STREAM HEALTH, 4-TIER ABR, DROP DIAGNOSIS & 25-30-40 SCALE-UP BAR */}
+      <StreamResilienceAndScaleBar
+        isTeacher={isTeacher}
+        wsStatus={wsStatus}
+        health={streamHealth}
+        capacity={capacitySnapshot}
+        currentTransportMode={currentTransportMode}
+        largeClassMode={largeClassMode}
+        iceProviderLabel={iceProviderLabel}
+        checkingPreflight={checkingPreflight}
+        sfuProbing={sfuProbing}
+        sfuNotice={sfuNotice}
+        onDismissSfuNotice={() => setSfuNotice(null)}
+        onRunPreflight={() => void runPreflightCheck()}
+        onChangeQualityPreference={handleChangeQualityPreference}
+        onReconnectNow={() => {
+          reconnectAttemptRef.current = 0;
+          void performIceAndMediaRecovery();
+        }}
+        onActivateSfu={() => void handleActivateCloudflareSfu()}
+        onSwitchToGoogleMeet={handleSwitchToGoogleMeet}
+        onSwitchToP2p={() => {
+          onUpdateBroadcast({ transportMode: 'p2p_cloudflare_stun' });
+          setSfuNotice(null);
+        }}
+        onToggleLargeClassMode={(enabled) =>
+          onUpdateBroadcast({ largeClassMode: enabled })
+        }
+      />
+
+      {/* GOOGLE MEET 0Đ QUICK EMBED & MULTI-PLATFORM LIVESTREAM GOVERNANCE */}
+      <div className="px-4 py-1.5 bg-[#0C2647] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1 font-mono text-sky-200">
-            <Cloud className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
-            <span>{iceProviderLabel}</span>
-          </span>
-          {preflightRttMs !== null && (
-            <span
-              className={`font-mono font-bold tabular-nums ${
-                preflightRttMs > 0 && preflightRttMs < 120
-                  ? 'text-emerald-300'
-                  : 'text-amber-300'
-              }`}
-            >
-              {preflightRttMs > 0 ? `Ping ${preflightRttMs}ms · Ổn định` : 'Kiểm tra lại mạng'}
-            </span>
-          )}
-          <button
-            type="button"
-            disabled={checkingPreflight}
-            onClick={() => void runPreflightCheck()}
-            className="h-6 px-2 rounded bg-white/10 hover:bg-white/20 text-white/90 font-semibold inline-flex items-center gap-1 cursor-pointer"
-          >
-            <Wifi className="w-3 h-3" aria-hidden="true" />
-            <span>{checkingPreflight ? 'Đang đo...' : 'Đo mạng trước khi Live'}</span>
-          </button>
           {onOpenGoogleMeetAddon && (
             <button
               type="button"
-              onClick={onOpenGoogleMeetAddon}
-              className="h-6 px-2 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+              onClick={handleSwitchToGoogleMeet}
+              className="h-6 px-2.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               <MonitorPlay className="w-3 h-3" aria-hidden="true" />
-              <span>Nhúng 4 Bảng vào Google Meet (0đ)</span>
+              <span>Nhúng 4 Bảng vào Google Meet (0đ · 25–100 HS)</span>
             </button>
+          )}
+          {largeClassMode && (
+            <span className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-300/35 text-sky-200 font-semibold">
+              Chế độ Lớp Đông đang bật (Ưu tiên Video Thầy & 4 Bảng CAD)
+            </span>
           )}
         </div>
 
