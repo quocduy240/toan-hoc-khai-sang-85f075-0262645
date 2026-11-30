@@ -44,14 +44,18 @@ import {
   updateActiveLiveSession,
 } from './server/liveSuiteBridge.ts';
 import {
+  AI_PROMPT_SECURITY_GUARDRAIL,
   createOptionalAuthMiddleware,
   createSlidingRateLimiter,
   maskEmailAddress as maskPiiEmail,
   maskPhoneNumber,
   requireVerifiedAdmin,
   requireVerifiedStaff,
+  sanitizeLlmOutputText,
+  sanitizeSafeHttpUrl,
   securityMetrics,
   verifyFirebaseIdToken,
+  wrapUntrustedForLlm,
   writeJsonFileAtomic,
   type AuthenticatedRequest,
 } from './server/securityGuard.ts';
@@ -807,10 +811,15 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Verify optional Firebase ID Token on all /api/* routes (zero-IAM Google X.509 cert check)
-app.use('/api', createOptionalAuthMiddleware());
+// Verify optional Firebase ID Token on all /api/* routes (zero-IAM Google X.509 cert check + dynamic teacher roster)
+app.use(
+  '/api',
+  createOptionalAuthMiddleware(
+    () => new Set(academyState.teachers.map((t) => t.email.trim().toLowerCase()))
+  )
+);
 
-// Global sliding-window rate limiter protecting all Gemini AI endpoints against quota abuse
+// Global sliding-window rate limiter protecting ALL Gemini AI endpoints against quota abuse / wallet-draining
 const aiRouteRateLimiter = createSlidingRateLimiter({
   windowMs: 60_000,
   maxRequests: 25,
@@ -818,7 +827,7 @@ const aiRouteRateLimiter = createSlidingRateLimiter({
   errorMessageVi: 'Bạn đã gửi quá nhiều yêu cầu AI trong 1 phút',
 });
 app.use(
-  /^\/api\/(tutor|zpd\/(analyze-session|suggest-clusters|handwriting-to-latex)|exam-studio\/ai-generate-exam|recordings\/ai-(seo|moderate)|live-suite\/(clips\/generate|zalo-digest\/generate|exam\/grade)|handbook\/explain-term|calculator\/diagnose-keylog|explanations\/tier[13]|parent\/session-digest)/,
+  /^\/api\/(tutor|diagnostic|autopilot\/(article|seo|promo-report)|ops\/(triage-proposal|process-insights)|upgrade-proposals(\/batch-md|\/[^/]+\/regenerate-md)?|zpd\/(analyze-session|suggest-clusters|handwriting-to-latex)|exam-studio\/ai-generate-exam|recordings\/ai-(seo|moderate)|live-suite\/(clips\/generate|zalo-digest\/generate|exam\/grade)|handbook\/explain-term|calculator\/diagnose-keylog|explanations\/tier[13]|parent\/session-digest)/,
   aiRouteRateLimiter
 );
 
@@ -1143,12 +1152,13 @@ Formatting & ZPD rules:
         model: 'gemini-4-hydrogen',
         contents,
         config: {
-          systemInstruction,
+          systemInstruction: `${systemInstruction}\n\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+          maxOutputTokens: 1200,
         },
       })
     );
 
-    const reply = response.text?.trim();
+    const reply = sanitizeLlmOutputText(response.text?.trim() || '');
     if (!reply) {
       res.status(502).json({ error: 'Gia sư AI chưa thể tạo phản hồi. Vui lòng thử lại.' });
       return;
@@ -1185,14 +1195,16 @@ app.post('/api/diagnostic', async (req: Request, res: Response) => {
 
   const prompt =
     lang === 'vi'
-      ? `Thiết kế lộ trình khai sáng tư duy Toán học 4 tuần cho học sinh ${grade}.
-Mục tiêu: ${goal}.
-Chủ đề cần ưu tiên cải thiện: ${weakTopic}.
+      ? `Thiết kế lộ trình khai sáng tư duy Toán học 4 tuần dựa trên hồ sơ học sinh sau:
+${wrapUntrustedForLlm('grade', grade, 40)}
+${wrapUntrustedForLlm('goal', goal, 80)}
+${wrapUntrustedForLlm('weakTopic', weakTopic, 120)}
 Thời lượng tự học mỗi tuần: ${hoursPerWeek} giờ.
 Hãy chọn 1 gói học phù hợp nhất trong các mã: "foundation-number" (Lớp 4-5), "secondary-mastery" (Lớp 6-9), "highschool-calculus" (Lớp 10-12), "mentoring-1on1" (kèm 1-1/mất gốc nặng/ôn chuyên). Trả về JSON chính xác theo schema, bằng tiếng Việt súc tích.`
-      : `Design a 4-week mathematical thinking roadmap for a ${grade} student.
-Goal: ${goal}.
-Priority focus area: ${weakTopic}.
+      : `Design a 4-week mathematical thinking roadmap for the student profile below:
+${wrapUntrustedForLlm('grade', grade, 40)}
+${wrapUntrustedForLlm('goal', goal, 80)}
+${wrapUntrustedForLlm('weakTopic', weakTopic, 120)}
 Weekly self-study budget: ${hoursPerWeek} hours.
 Recommend one packageId from: "foundation-number", "secondary-mastery", "highschool-calculus", "mentoring-1on1". Return crisp English JSON matching the schema.`;
 
@@ -1202,6 +1214,8 @@ Recommend one packageId from: "foundation-number", "secondary-mastery", "highsch
         model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
+          systemInstruction: `Bạn là Cố vấn Học thuật AI của Toán Học Khai Sáng.\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+          maxOutputTokens: 1200,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1241,7 +1255,7 @@ Recommend one packageId from: "foundation-number", "secondary-mastery", "highsch
 });
 
 // 6. AI Auto-Pilot Task 1: Tự viết & đăng bài mới theo lịch ngành
-app.post('/api/autopilot/article', async (req: Request, res: Response) => {
+app.post('/api/autopilot/article', requireVerifiedAdmin, async (req: Request, res: Response) => {
   const ai = getAiClient();
   if (!ai) {
     res.status(503).json({
@@ -1256,8 +1270,9 @@ app.post('/api/autopilot/article', async (req: Request, res: Response) => {
   const audience = cleanText(body?.audience, 60) || 'Phụ huynh & học sinh lớp 6–9';
   const autoPublish = body?.autoPublish !== false;
 
-  const prompt = `Bạn là biên tập viên học thuật cao cấp của trung tâm giáo dục "Toán Học Khai Sáng" (${OFFICIAL_DOMAIN}, slogan: "${OFFICIAL_SLOGAN}", triết lý: Dạy học, dạy kỹ năng, khai sáng trí tuệ thông qua việc giải Toán).
-Hãy viết 1 bài viết chuyên sâu, súc tích, chuẩn học thuật (song ngữ Việt và Anh) về chủ đề: "${topic}", hướng tới đối tượng: ${audience}.
+  const prompt = `Hãy viết 1 bài viết chuyên sâu, súc tích, chuẩn học thuật (song ngữ Việt và Anh) dựa trên chủ đề và đối tượng dưới đây:
+${wrapUntrustedForLlm('topic', topic, 140)}
+${wrapUntrustedForLlm('audience', audience, 60)}
 Mỗi ngôn ngữ gồm đúng 3 đoạn văn chất lượng cao, có ví dụ toán học thực tế, không dùng từ sáo rỗng quảng cáo. Trả về JSON đúng schema.`;
 
   try {
@@ -1266,6 +1281,8 @@ Mỗi ngôn ngữ gồm đúng 3 đoạn văn chất lượng cao, có ví dụ 
         model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
+          systemInstruction: `Bạn là biên tập viên học thuật cao cấp của trung tâm giáo dục "Toán Học Khai Sáng" (${OFFICIAL_DOMAIN}, slogan: "${OFFICIAL_SLOGAN}").\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+          maxOutputTokens: 1800,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1334,7 +1351,7 @@ Mỗi ngôn ngữ gồm đúng 3 đoạn văn chất lượng cao, có ví dụ 
 });
 
 // 7. AI Auto-Pilot Task 2: Tự tối ưu hóa SEO On-page, Meta & Schema
-app.post('/api/autopilot/seo', async (req: Request, res: Response) => {
+app.post('/api/autopilot/seo', requireVerifiedAdmin, async (req: Request, res: Response) => {
   const ai = getAiClient();
   if (!ai) {
     res.status(503).json({
@@ -1351,7 +1368,7 @@ app.post('/api/autopilot/seo', async (req: Request, res: Response) => {
   const articleTitles = cmsState.articles.slice(0, 4).map((a) => a.titleVi).join('; ');
 
   const prompt = `Tối ưu hóa SEO On-page, Meta tags và cấu trúc Schema.org cho website giáo dục chính thức "Toán Học Khai Sáng" tại tên miền ${OFFICIAL_ORIGIN} (slogan: "${OFFICIAL_SLOGAN}").
-Từ khóa trọng tâm: "${focusKeyword}".
+${wrapUntrustedForLlm('focusKeyword', focusKeyword, 80)}
 Các khóa học hiện tại: ${courseTitles}.
 Bài viết gần đây: ${articleTitles}.
 Yêu cầu:
@@ -1368,6 +1385,8 @@ Trả về JSON chính xác theo schema.`;
         model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
+          systemInstruction: `Bạn là Chuyên gia SEO Học thuật cho Toán Học Khai Sáng.\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+          maxOutputTokens: 1000,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1412,7 +1431,7 @@ Trả về JSON chính xác theo schema.`;
 });
 
 // 8. AI Auto-Pilot Task 3: Tự cập nhật khuyến mãi & tóm tắt báo cáo khách
-app.post('/api/autopilot/promo-report', async (req: Request, res: Response) => {
+app.post('/api/autopilot/promo-report', requireVerifiedAdmin, async (req: Request, res: Response) => {
   const ai = getAiClient();
   if (!ai) {
     res.status(503).json({
@@ -1427,13 +1446,12 @@ app.post('/api/autopilot/promo-report', async (req: Request, res: Response) => {
   const applyPromoLive = body?.applyPromoLive === true;
   const summary = getAnonymizedLeadSummary();
 
-  const prompt = `Bạn là trợ lý điều hành tăng trưởng (AI Auto-Pilot) cho trung tâm "Toán Học Khai Sáng".
-Dữ liệu tổng hợp ẩn danh từ biểu mẫu đặt lịch hiện tại:
+  const prompt = `Dữ liệu tổng hợp ẩn danh từ biểu mẫu đặt lịch hiện tại:
 - Tổng số lượt đăng ký: ${summary.totalBookings}
 - Phân bổ theo khối lớp: ${summary.byGrade.map((g) => `${g.grade}: ${g.count}`).join(', ')}
 - Phân bổ theo chương trình: ${summary.byPackage.map((p) => `${p.title}: ${p.count}`).join(', ')}
 - Khung giờ phụ huynh chọn nhiều nhất: ${summary.peakSlot}
-Mục tiêu chiến dịch: "${campaignGoal}".
+${wrapUntrustedForLlm('campaignGoal', campaignGoal, 120)}
 Hãy đề xuất:
 1) Một thông điệp ưu đãi giáo dục tinh tế, không giật gân (song ngữ VI/EN) kèm hạn áp dụng hợp lý.
 2) Tóm tắt báo cáo khách hàng ngắn gọn (executiveSummary), nhận định nhu cầu nổi bật (topDemandInsight), và đúng 3 hành động ưu tiên (actionItems) cho đội ngũ tư vấn.
@@ -1445,6 +1463,8 @@ Trả về JSON đúng schema.`;
         model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
+          systemInstruction: `Bạn là trợ lý điều hành tăng trưởng (AI Auto-Pilot) cho trung tâm "Toán Học Khai Sáng".\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+          maxOutputTokens: 1100,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1707,7 +1727,7 @@ app.get('/api/integrations/google-form', (_req: Request, res: Response) => {
   res.json(buildGoogleFormPublicStatus());
 });
 
-app.put('/api/integrations/google-form', (req: Request, res: Response) => {
+app.put('/api/integrations/google-form', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   if (body.clear === true) {
     runtimeGoogleFormConfig = null;
@@ -1749,7 +1769,7 @@ app.put('/api/integrations/google-form', (req: Request, res: Response) => {
   res.json(buildGoogleFormPublicStatus());
 });
 
-app.post('/api/integrations/google-form/test', async (_req: Request, res: Response) => {
+app.post('/api/integrations/google-form/test', requireVerifiedAdmin, async (_req: Request, res: Response) => {
   const active = getActiveGoogleFormConfig();
   if (!active.actionUrl) {
     res.status(400).json({
@@ -2875,11 +2895,48 @@ function getRoomPeers(room: ZpdRoomRuntime): ClassroomPeer[] {
 
 let academyState: AcademySnapshot = createInitialAcademySnapshot();
 
-app.get('/api/academy', (_req: Request, res: Response) => {
-  res.json(academyState);
+app.get('/api/academy', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const isStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
+  if (isStaff) {
+    res.json(academyState);
+    return;
+  }
+  // Safe preview mode: mask personal email/phone/Zalo PII for unauthenticated visitors
+  res.json({
+    ...academyState,
+    previewPiiMasked: true,
+    teachers: academyState.teachers.map((t) => ({
+      ...t,
+      email: maskPiiEmail(t.email),
+      phoneMasked: maskPhoneNumber(t.phoneMasked),
+    })),
+    students: academyState.students.map((s) => ({
+      ...s,
+      studentEmail: maskPiiEmail(s.studentEmail),
+      phoneMasked: maskPhoneNumber(s.phoneMasked),
+    })),
+    parents: (academyState.parents || []).map((p) => ({
+      ...p,
+      email: maskPiiEmail(p.email),
+      phoneMasked: maskPhoneNumber(p.phoneMasked),
+      zaloContact: maskPhoneNumber(p.zaloContact),
+      linkedStudentEmails: (p.linkedStudentEmails || []).map((e) => maskPiiEmail(e)),
+    })),
+    groups: academyState.groups.map((g) => ({
+      ...g,
+      teacherEmail: maskPiiEmail(g.teacherEmail),
+      studentEmails: g.studentEmails.map((e) => maskPiiEmail(e)),
+    })),
+    schedules: academyState.schedules.map((sch) => ({
+      ...sch,
+      teacherEmail: maskPiiEmail(sch.teacherEmail),
+      participantEmails: sch.participantEmails.map((e) => maskPiiEmail(e)),
+    })),
+  });
 });
 
-app.put('/api/academy', (req: Request, res: Response) => {
+app.put('/api/academy', requireVerifiedAdmin, (req: Request, res: Response) => {
   const body = req.body as Partial<AcademySnapshot> | null;
   if (!body || typeof body !== 'object') {
     res.status(400).json({ error: 'Dữ liệu học vụ không hợp lệ.' });
@@ -2933,16 +2990,16 @@ async function send10MinScheduleReminderEmail(schedule: ClassScheduleItem): Prom
       body: JSON.stringify({
         from: fromEmail,
         to: recipients,
-        subject: `[Nhắc học 10 phút] ${schedule.title} — Toán Học Khai Sáng`,
+        subject: `[Nhắc học 10 phút] ${cleanText(schedule.title, 120)} — Toán Học Khai Sáng`,
         html: `<div style="font-family:sans-serif;color:#0F2D52;line-height:1.6">
           <h2 style="color:#0F2D52">Còn 10 phút nữa tới giờ vào lớp — Toán Học Khai Sáng</h2>
-          <p><strong>Buổi học:</strong> ${schedule.title}</p>
-          <p><strong>Nhóm học:</strong> ${schedule.groupName}</p>
-          <p><strong>Giáo viên phụ trách:</strong> ${schedule.teacherName}</p>
-          <p><strong>Thời gian bắt đầu:</strong> ${startStr}</p>
-          <p><strong>Mã phòng ZPD:</strong> <code>${schedule.roomId}</code></p>
+          <p><strong>Buổi học:</strong> ${escapeHtml(schedule.title)}</p>
+          <p><strong>Nhóm học:</strong> ${escapeHtml(schedule.groupName)}</p>
+          <p><strong>Giáo viên phụ trách:</strong> ${escapeHtml(schedule.teacherName)}</p>
+          <p><strong>Thời gian bắt đầu:</strong> ${escapeHtml(startStr)}</p>
+          <p><strong>Mã phòng ZPD:</strong> <code>${escapeHtml(schedule.roomId)}</code></p>
           <p><a href="${OFFICIAL_ORIGIN}/#zpd" style="display:inline-block;padding:10px 18px;background:#C8102E;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold">Vào Phòng Học Trực Tuyến Ngay</a></p>
-          <p style="font-size:12px;color:#64748B">Toán Học Khai Sáng (${OFFICIAL_DOMAIN}) — ${OFFICIAL_SLOGAN} · ${OFFICIAL_PHILOSOPHY}</p>
+          <p style="font-size:12px;color:#64748B">Toán Học Khai Sáng (${escapeHtml(OFFICIAL_DOMAIN)}) — ${escapeHtml(OFFICIAL_SLOGAN)} · ${escapeHtml(OFFICIAL_PHILOSOPHY)}</p>
         </div>`,
       }),
     });
@@ -2982,7 +3039,7 @@ async function runDueScheduleReminders(targetScheduleId?: string) {
   };
 }
 
-app.post('/api/academy/reminders/check', async (req: Request, res: Response) => {
+app.post('/api/academy/reminders/check', requireVerifiedStaff, async (req: Request, res: Response) => {
   const body = (req.body || {}) as { scheduleId?: string };
   const result = await runDueScheduleReminders(
     typeof body.scheduleId === 'string' ? cleanText(body.scheduleId, 64) : undefined
@@ -3410,7 +3467,7 @@ app.put('/api/library/resources/:id', (req: Request, res: Response) => {
   res.json({ item: updated });
 });
 
-app.delete('/api/library/resources/:id', (req: Request, res: Response) => {
+app.delete('/api/library/resources/:id', requireVerifiedStaff, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 128);
   const nowIso = new Date().toISOString();
   libraryState = {
@@ -3422,10 +3479,22 @@ app.delete('/api/library/resources/:id', (req: Request, res: Response) => {
 });
 
 app.post('/api/library/folders', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const isStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
   const body = (req.body || {}) as Partial<LibraryFolder>;
   const name = cleanText(body.name, 80);
   if (!name) {
     res.status(400).json({ error: 'Tên thư mục không được để trống.' });
+    return;
+  }
+  const requestedScope = ALLOWED_LIBRARY_SCOPES.has(String(body.scope))
+    ? (body.scope as LibraryFolder['scope'])
+    : 'personal';
+  if (requestedScope === 'center_shared' && !isStaff) {
+    res.status(403).json({
+      ok: false,
+      error: 'Chỉ Giáo viên hoặc Quản trị viên đã xác thực mới có thể tạo thư mục dùng chung của trung tâm.',
+    });
     return;
   }
   const nowIso = new Date().toISOString();
@@ -3442,11 +3511,9 @@ app.post('/api/library/folders', (req: Request, res: Response) => {
         ? body.color.trim()
         : '#0F2D52',
     iconName: cleanText(body.iconName, 32) || 'Folder',
-    scope: ALLOWED_LIBRARY_SCOPES.has(String(body.scope))
-      ? (body.scope as LibraryFolder['scope'])
-      : 'personal',
-    ownerUid: cleanText(body.ownerUid, 128) || 'demo-teacher-khoi',
-    ownerEmail: cleanText(body.ownerEmail, 160).toLowerCase() || 'thaykhoi.tks@gmail.com',
+    scope: requestedScope,
+    ownerUid: authUser?.uid || cleanText(body.ownerUid, 128) || 'demo-teacher-khoi',
+    ownerEmail: authUser?.email || cleanText(body.ownerEmail, 160).toLowerCase() || 'thaykhoi.tks@gmail.com',
     description: cleanText(body.description, 240),
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -3460,7 +3527,7 @@ app.post('/api/library/folders', (req: Request, res: Response) => {
   res.status(201).json({ folder });
 });
 
-app.delete('/api/library/folders/:id', (req: Request, res: Response) => {
+app.delete('/api/library/folders/:id', requireVerifiedStaff, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 128);
   const nowIso = new Date().toISOString();
   libraryState = {
@@ -3507,12 +3574,42 @@ function parseTimeLabelSec(label: string): number {
   return parts[0] || 0;
 }
 
-app.get('/api/recordings', (_req: Request, res: Response) => {
-  res.json(recordingsState);
+app.get('/api/recordings', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const isStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
+  if (isStaff) {
+    res.json(recordingsState);
+    return;
+  }
+  res.json({
+    ...recordingsState,
+    previewPiiMasked: true,
+    config: {
+      ...recordingsState.config,
+      delegatedReviewerEmail: maskPiiEmail(recordingsState.config.delegatedReviewerEmail),
+      reportRecipientEmails: recordingsState.config.reportRecipientEmails.map((e) => maskPiiEmail(e)),
+    },
+    recordings: recordingsState.recordings.map((r) => ({
+      ...r,
+      teacherEmail: maskPiiEmail(r.teacherEmail),
+      approvedByEmail: maskPiiEmail(r.approvedByEmail),
+      allowedEmails: r.allowedEmails.map((e) => maskPiiEmail(e)),
+    })),
+  });
 });
 
-app.get('/api/recordings/config', (_req: Request, res: Response) => {
-  res.json(recordingsState.config);
+app.get('/api/recordings/config', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const isStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
+  if (isStaff) {
+    res.json(recordingsState.config);
+    return;
+  }
+  res.json({
+    ...recordingsState.config,
+    delegatedReviewerEmail: maskPiiEmail(recordingsState.config.delegatedReviewerEmail),
+    reportRecipientEmails: recordingsState.config.reportRecipientEmails.map((e) => maskPiiEmail(e)),
+  });
 });
 
 app.put('/api/recordings/config', requireVerifiedAdmin, (req: Request, res: Response) => {
@@ -3573,7 +3670,7 @@ app.put('/api/recordings/config', requireVerifiedAdmin, (req: Request, res: Resp
   res.json(nextConfig);
 });
 
-app.post('/api/recordings', (req: Request, res: Response) => {
+app.post('/api/recordings', requireVerifiedStaff, (req: Request, res: Response) => {
   const body = (req.body || {}) as Partial<ClassRecordingItem>;
   const nowIso = new Date().toISOString();
   const title = cleanText(body.title, 220);
@@ -3603,9 +3700,9 @@ app.post('/api/recordings', (req: Request, res: Response) => {
     allowedEmails: Array.isArray(body.allowedEmails)
       ? body.allowedEmails.map((e) => cleanText(e, 160).toLowerCase()).filter(Boolean).slice(0, 40)
       : ['toankhaisang@gmail.com', 'duyvothucduong@gmail.com'],
-    videoUrl: cleanText(body.videoUrl, 500),
+    videoUrl: sanitizeSafeHttpUrl(body.videoUrl, 500),
     localFileName: cleanText(body.localFileName, 180) || `${id}.mp4`,
-    youtubeUrl: cleanText(body.youtubeUrl, 500),
+    youtubeUrl: sanitizeSafeHttpUrl(body.youtubeUrl, 500),
     youtubeTitle: cleanText(body.youtubeTitle, 140) || title.slice(0, 100),
     youtubeDescription: cleanText(body.youtubeDescription, 5000),
     youtubeTags: Array.isArray(body.youtubeTags)
@@ -3652,7 +3749,7 @@ app.post('/api/recordings', (req: Request, res: Response) => {
   res.status(201).json(item);
 });
 
-app.put('/api/recordings/:id', (req: Request, res: Response) => {
+app.put('/api/recordings/:id', requireVerifiedStaff, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 120);
   const existing = recordingsState.recordings.find((r) => r.id === id);
   if (!existing) {
@@ -3674,8 +3771,8 @@ app.put('/api/recordings/:id', (req: Request, res: Response) => {
         ? cleanText(body.youtubeDescription, 5000)
         : existing.youtubeDescription,
     youtubeUrl:
-      body.youtubeUrl !== undefined ? cleanText(body.youtubeUrl, 500) : existing.youtubeUrl,
-    videoUrl: body.videoUrl !== undefined ? cleanText(body.videoUrl, 500) : existing.videoUrl,
+      body.youtubeUrl !== undefined ? sanitizeSafeHttpUrl(body.youtubeUrl, 500) : existing.youtubeUrl,
+    videoUrl: body.videoUrl !== undefined ? sanitizeSafeHttpUrl(body.videoUrl, 500) : existing.videoUrl,
     updatedAt: nowIso,
   };
 
@@ -3687,7 +3784,7 @@ app.put('/api/recordings/:id', (req: Request, res: Response) => {
   res.json(updated);
 });
 
-app.delete('/api/recordings/:id', (req: Request, res: Response) => {
+app.delete('/api/recordings/:id', requireVerifiedAdmin, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 120);
   recordingsState = {
     ...recordingsState,
@@ -3980,7 +4077,7 @@ ${JSON.stringify(
   }
 });
 
-app.post('/api/recordings/:id/notify-email', async (req: Request, res: Response) => {
+app.post('/api/recordings/:id/notify-email', requireVerifiedStaff, async (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 120);
   const recording = recordingsState.recordings.find((r) => r.id === id);
   if (!recording) {
@@ -4013,6 +4110,7 @@ app.post('/api/recordings/:id/notify-email', async (req: Request, res: Response)
     notice = `Đã ghi nhận báo cáo duyệt video tới ${recipients.join(', ')}. Cấu hình RESEND_API_KEY (xem link trong .env.example) để gửi email thật ra hộp thư.`;
   } else {
     try {
+      const safeYtUrl = sanitizeSafeHttpUrl(recording.youtubeUrl, 400);
       const resp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -4022,16 +4120,16 @@ app.post('/api/recordings/:id/notify-email', async (req: Request, res: Response)
         body: JSON.stringify({
           from: fromEmail,
           to: recipients,
-          subject: `[Báo cáo Video YouTube] ${recording.youtubeTitle || recording.title}`,
+          subject: `[Báo cáo Video YouTube] ${cleanText(recording.youtubeTitle || recording.title, 120)}`,
           html: `<div style="font-family:sans-serif;color:#0F2D52;line-height:1.6">
             <h2 style="color:#0F2D52">Báo cáo Video Buổi Học Mới — Toán Học Khai Sáng</h2>
-            <p><strong>Buổi học:</strong> ${recording.title}</p>
-            <p><strong>Lớp / Khối:</strong> ${recording.classGroupName} (${recording.grade})</p>
-            <p><strong>Giáo viên:</strong> ${recording.teacherName}</p>
-            <p><strong>Trạng thái duyệt:</strong> ${recording.publishStatus}</p>
-            <p><strong>Điểm AI Kiểm duyệt:</strong> ${recording.aiModeration ? `${recording.aiModeration.score}/100` : 'Chưa chấm'}</p>
-            <p><strong>Kênh YouTube:</strong> ${recordingsState.config.channelName}</p>
-            ${recording.youtubeUrl ? `<p><strong>Link YouTube:</strong> <a href="${recording.youtubeUrl}">${recording.youtubeUrl}</a></p>` : ''}
+            <p><strong>Buổi học:</strong> ${escapeHtml(recording.title)}</p>
+            <p><strong>Lớp / Khối:</strong> ${escapeHtml(recording.classGroupName)} (${escapeHtml(recording.grade)})</p>
+            <p><strong>Giáo viên:</strong> ${escapeHtml(recording.teacherName)}</p>
+            <p><strong>Trạng thái duyệt:</strong> ${escapeHtml(recording.publishStatus)}</p>
+            <p><strong>Điểm AI Kiểm duyệt:</strong> ${recording.aiModeration ? `${Number(recording.aiModeration.score)}/100` : 'Chưa chấm'}</p>
+            <p><strong>Kênh YouTube:</strong> ${escapeHtml(recordingsState.config.channelName)}</p>
+            ${safeYtUrl ? `<p><strong>Link YouTube:</strong> <a href="${escapeHtml(safeYtUrl)}">${escapeHtml(safeYtUrl)}</a></p>` : ''}
             <p><a href="${OFFICIAL_ORIGIN}/#recordings" style="display:inline-block;padding:10px 18px;background:#0F2D52;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold">Mở Kho Video & Duyệt Phát Hành</a></p>
           </div>`,
         }),
@@ -5254,11 +5352,11 @@ app.post('/api/handbook/explain-term', async (req: Request, res: Response) => {
 
   try {
     const prompt = [
-      `Bạn là cố vấn sư phạm & chuyên gia vận hành hệ thống của Toán Học Khai Sáng (toankhaisang.app).`,
-      `Ngữ cảnh đang đọc: [${surface === 'backend' ? 'Cẩm nang Backend phân cấp' : 'Cẩm nang Frontend trực quan'}] — Chương: "${chapterTitle}".`,
-      `Vai trò người hỏi: ${userRole}.`,
-      `Cụm từ người dùng vừa tô chọn để hỏi rõ hơn: "${phrase}".`,
-      extraQuestion ? `Câu hỏi cụ thể kèm theo: "${extraQuestion}".` : '',
+      `Ngữ cảnh đang đọc: [${surface === 'backend' ? 'Cẩm nang Backend phân cấp' : 'Cẩm nang Frontend trực quan'}]`,
+      wrapUntrustedForLlm('chapterTitle', chapterTitle, 180),
+      wrapUntrustedForLlm('userRole', userRole, 40),
+      wrapUntrustedForLlm('phrase', phrase, 240),
+      extraQuestion ? wrapUntrustedForLlm('extraQuestion', extraQuestion, 400) : '',
       `Hãy giải thích cụm từ này theo tư duy Vùng Phát Triển Gần (ZPD) gồm đúng 3 nấc bằng tiếng Việt tự nhiên, ấm áp, trực quan và liên hệ đa chiều với các phân hệ thực tế của Toán Học Khai Sáng.`,
     ]
       .filter(Boolean)
@@ -5268,8 +5366,8 @@ app.post('/api/handbook/explain-term', async (req: Request, res: Response) => {
       model: 'gemini-4-hydrogen',
       contents: prompt,
       config: {
-        systemInstruction:
-          'Luôn trả lời bằng tiếng Việt trong sáng, chính xác sư phạm, ngắn gọn vừa đủ (mỗi nấc 2-4 câu sắc nét), gắn chặt ngữ cảnh nền tảng Toán Học Khai Sáng.',
+        systemInstruction: `Bạn là cố vấn sư phạm & chuyên gia vận hành hệ thống của Toán Học Khai Sáng (toankhaisang.app). Luôn trả lời bằng tiếng Việt trong sáng, chính xác sư phạm, ngắn gọn vừa đủ (mỗi nấc 2-4 câu sắc nét), gắn chặt ngữ cảnh nền tảng Toán Học Khai Sáng.\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+        maxOutputTokens: 1000,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -6815,7 +6913,7 @@ app.get('/api/principal/observations', (req: Request, res: Response) => {
   res.json({ observations: filtered.slice(0, 50) });
 });
 
-app.post('/api/principal/observations', (req: Request, res: Response) => {
+app.post('/api/principal/observations', requireVerifiedStaff, (req: Request, res: Response) => {
   const body = (req.body || {}) as Partial<PrincipalObservationRecord>;
   const roomId = sanitizeRoomId(body.roomId || 'tks-zpd-room-1');
   const clampScore = (v: unknown) => {
@@ -7631,7 +7729,7 @@ ${qaBlock}`,
   res.status(201).json({ ok: true, submission });
 });
 
-app.put('/api/exam-studio/submissions/:id/approve', (req: Request, res: Response) => {
+app.put('/api/exam-studio/submissions/:id/approve', requireVerifiedStaff, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 80);
   const idx = onlineSubmissionsStore.findIndex((s) => s.id === id);
   if (idx < 0) {
@@ -7658,7 +7756,10 @@ app.put('/api/exam-studio/submissions/:id/approve', (req: Request, res: Response
       Array.isArray(body.remedialPlan) && body.remedialPlan.length > 0
         ? body.remedialPlan.map((r) => cleanText(r, 240)).filter(Boolean)
         : sub.remedialPlan,
-    approvedBy: cleanText(body.approvedBy, 100) || 'Giáo viên TKS',
+    approvedBy:
+      (req as AuthenticatedRequest).authUser?.name ||
+      cleanText(body.approvedBy, 100) ||
+      'Giáo viên TKS',
     approvedAt: new Date().toISOString(),
   };
 
@@ -7668,7 +7769,8 @@ app.put('/api/exam-studio/submissions/:id/approve', (req: Request, res: Response
 });
 
 // --- 23E. Calculator POS Store, Role/Merit Discounts & Affiliate Program ---
-app.get('/api/commerce/store', (_req: Request, res: Response) => {
+app.get('/api/commerce/store', (req: Request, res: Response) => {
+  const isVerifiedAdmin = Boolean((req as AuthenticatedRequest).authUser?.isAdmin);
   const pendingOrdersCount = calcOrdersStore.filter((o) => o.status === 'pending_confirm').length;
   const totalRevenueVnd = calcOrdersStore
     .filter((o) => o.status !== 'cancelled')
@@ -7677,11 +7779,28 @@ app.get('/api/commerce/store', (_req: Request, res: Response) => {
     .filter((o) => o.status !== 'cancelled')
     .reduce((acc, o) => acc + o.estimatedGrossProfitVnd, 0);
 
+  const safeOrders = isVerifiedAdmin
+    ? calcOrdersStore
+    : calcOrdersStore.map((o) => ({
+        ...o,
+        buyerPhone: maskPhoneNumber(o.buyerPhone),
+        buyerEmail: maskPiiEmail(o.buyerEmail),
+        shippingAddress: o.shippingMethod === 'center_pickup' ? o.shippingAddress : 'Đã ẩn địa chỉ (Chế độ xem thử)',
+      }));
+
+  const safeAffiliates = isVerifiedAdmin
+    ? calcAffiliatesStore
+    : calcAffiliatesStore.map((a) => ({
+        ...a,
+        ownerEmail: maskPiiEmail(a.ownerEmail),
+      }));
+
   res.json({
     skus: calcSkusStore,
     vouchers: calcVouchersStore,
-    affiliates: calcAffiliatesStore,
-    orders: calcOrdersStore,
+    affiliates: safeAffiliates,
+    orders: safeOrders,
+    previewPiiMasked: !isVerifiedAdmin,
     summary: {
       pendingOrdersCount,
       totalOrdersCount: calcOrdersStore.length,
@@ -7725,15 +7844,26 @@ app.post('/api/commerce/orders', (req: Request, res: Response) => {
     return;
   }
 
-  // Strictly recalculate pricing & stock on server (NEVER trust client amounts)
+  // Strictly aggregate quantities & recalculate pricing + stock on server (NEVER trust client amounts)
   const rawItems = Array.isArray(body.items) ? body.items.slice(0, 10) : [];
+  const aggregatedQtyBySku = new Map<string, number>();
+  for (const row of rawItems) {
+    const skuId = cleanText(row?.skuId, 60);
+    const qty = Math.max(1, Math.min(50, Math.round(Number(row?.quantity) || 0)));
+    if (!skuId) continue;
+    aggregatedQtyBySku.set(skuId, Math.min(50, (aggregatedQtyBySku.get(skuId) || 0) + qty));
+  }
+
   const resolvedItems: CalculatorOrderItem[] = [];
   let totalQty = 0;
 
-  for (const row of rawItems) {
-    const sku = calcSkusStore.find((s) => s.id === row.skuId);
-    const qty = Math.max(1, Math.min(50, Math.round(Number(row.quantity) || 0)));
+  for (const [skuId, qty] of aggregatedQtyBySku.entries()) {
+    const sku = calcSkusStore.find((s) => s.id === skuId);
     if (!sku || !sku.inStock) continue;
+    if (sku.stockQty < qty) {
+      res.status(400).json({ error: `Dòng máy "${sku.name}" chỉ còn ${sku.stockQty} máy trong kho.` });
+      return;
+    }
     resolvedItems.push({
       skuId: sku.id,
       skuName: sku.name,
@@ -7828,7 +7958,7 @@ app.post('/api/commerce/orders', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, order });
 });
 
-app.patch('/api/commerce/orders/:id', (req: Request, res: Response) => {
+app.patch('/api/commerce/orders/:id', requireVerifiedAdmin, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 80);
   const idx = calcOrdersStore.findIndex((o) => o.id === id);
   if (idx < 0) {
@@ -7876,12 +8006,14 @@ app.patch('/api/commerce/orders/:id', (req: Request, res: Response) => {
 });
 
 app.post('/api/commerce/affiliates/register', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const isVerifiedStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
   const body = (req.body || {}) as {
     ownerName?: string;
     ownerEmail?: string;
     ownerRole?: 'teacher' | 'student';
   };
-  const email = cleanText(body.ownerEmail, 120).toLowerCase();
+  const email = (authUser?.email || cleanText(body.ownerEmail, 120)).toLowerCase();
   const name = cleanText(body.ownerName, 100);
   if (!email || !name) {
     res.status(400).json({ error: 'Vui lòng cung cấp Họ tên và Email để tạo mã Affiliate.' });
@@ -7889,10 +8021,15 @@ app.post('/api/commerce/affiliates/register', (req: Request, res: Response) => {
   }
   const existing = calcAffiliatesStore.find((a) => a.ownerEmail === email);
   if (existing) {
-    res.json({ ok: true, affiliate: existing });
+    const canSeeFull = Boolean(authUser && (authUser.isAdmin || authUser.email === existing.ownerEmail));
+    res.json({
+      ok: true,
+      affiliate: canSeeFull ? existing : { ...existing, ownerEmail: maskPiiEmail(existing.ownerEmail) },
+    });
     return;
   }
-  const role: 'teacher' | 'student' = body.ownerRole === 'teacher' ? 'teacher' : 'student';
+  // Only verified staff can claim the 8% teacher commission rate
+  const role: 'teacher' | 'student' = body.ownerRole === 'teacher' && isVerifiedStaff ? 'teacher' : 'student';
   const slug = email
     .split('@')[0]
     .replace(/[^a-zA-Z0-9]/g, '')
@@ -7917,7 +8054,7 @@ app.post('/api/commerce/affiliates/register', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, affiliate: created });
 });
 
-app.put('/api/commerce/skus/:id', (req: Request, res: Response) => {
+app.put('/api/commerce/skus/:id', requireVerifiedAdmin, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 60);
   const idx = calcSkusStore.findIndex((s) => s.id === id);
   if (idx < 0) {
@@ -8239,7 +8376,7 @@ app.post('/api/erp/seed-reset', requireVerifiedAdmin, (_req: Request, res: Respo
   });
 });
 
-app.get('/api/erp/tax-report', (req: Request, res: Response) => {
+app.get('/api/erp/tax-report', requireVerifiedAdmin, (req: Request, res: Response) => {
   const regimeParam = String(req.query.regime || erpStateStore.taxConfig.defaultRegime);
   const regime: ErpTaxRegime =
     regimeParam === 'household_tt40' ? 'household_tt40' : 'enterprise_vat_cit';
@@ -8254,6 +8391,7 @@ app.get('/api/erp/tax-report', (req: Request, res: Response) => {
 });
 
 app.post('/api/erp/pos/orders', (req: Request, res: Response) => {
+  const isVerifiedAdmin = Boolean((req as AuthenticatedRequest).authUser?.isAdmin);
   const body = (req.body || {}) as {
     channel?: ErpPosOrder['channel'];
     buyerName?: string;
@@ -8279,15 +8417,23 @@ app.post('/api/erp/pos/orders', (req: Request, res: Response) => {
     return;
   }
 
+  // Aggregate duplicate productId lines so repeated items cannot bypass stock validation
   const rawItems = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
+  const aggregatedQtyByProduct = new Map<string, number>();
+  for (const row of rawItems) {
+    const productId = cleanText(row?.productId, 80);
+    const qty = Math.max(1, Math.min(50, Math.round(Number(row?.quantity) || 0)));
+    if (!productId) continue;
+    aggregatedQtyByProduct.set(productId, Math.min(50, (aggregatedQtyByProduct.get(productId) || 0) + qty));
+  }
+
   const resolvedLines: ErpOrderLineItem[] = [];
   let totalPhysicalQty = 0;
   let hasCourse = false;
   let hasPhysical = false;
 
-  for (const row of rawItems) {
-    const prod = erpStateStore.catalog.find((p) => p.id === row.productId && p.active);
-    const qty = Math.max(1, Math.min(50, Math.round(Number(row.quantity) || 0)));
+  for (const [productId, qty] of aggregatedQtyByProduct.entries()) {
+    const prod = erpStateStore.catalog.find((p) => p.id === productId && p.active);
     if (!prod) continue;
     if (!prod.isDigital && prod.stockQty < qty) {
       res.status(400).json({
@@ -8353,12 +8499,15 @@ app.post('/api/erp/pos/orders', (req: Request, res: Response) => {
   );
 
   const netBeforeShip = Math.max(0, subtotalVnd - discountVnd);
+  // Only verified Admins can record direct pos_counter cash orders; public callers default to online_store
   const channel: ErpPosOrder['channel'] =
     body.channel === 'online_store' ||
     body.channel === 'zalo_consult' ||
     body.channel === 'affiliate_link'
       ? body.channel
-      : 'pos_counter';
+      : isVerifiedAdmin
+      ? 'pos_counter'
+      : 'online_store';
 
   // Free shipping for POS counter, digital-only, >= 2 physical items, or >= 1.2M VND
   const shippingFeeVnd =
@@ -8383,9 +8532,11 @@ app.post('/api/erp/pos/orders', (req: Request, res: Response) => {
       ? body.installmentPlan
       : 'full';
 
+  // CRITICAL: Only verified Admins can mark an order immediately paid / enrolled without payment verification
   const isImmediatePaid =
-    Boolean(body.markPaidImmediately) ||
-    (channel === 'pos_counter' && paymentMethod === 'cash_cod');
+    isVerifiedAdmin &&
+    (Boolean(body.markPaidImmediately) ||
+      (channel === 'pos_counter' && paymentMethod === 'cash_cod'));
 
   let paidAmountVnd = 0;
   let paymentStatus: ErpPaymentStatus = 'pending_verify';
@@ -8829,6 +8980,8 @@ app.patch('/api/erp/campaigns/:id', requireVerifiedAdmin, (req: Request, res: Re
 });
 
 app.post('/api/erp/affiliates/register', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const isVerifiedStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
   const body = (req.body || {}) as {
     ownerName?: string;
     ownerEmail?: string;
@@ -8836,18 +8989,33 @@ app.post('/api/erp/affiliates/register', (req: Request, res: Response) => {
     ownerRole?: 'teacher' | 'parent' | 'student';
   };
   const ownerName = cleanText(body.ownerName, 100);
-  const ownerEmail = cleanText(body.ownerEmail, 120).toLowerCase();
+  const ownerEmail = (authUser?.email || cleanText(body.ownerEmail, 120)).toLowerCase();
   if (!ownerName || !ownerEmail) {
     res.status(400).json({ error: 'Vui lòng nhập Họ tên và Email đối tác Affiliate.' });
     return;
   }
   const existing = erpStateStore.affiliates.find((a) => a.ownerEmail === ownerEmail);
   if (existing) {
-    res.json({ ok: true, affiliate: existing });
+    const canSeeFull = Boolean(authUser && (authUser.isAdmin || authUser.email === existing.ownerEmail));
+    res.json({
+      ok: true,
+      affiliate: canSeeFull
+        ? existing
+        : {
+            ...existing,
+            ownerEmail: maskPiiEmail(existing.ownerEmail),
+            ownerPhone: maskPhoneNumber(existing.ownerPhone),
+          },
+    });
     return;
   }
+  // Only verified staff can claim the 8% teacher commission rate
   const role: ErpAffiliatePartner['ownerRole'] =
-    body.ownerRole === 'teacher' || body.ownerRole === 'parent' ? body.ownerRole : 'student';
+    body.ownerRole === 'teacher' && isVerifiedStaff
+      ? 'teacher'
+      : body.ownerRole === 'parent'
+      ? 'parent'
+      : 'student';
   const slug = ownerEmail.split('@')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 8);
   const created: ErpAffiliatePartner = {
     code: `AFF-${slug || crypto.randomBytes(2).toString('hex').toUpperCase()}`,
@@ -8908,7 +9076,7 @@ app.patch('/api/erp/affiliates/:code/payout', requireVerifiedAdmin, (req: Reques
   res.json({ ok: true, affiliate: aff, paidAmountVnd: unpaid });
 });
 
-app.post('/api/erp/teacher-work/plans', (req: Request, res: Response) => {
+app.post('/api/erp/teacher-work/plans', requireVerifiedStaff, (req: Request, res: Response) => {
   const body = (req.body || {}) as Partial<TeacherLessonPlanItem>;
   const title = cleanText(body.title, 180);
   if (!title) {
@@ -8933,7 +9101,7 @@ app.post('/api/erp/teacher-work/plans', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, plan: created });
 });
 
-app.post('/api/erp/teacher-work/logs', (req: Request, res: Response) => {
+app.post('/api/erp/teacher-work/logs', requireVerifiedStaff, (req: Request, res: Response) => {
   const body = (req.body || {}) as Partial<TeacherDailyWorkLog>;
   const title = cleanText(body.title, 180);
   if (!title) {
@@ -8972,7 +9140,7 @@ app.post('/api/erp/teacher-work/logs', (req: Request, res: Response) => {
   res.status(201).json({ ok: true, log: created });
 });
 
-app.patch('/api/erp/teacher-work/logs/:id', (req: Request, res: Response) => {
+app.patch('/api/erp/teacher-work/logs/:id', requireVerifiedStaff, (req: Request, res: Response) => {
   const id = cleanText(req.params.id, 60);
   const idx = erpStateStore.teacherWorkLogs.findIndex((l) => l.id === id);
   if (idx < 0) {
@@ -8990,7 +9158,7 @@ app.patch('/api/erp/teacher-work/logs/:id', (req: Request, res: Response) => {
   res.json({ ok: true, log: erpStateStore.teacherWorkLogs[idx] });
 });
 
-app.patch('/api/erp/notifications/read', (req: Request, res: Response) => {
+app.patch('/api/erp/notifications/read', requireVerifiedStaff, (req: Request, res: Response) => {
   const body = (req.body || {}) as { id?: string; markAll?: boolean };
   if (body.markAll) {
     erpStateStore.notifications = erpStateStore.notifications.map((n) => ({ ...n, read: true }));
@@ -10493,6 +10661,8 @@ app.get('/api/live-suite/watch/chat', (_req: Request, res: Response) => {
 });
 
 app.post('/api/live-suite/watch/chat', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const isStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const text = cleanText(String(body.text || ''), 400);
   if (!text) {
@@ -10500,10 +10670,9 @@ app.post('/api/live-suite/watch/chat', (req: Request, res: Response) => {
     return;
   }
   const authorRole =
-    body.authorRole === 'teacher' ||
-    body.authorRole === 'student' ||
-    body.authorRole === 'parent' ||
-    body.authorRole === 'guest'
+    body.authorRole === 'teacher' && isStaff
+      ? 'teacher'
+      : body.authorRole === 'student' || body.authorRole === 'parent' || body.authorRole === 'guest'
       ? body.authorRole
       : 'parent';
   const msg = addPublicLiveChatMessage({
@@ -10536,7 +10705,7 @@ app.post('/api/live-suite/watch/leads', (req: Request, res: Response) => {
   res.json({ ok: true, lead });
 });
 
-app.post('/api/live-suite/clips/generate', async (req: Request, res: Response) => {
+app.post('/api/live-suite/clips/generate', requireVerifiedStaff, async (req: Request, res: Response) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const clips = await generateAiShortClips({
     recordingId: cleanText(String(body.recordingId || `rec-${Date.now()}`), 64),
@@ -10548,7 +10717,7 @@ app.post('/api/live-suite/clips/generate', async (req: Request, res: Response) =
   res.json({ ok: true, clips });
 });
 
-app.post('/api/live-suite/zalo-digest/generate', async (req: Request, res: Response) => {
+app.post('/api/live-suite/zalo-digest/generate', requireVerifiedStaff, async (req: Request, res: Response) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const result = await generateAndQueueZaloParentDigest({
     recordingId: cleanText(String(body.recordingId || `rec-${Date.now()}`), 64),
@@ -10585,7 +10754,7 @@ app.post('/api/live-suite/exam/grade', async (req: Request, res: Response) => {
   res.json({ ok: true, submission: record });
 });
 
-app.post('/api/live-suite/exam/approve', (req: Request, res: Response) => {
+app.post('/api/live-suite/exam/approve', requireVerifiedStaff, (req: Request, res: Response) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const submissionId = cleanText(String(body.submissionId || ''), 64);
   if (!submissionId) {
@@ -10752,7 +10921,8 @@ async function startServer() {
         case 'presence:identify': {
           const p = msg.payload as typeof msg.payload & { idToken?: string };
           if (typeof p.idToken === 'string' && p.idToken.length > 20) {
-            const verified = await verifyFirebaseIdToken(p.idToken);
+            const teacherEmails = new Set(academyState.teachers.map((t) => t.email.trim().toLowerCase()));
+            const verified = await verifyFirebaseIdToken(p.idToken, teacherEmails);
             if (verified && verified.emailVerified) {
               conn.verifiedEmail = verified.email;
               if (verified.isAdmin || verified.isTeacher) {
@@ -10883,6 +11053,10 @@ async function startServer() {
         }
 
         case 'classroom:patch': {
+          if (conn.peer.role !== 'teacher') {
+            securityMetrics.wsRoleSpoofBlocks += 1;
+            return;
+          }
           const patch = msg.payload;
           if (!patch || typeof patch !== 'object') return;
           const safePatch: Partial<SharedClassroomState> = {};

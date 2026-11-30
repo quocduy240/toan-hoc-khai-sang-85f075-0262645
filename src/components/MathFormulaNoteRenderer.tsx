@@ -37,16 +37,28 @@ export const MATH_FORMULA_SNIPPETS: MathSnippetItem[] = [
   { label: '∞', insert: '+\\infty', title: 'Vô cực' },
 ];
 
+function escapeHtmlFallback(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function renderSafeKatex(tex: string, displayMode = false): string {
+  const boundedTex = String(tex || '').slice(0, 1500);
   try {
-    return katex.renderToString(tex, {
+    return katex.renderToString(boundedTex, {
       displayMode,
       throwOnError: false,
       strict: false,
       trust: false,
+      maxExpand: 500,
+      maxSize: 50,
     });
   } catch {
-    return tex;
+    return escapeHtmlFallback(boundedTex);
   }
 }
 

@@ -69,16 +69,23 @@ function formatClock(sec: number): string {
 }
 
 function renderLatexSafe(latex: string): string {
+  const bounded = String(latex || '').slice(0, 1500);
   try {
-    return katex.renderToString(latex, {
+    return katex.renderToString(bounded, {
       throwOnError: false,
       displayMode: false,
       trust: false,
       strict: 'ignore',
       maxExpand: 500,
+      maxSize: 50,
     });
   } catch {
-    return latex;
+    return bounded
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 }
 

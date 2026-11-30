@@ -10,17 +10,29 @@ interface MathFormulaProps {
 /**
  * Renders LaTeX mathematical expressions cleanly via KaTeX without throwing on partial user input.
  */
+function escapeHtmlFallback(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function MathFormula({ latex, block = false, className = '' }: MathFormulaProps) {
   const html = useMemo(() => {
+    const boundedLatex = String(latex || '').slice(0, 1500);
     try {
-      return katex.renderToString(latex, {
+      return katex.renderToString(boundedLatex, {
         displayMode: block,
         throwOnError: false,
         strict: false,
         trust: false,
+        maxExpand: 500,
+        maxSize: 50,
       });
     } catch {
-      return latex;
+      return escapeHtmlFallback(boundedLatex);
     }
   }, [latex, block]);
 
