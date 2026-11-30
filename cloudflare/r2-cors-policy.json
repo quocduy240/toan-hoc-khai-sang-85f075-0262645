@@ -1,0 +1,29 @@
+[
+  {
+    "AllowedOrigins": [
+      "https://toankhaisang.app",
+      "https://www.toankhaisang.app",
+      "http://localhost:3000"
+    ],
+    "AllowedMethods": [
+      "GET",
+      "HEAD",
+      "PUT"
+    ],
+    "AllowedHeaders": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "ETag",
+      "x-amz-date",
+      "x-amz-content-sha256",
+      "Authorization"
+    ],
+    "ExposeHeaders": [
+      "ETag",
+      "Content-Length",
+      "Content-Type"
+    ],
+    "MaxAgeSeconds": 86400
+  }
+]

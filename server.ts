@@ -10,7 +10,9 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   buildCloudflareD1MigrationSql,
+  buildCloudflareKvBulkPayload,
   buildCloudflareMigrationInventory,
+  buildCloudflareR2CorsPolicy,
   buildGoogleMeetAddonManifest,
   buildWranglerToml,
   createCloudflareR2PresignedPutUrl,
@@ -18,9 +20,16 @@ import {
   createOrGetCloudflareStreamLiveInput,
   generateCloudflareTurnCredentials,
   getCloudflareEnvReadiness,
+  getLastCloudflareMigrationReport,
   loadCloudflareRoutingConfig,
   proxyCloudflareSfuTracks,
+  queueCloudflareEdgeDualWrite,
+  registerCloudflareRuntimeSnapshots,
+  runCloudflareFullMigration,
   saveCloudflareRoutingConfig,
+  testCloudflareD1Connection,
+  testCloudflareKvConnection,
+  testCloudflareR2Connection,
 } from './server/cloudflareBridge.ts';
 import {
   addPublicLiveChatMessage,
@@ -982,6 +991,13 @@ app.put('/api/cms', requireVerifiedAdmin, (req: Request, res: Response) => {
   }
 
   cmsState = nextState;
+  queueCloudflareEdgeDualWrite({
+    collectionKey: 'cms_site',
+    domainTier: 'cms',
+    category: 'Website CMS · Khóa học · Giảng viên · SEO',
+    payload: cmsState,
+    isPublicKvSafe: true,
+  });
   res.json(cmsState);
 });
 
@@ -10142,8 +10158,35 @@ app.get('/api/system/health-deep', (req: Request, res: Response) => {
 });
 
 // =============================================================================
-// SECTION 26: CLOUDFLARE EDGE FREE-TIER INFRASTRUCTURE & GOOGLE MEET ADD-ON API
+// SECTION 26: CLOUDFLARE EDGE FREE-TIER INFRASTRUCTURE (D1 · KV · R2) & MEET ADD-ON
 // =============================================================================
+registerCloudflareRuntimeSnapshots([
+  {
+    key: 'cms_site',
+    domainTier: 'cms',
+    category: 'Website CMS · Khóa học · Giảng viên · Bài viết · SEO',
+    isPublicKvSafe: true,
+    kvTtlSeconds: 300,
+    getPayload: () => cmsState,
+  },
+  {
+    key: 'recordings_archive',
+    domainTier: 'academy',
+    category: 'Kho Video Ghi hình & Cấu hình YouTube Studio',
+    isPublicKvSafe: false,
+    kvTtlSeconds: 0,
+    getPayload: () => recordingsState,
+  },
+  {
+    key: 'platform_governance',
+    domainTier: 'governance',
+    category: 'Quản trị Máy tính GD&ĐT · An toàn Lớp học · Chia sẻ',
+    isPublicKvSafe: true,
+    kvTtlSeconds: 600,
+    getPayload: () => platformGovernanceState,
+  },
+]);
+
 app.get('/api/infra/cloudflare/status', (req: Request, res: Response) => {
   const origin =
     (process.env.APP_URL || '').trim() ||
@@ -10152,6 +10195,7 @@ app.get('/api/infra/cloudflare/status', (req: Request, res: Response) => {
     routing: loadCloudflareRoutingConfig(),
     readiness: getCloudflareEnvReadiness(),
     inventory: buildCloudflareMigrationInventory(),
+    lastMigrationReport: getLastCloudflareMigrationReport(),
     googleMeetUrls: {
       sidePanelUri: `${origin.replace(/\/+$/, '')}/?embed=google-meet&view=sidepanel`,
       mainStageUrl: `${origin.replace(/\/+$/, '')}/?embed=google-meet&view=mainstage`,
@@ -10185,6 +10229,56 @@ app.put('/api/infra/cloudflare/routing', requireVerifiedAdmin, (req: Request, re
   }
   if (typeof body.d1DatabaseName === 'string' && body.d1DatabaseName.trim()) {
     patch.d1DatabaseName = cleanText(body.d1DatabaseName, 80);
+  }
+  if (typeof body.kvNamespaceName === 'string' && body.kvNamespaceName.trim()) {
+    patch.kvNamespaceName = cleanText(body.kvNamespaceName, 80);
+  }
+  if (typeof body.kvCacheEnabled === 'boolean') {
+    patch.kvCacheEnabled = body.kvCacheEnabled;
+  }
+  if (body.edgeOptimization && typeof body.edgeOptimization === 'object') {
+    const eo = body.edgeOptimization as Record<string, unknown>;
+    const currentEo = loadCloudflareRoutingConfig().edgeOptimization;
+    patch.edgeOptimization = {
+      smartPlacement:
+        typeof eo.smartPlacement === 'boolean' ? eo.smartPlacement : currentEo.smartPlacement,
+      regionHint: eo.regionHint === 'auto' ? 'auto' : 'apac',
+      http3QuicEnabled:
+        typeof eo.http3QuicEnabled === 'boolean' ? eo.http3QuicEnabled : currentEo.http3QuicEnabled,
+      tieredCacheEnabled:
+        typeof eo.tieredCacheEnabled === 'boolean'
+          ? eo.tieredCacheEnabled
+          : currentEo.tieredCacheEnabled,
+      brotliCompression:
+        typeof eo.brotliCompression === 'boolean'
+          ? eo.brotliCompression
+          : currentEo.brotliCompression,
+      earlyHintsEnabled:
+        typeof eo.earlyHintsEnabled === 'boolean'
+          ? eo.earlyHintsEnabled
+          : currentEo.earlyHintsEnabled,
+      kvCmsTtlSeconds: Math.max(
+        60,
+        Math.min(86400, Math.round(Number(eo.kvCmsTtlSeconds) || currentEo.kvCmsTtlSeconds))
+      ),
+      kvLiveTtlSeconds: Math.max(
+        60,
+        Math.min(3600, Math.round(Number(eo.kvLiveTtlSeconds) || currentEo.kvLiveTtlSeconds))
+      ),
+      r2ImmutableCacheMaxAge: Math.max(
+        3600,
+        Math.min(
+          31536000,
+          Math.round(Number(eo.r2ImmutableCacheMaxAge) || currentEo.r2ImmutableCacheMaxAge)
+        )
+      ),
+      dualWriteOnMutation:
+        typeof eo.dualWriteOnMutation === 'boolean'
+          ? eo.dualWriteOnMutation
+          : currentEo.dualWriteOnMutation,
+      wafStrictTls:
+        typeof eo.wafStrictTls === 'boolean' ? eo.wafStrictTls : currentEo.wafStrictTls,
+    };
   }
   if (typeof body.meetDefaultRoomUrl === 'string') {
     patch.meetDefaultRoomUrl = cleanText(body.meetDefaultRoomUrl, 240);
@@ -10225,6 +10319,13 @@ app.put('/api/infra/cloudflare/routing', requireVerifiedAdmin, (req: Request, re
   }
 
   const saved = saveCloudflareRoutingConfig(patch);
+  queueCloudflareEdgeDualWrite({
+    collectionKey: 'cloudflare_edge_routing',
+    domainTier: 'infra',
+    category: 'Cấu hình Định tuyến & Tối ưu Hạ tầng Cloudflare Edge',
+    payload: saved,
+    isPublicKvSafe: true,
+  });
   res.json({ ok: true, routing: saved });
 });
 
@@ -10248,7 +10349,7 @@ app.post('/api/cloudflare/sfu/tracks', async (req: Request, res: Response) => {
   res.status(result.status).json(result.data);
 });
 
-app.post('/api/cloudflare/stream/live-input', async (req: Request, res: Response) => {
+app.post('/api/cloudflare/stream/live-input', requireVerifiedStaff, async (req: Request, res: Response) => {
   const title = cleanText(String(req.body?.title || 'Lớp Học 4 Bảng ZPD · Toán Học Khai Sáng'), 140);
   const result = await createOrGetCloudflareStreamLiveInput(title);
   res.json(result);
@@ -10261,15 +10362,64 @@ app.post('/api/cloudflare/r2/presign', requireVerifiedStaff, (req: Request, res:
   res.status(result.ok || !result.configured ? 200 : 400).json(result);
 });
 
+app.post('/api/cloudflare/d1/test', requireVerifiedStaff, async (_req: Request, res: Response) => {
+  const result = await testCloudflareD1Connection();
+  res.json(result);
+});
+
+app.post('/api/cloudflare/kv/test', requireVerifiedStaff, async (_req: Request, res: Response) => {
+  const result = await testCloudflareKvConnection();
+  res.json(result);
+});
+
+app.post('/api/cloudflare/r2/test', requireVerifiedStaff, async (_req: Request, res: Response) => {
+  const result = await testCloudflareR2Connection();
+  res.json(result);
+});
+
 app.get('/api/cloudflare/migration/inventory', (_req: Request, res: Response) => {
   res.json(buildCloudflareMigrationInventory());
 });
 
-app.get('/api/cloudflare/migration/d1-sql', (_req: Request, res: Response) => {
+app.post('/api/cloudflare/migration/push-all', requireVerifiedAdmin, async (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const allowedTargets = new Set<'d1' | 'kv' | 'r2'>(['d1', 'kv', 'r2']);
+  const rawTargets = Array.isArray(body.targets) ? body.targets : ['d1', 'kv', 'r2'];
+  const targets = rawTargets.filter(
+    (t: unknown): t is 'd1' | 'kv' | 'r2' => typeof t === 'string' && allowedTargets.has(t as 'd1' | 'kv' | 'r2')
+  );
+  if (targets.length === 0) {
+    res.status(400).json({ ok: false, error: 'Vui lòng chọn ít nhất một đích chuyển dữ liệu (D1, KV hoặc R2).' });
+    return;
+  }
+  const actorEmail = (req as AuthenticatedRequest).authUser?.email || 'admin@toankhaisang.app';
+  const report = await runCloudflareFullMigration({
+    targets,
+    actorEmail,
+    dryRun: Boolean(body.dryRun),
+  });
+  res.json({ ok: true, report });
+});
+
+app.get('/api/cloudflare/migration/d1-sql', requireVerifiedAdmin, (_req: Request, res: Response) => {
   const sql = buildCloudflareD1MigrationSql();
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="tks-d1-migration.sql"');
   res.send(sql);
+});
+
+app.get('/api/cloudflare/migration/kv-bulk', requireVerifiedAdmin, (_req: Request, res: Response) => {
+  const entries = buildCloudflareKvBulkPayload();
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="tks-kv-bulk.json"');
+  res.send(JSON.stringify(entries, null, 2));
+});
+
+app.get('/api/cloudflare/migration/r2-cors', (_req: Request, res: Response) => {
+  const policy = buildCloudflareR2CorsPolicy();
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="tks-r2-cors-policy.json"');
+  res.send(JSON.stringify(policy, null, 2));
 });
 
 app.get('/api/cloudflare/migration/wrangler-toml', (_req: Request, res: Response) => {

@@ -52,7 +52,10 @@ export function installAuthFetchInterceptor(): void {
   interceptorInstalled = true;
   const nativeFetch = window.fetch.bind(window);
 
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const wrappedFetch: typeof window.fetch = async (
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ): Promise<Response> => {
     if (!isSameOriginApiUrl(input)) {
       return nativeFetch(input, init);
     }
@@ -67,6 +70,23 @@ export function installAuthFetchInterceptor(): void {
     }
     return nativeFetch(input, { ...init, headers });
   };
+
+  try {
+    const ownDesc = Object.getOwnPropertyDescriptor(window, 'fetch');
+
+    if (ownDesc && (ownDesc.writable || typeof ownDesc.set === 'function')) {
+      window.fetch = wrappedFetch;
+    } else if (!ownDesc || ownDesc.configurable) {
+      Object.defineProperty(window, 'fetch', {
+        value: wrappedFetch,
+        writable: true,
+        configurable: true,
+      });
+    }
+  } catch {
+    // Some locked iframe environments define a non-configurable getter for window.fetch;
+    // fail open without breaking app bootstrap (explicit authFetch calls still attach tokens).
+  }
 }
 
 /**

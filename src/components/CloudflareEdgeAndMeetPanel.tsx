@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Cloud,
+  CloudUpload,
   Copy,
   Database,
   Download,
   ExternalLink,
+  Gauge,
   GraduationCap,
   HardDrive,
   Layers,
@@ -18,12 +21,29 @@ import {
   ShieldCheck,
   Video,
   Wifi,
+  Zap,
 } from 'lucide-react';
 
 type VideoTransportMode = 'google_meet_addon' | 'cloudflare_sfu' | 'p2p_cloudflare_stun';
 type MediaStorageTarget = 'cloudflare_r2' | 'local';
 type DatabaseSyncTarget = 'cloudflare_d1' | 'local_firestore';
 type LivePublicSharePolicy = 'locked' | 'public_watch' | 'public_affiliate';
+type CloudflareRegionHint = 'apac' | 'auto';
+type MigrationTarget = 'd1' | 'kv' | 'r2';
+
+interface CloudflareEdgeOptimizationConfig {
+  smartPlacement: boolean;
+  regionHint: CloudflareRegionHint;
+  http3QuicEnabled: boolean;
+  tieredCacheEnabled: boolean;
+  brotliCompression: boolean;
+  earlyHintsEnabled: boolean;
+  kvCmsTtlSeconds: number;
+  kvLiveTtlSeconds: number;
+  r2ImmutableCacheMaxAge: number;
+  dualWriteOnMutation: boolean;
+  wafStrictTls: boolean;
+}
 
 interface CloudflareRoutingConfig {
   videoTransportMode: VideoTransportMode;
@@ -32,6 +52,9 @@ interface CloudflareRoutingConfig {
   r2BucketName: string;
   r2PublicBaseUrl: string;
   d1DatabaseName: string;
+  kvNamespaceName: string;
+  kvCacheEnabled: boolean;
+  edgeOptimization: CloudflareEdgeOptimizationConfig;
   meetDefaultRoomUrl: string;
   meetHideLocalCameraInMainStage: boolean;
   livestreamDefaultHideStudents: boolean;
@@ -61,6 +84,7 @@ interface CloudflareEnvReadiness {
   turnRelayReady: boolean;
   r2StorageReady: boolean;
   d1DatabaseReady: boolean;
+  kvCacheReady: boolean;
   streamLiveReady: boolean;
   streamLiveInputConfigured: boolean;
   googleMeetAddonReady: boolean;
@@ -72,6 +96,9 @@ interface CloudflareEnvReadiness {
     d1StorageGb: number;
     d1ReadsPerDay: number;
     d1WritesPerDay: number;
+    kvStorageGb: number;
+    kvReadsPerDay: number;
+    kvWritesPerDay: number;
     googleMeetVideoCostVnd: number;
   };
 }
@@ -82,22 +109,50 @@ interface MigrationInventory {
   totalRecords: number;
   totalBytes: number;
   estimatedD1UsagePct: number;
+  estimatedKvKeysPlanned: number;
+  estimatedKvDailyWritePct: number;
+  estimatedR2UsagePct: number;
   totalR2AssetsDetected: number;
   datasets: Array<{
     key: string;
     file: string;
+    domainTier: string;
     category: string;
     exists: boolean;
+    isPublicKvSafe: boolean;
+    kvTtlSeconds: number;
     sizeBytes: number;
     recordCount: number;
     sampleAssets: string[];
   }>;
 }
 
+interface MigrationTargetResult {
+  target: MigrationTarget;
+  status: 'synced' | 'dry_run_ready' | 'missing_env' | 'error';
+  itemsProcessed: number;
+  bytesProcessed: number;
+  latencyMs: number;
+  message: string;
+}
+
+interface MigrationRunReport {
+  runId: string;
+  actorEmail: string;
+  mode: 'live' | 'dry_run';
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  overallStatus: 'synced' | 'partial' | 'dry_run_ready' | 'missing_env' | 'error';
+  totalBytes: number;
+  results: MigrationTargetResult[];
+}
+
 interface CloudflareStatusResponse {
   routing: CloudflareRoutingConfig;
   readiness: CloudflareEnvReadiness;
   inventory: MigrationInventory;
+  lastMigrationReport: MigrationRunReport | null;
   googleMeetUrls: {
     sidePanelUri: string;
     mainStageUrl: string;
@@ -124,10 +179,20 @@ export function CloudflareEdgeAndMeetPanel({
   const [draft, setDraft] = useState<CloudflareRoutingConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'warn'; text: string } | null>(null);
   const [diagLog, setDiagLog] = useState<string | null>(null);
   const [testingTool, setTestingTool] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // D1 + KV + R2 Migration state
+  const [selectedTargets, setSelectedTargets] = useState<Record<MigrationTarget, boolean>>({
+    d1: true,
+    kv: true,
+    r2: true,
+  });
+  const [migratingMode, setMigratingMode] = useState<'dry_run' | 'live' | null>(null);
+  const [migrationReport, setMigrationReport] = useState<MigrationRunReport | null>(null);
+  const [datasetFilter, setDatasetFilter] = useState<'all' | 'active' | 'kv_safe'>('active');
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -137,9 +202,12 @@ export function CloudflareEdgeAndMeetPanel({
         const json = (await res.json()) as CloudflareStatusResponse;
         setData(json);
         setDraft(json.routing);
+        if (json.lastMigrationReport) {
+          setMigrationReport(json.lastMigrationReport);
+        }
       }
     } catch {
-      setNotice('Không tải được trạng thái hạ tầng Cloudflare Edge.');
+      setNotice({ type: 'warn', text: 'Không tải được trạng thái hạ tầng Cloudflare Edge.' });
     } finally {
       setLoading(false);
     }
@@ -162,25 +230,119 @@ export function CloudflareEdgeAndMeetPanel({
       const json = await res.json();
       if (res.ok && json.ok) {
         setDraft(json.routing);
-        setNotice('Đã lưu cấu hình định tuyến Cloudflare Edge & Google Meet Add-on thành công.');
+        setNotice({
+          type: 'ok',
+          text: 'Đã lưu cấu hình định tuyến D1 · KV · R2 và tham số tối ưu Cloudflare Edge.',
+        });
         void loadStatus();
       } else {
-        setNotice('Lưu cấu hình thất bại.');
+        setNotice({
+          type: 'warn',
+          text:
+            json?.error ||
+            'Cần đăng nhập tài khoản Quản trị viên Google đã xác thực để lưu cấu hình hạ tầng.',
+        });
       }
     } catch {
-      setNotice('Lỗi kết nối máy chủ khi lưu cấu hình.');
+      setNotice({ type: 'warn', text: 'Lỗi kết nối máy chủ khi lưu cấu hình.' });
     } finally {
       setSaving(false);
     }
   };
 
-  const runLiveDiagnostic = async (
-    kind: 'turn' | 'sfu' | 'stream' | 'r2'
-  ) => {
+  const runMigration = async (dryRun: boolean) => {
+    const targets = (['d1', 'kv', 'r2'] as const).filter((k) => selectedTargets[k]);
+    if (targets.length === 0) {
+      setNotice({ type: 'warn', text: 'Vui lòng chọn ít nhất một đích (D1, KV hoặc R2).' });
+      return;
+    }
+    setMigratingMode(dryRun ? 'dry_run' : 'live');
+    setNotice(null);
+    try {
+      const res = await fetch('/api/cloudflare/migration/push-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targets, dryRun }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        report?: MigrationRunReport;
+        error?: string;
+      };
+      if (res.ok && json.ok && json.report) {
+        setMigrationReport(json.report);
+        const isOk =
+          json.report.overallStatus === 'synced' || json.report.overallStatus === 'dry_run_ready';
+        setNotice({
+          type: isOk ? 'ok' : 'warn',
+          text:
+            json.report.overallStatus === 'synced'
+              ? `Hoàn tất đẩy dữ liệu lên Cloudflare (${targets.map((t) => t.toUpperCase()).join(' + ')}) trong ${json.report.durationMs} ms.`
+              : json.report.overallStatus === 'dry_run_ready'
+                ? `Kiểm tra đóng gói hoàn tất (${formatBytes(json.report.totalBytes)}) — sẵn sàng đồng bộ lên Cloudflare D1 · KV · R2.`
+                : 'Một số dịch vụ Cloudflare chưa có khóa môi trường trong Secrets máy chủ — xem chi tiết từng tầng bên dưới.',
+        });
+      } else {
+        setNotice({
+          type: 'warn',
+          text:
+            json?.error ||
+            'Vui lòng đăng nhập tài khoản Quản trị viên Google đã xác thực để chạy lệnh chuyển dữ liệu.',
+        });
+      }
+    } catch {
+      setNotice({ type: 'warn', text: 'Không thể kết nối máy chủ khi thực hiện đồng bộ.' });
+    } finally {
+      setMigratingMode(null);
+    }
+  };
+
+  const handleAuthenticatedDownload = async (endpoint: string, filename: string) => {
+    setNotice(null);
+    try {
+      const res = await fetch(endpoint);
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        setNotice({
+          type: 'warn',
+          text:
+            errJson.error ||
+            'Cần đăng nhập tài khoản Quản trị viên Google đã xác thực để tải gói xuất dữ liệu này.',
+        });
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNotice({ type: 'ok', text: `Đã tải xuống tệp ${filename}.` });
+    } catch {
+      setNotice({ type: 'warn', text: `Không thể tải xuống tệp ${filename}.` });
+    }
+  };
+
+  const runLiveDiagnostic = async (kind: 'd1' | 'kv' | 'r2' | 'turn' | 'sfu' | 'stream') => {
     setTestingTool(kind);
     setDiagLog(null);
     try {
-      if (kind === 'turn') {
+      if (kind === 'd1') {
+        const res = await fetch('/api/cloudflare/d1/test', { method: 'POST' });
+        const json = await res.json();
+        setDiagLog(`[Cloudflare D1] ${json.message || json.error || 'Chưa xác thực hoặc thiếu ENV.'}`);
+      } else if (kind === 'kv') {
+        const res = await fetch('/api/cloudflare/kv/test', { method: 'POST' });
+        const json = await res.json();
+        setDiagLog(`[Cloudflare KV] ${json.message || json.error || 'Chưa xác thực hoặc thiếu ENV.'}`);
+      } else if (kind === 'r2') {
+        const res = await fetch('/api/cloudflare/r2/test', { method: 'POST' });
+        const json = await res.json();
+        setDiagLog(`[Cloudflare R2] ${json.message || json.error || 'Chưa xác thực hoặc thiếu ENV.'}`);
+      } else if (kind === 'turn') {
         const res = await fetch('/api/cloudflare/turn/credentials', { method: 'POST' });
         const json = await res.json();
         setDiagLog(
@@ -194,7 +356,7 @@ export function CloudflareEdgeAndMeetPanel({
             ? `[Cloudflare SFU] Kết nối thành công! Session ID: ${json.sessionId}`
             : `[Cloudflare SFU] ${json.error || 'Chưa cấu hình biến môi trường server.'}`
         );
-      } else if (kind === 'stream') {
+      } else {
         const res = await fetch('/api/cloudflare/stream/live-input', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -205,21 +367,6 @@ export function CloudflareEdgeAndMeetPanel({
           json.ok
             ? `[Cloudflare Stream Live] Live Input UID: ${json.liveInput?.uid} · LL-HLS: ${json.liveInput?.playbackHlsUrl}`
             : `[Cloudflare Stream Live] ${json.error || 'Chưa cấu hình biến môi trường server.'}`
-        );
-      } else {
-        const res = await fetch('/api/cloudflare/r2/presign', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            objectKey: `diagnostics/health-${Date.now()}.txt`,
-            contentType: 'text/plain',
-          }),
-        });
-        const json = await res.json();
-        setDiagLog(
-          json.ok
-            ? `[Cloudflare R2] Ký SigV4 Presigned PUT thành công · Public URL: ${json.publicUrl}`
-            : `[Cloudflare R2] ${json.error || 'Chưa cấu hình biến môi trường R2 trên server.'}`
         );
       }
     } catch {
@@ -241,30 +388,56 @@ export function CloudflareEdgeAndMeetPanel({
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-600 flex items-center gap-2">
         <RefreshCw className="w-4 h-4 animate-spin text-[#0F2D52]" aria-hidden="true" />
-        <span>Đang đọc trạng thái hạ tầng Cloudflare Edge & Google Meet Add-on...</span>
+        <span>Đang đọc trạng thái hạ tầng Cloudflare D1 · KV · R2 & Google Meet Add-on...</span>
       </div>
     );
   }
 
   const { readiness, inventory, googleMeetUrls } = data;
+  const filteredDatasets = inventory.datasets.filter((ds) => {
+    if (datasetFilter === 'active') return ds.exists;
+    if (datasetFilter === 'kv_safe') return ds.exists && ds.isPublicKvSafe;
+    return true;
+  });
+
+  const regionFlag = draft.edgeOptimization.regionHint === 'apac' ? ' --location=apac' : '';
+  const wranglerCliScript = [
+    `npx wrangler d1 create ${draft.d1DatabaseName}${regionFlag}`,
+    `npx wrangler kv namespace create TKS_KV`,
+    `npx wrangler r2 bucket create ${draft.r2BucketName}${regionFlag}`,
+    `npx wrangler r2 bucket cors set ${draft.r2BucketName} --file=tks-r2-cors-policy.json`,
+    `npx wrangler d1 execute ${draft.d1DatabaseName} --remote --file=tks-d1-migration.sql`,
+    `npx wrangler kv bulk put --binding=TKS_KV tks-kv-bulk.json`,
+  ].join('\n');
+
+  const updateEdgeOpt = (patch: Partial<CloudflareEdgeOptimizationConfig>) => {
+    setDraft({
+      ...draft,
+      edgeOptimization: {
+        ...draft.edgeOptimization,
+        ...patch,
+      },
+    });
+  };
 
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-slate-500">
-            <Cloud className="w-3.5 h-3.5 text-[#0F2D52]" aria-hidden="true" />
-            <span>Hạ tầng Tiết kiệm Tối đa · Cloudflare Free Tier + Google Meet Add-on</span>
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <Cloud className="w-4 h-4 text-[#0F2D52] shrink-0" aria-hidden="true" />
+            <span>Hạ tầng Cloudflare Edge APAC</span>
+            <span aria-hidden="true">·</span>
+            <span>D1 SQLite · KV Hot-Cache · R2 0đ Egress · Smart Placement</span>
           </div>
-          <h2 className="text-lg font-bold text-[#0F2D52]">
-            Chuyển Dữ liệu, Media, Livestream sang Cloudflare & Nhúng 4 Bảng vào Google Meet
+          <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+            Chuyển Dữ Liệu Lên Cloudflare (D1 · KV · R2) & Tối Ưu Hạ Tầng Biên
           </h2>
           <p className="text-xs text-slate-600 max-w-3xl leading-relaxed">
-            Kết hợp <strong className="text-[#0F2D52]">Google Meet Add-on (0đ phí video 20 học sinh)</strong>{' '}
-            hoặc <strong className="text-[#0F2D52]">Cloudflare Realtime SFU + TURN (1,000 GB/tháng miễn phí)</strong>,
-            lưu media/ghi hình không phí băng thông trên <strong className="text-[#0F2D52]">Cloudflare R2 (10 GB miễn phí)</strong>{' '}
-            và đồng bộ cơ sở dữ liệu biên <strong className="text-[#0F2D52]">Cloudflare D1 (5 GB miễn phí)</strong>.
+            Đồng bộ trọn bộ {inventory.totalDatasets} tập dữ liệu vào <strong className="text-[#0F2D52]">Cloudflare D1 (5 GB)</strong>,
+            tăng tốc đọc dưới 25ms tại PoP Hà Nội/TP.HCM qua <strong className="text-[#0F2D52]">Cloudflare KV (1 GB · không lưu PII nhạy cảm)</strong>,
+            và lưu bản sao lưu + media miễn phí băng thông trên <strong className="text-[#0F2D52]">Cloudflare R2 (10 GB)</strong>.
           </p>
         </div>
 
@@ -272,7 +445,7 @@ export function CloudflareEdgeAndMeetPanel({
           <button
             type="button"
             onClick={() => void loadStatus()}
-            className="min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[40px] px-3.5 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Làm mới</span>
@@ -281,39 +454,49 @@ export function CloudflareEdgeAndMeetPanel({
             type="button"
             disabled={saving}
             onClick={() => void handleSaveRouting()}
-            className="min-h-[40px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[40px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{saving ? 'Đang lưu...' : 'Lưu Định tuyến Hạ tầng'}</span>
+            <span>{saving ? 'Đang lưu...' : 'Lưu Cấu Hình Cloudflare'}</span>
           </button>
         </div>
       </div>
 
       {notice && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
-          <span>{notice}</span>
+        <div
+          className={`rounded-lg border px-4 py-2.5 text-xs flex items-center gap-2 ${
+            notice.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-amber-200 bg-amber-50 text-amber-950'
+          }`}
+        >
+          {notice.type === 'ok' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+          )}
+          <span>{notice.text}</span>
         </div>
       )}
 
-      {/* 1. FREE-TIER QUOTA & SERVER ENV READINESS MATRIX */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+      {/* 1. 6-SERVICE CLOUDFLARE FREE-TIER & ENV READINESS MATRIX */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         {[
           {
-            title: 'Google Meet 4-Board',
-            quota: '0đ Video/Mic · 20–100 HS',
-            ready: readiness.googleMeetAddonReady,
-            envHint: 'GOOGLE_MEET_CLOUD_PROJECT_NUMBER',
-            icon: Video,
-            activeNote: 'Sẵn sàng xem trước & nhúng Main Stage',
+            title: 'Cloudflare D1 SQL',
+            quota: '5 GB · 5M reads/ngày',
+            ready: readiness.d1DatabaseReady,
+            envHint: 'CLOUDFLARE_D1_DATABASE_ID',
+            icon: Database,
+            activeNote: `${inventory.totalDatasets} bảng · ${inventory.totalRecords} bản ghi`,
           },
           {
-            title: 'Cloudflare SFU + TURN',
-            quota: '1,000 GB/tháng miễn phí',
-            ready: readiness.realtimeSfuReady && readiness.turnRelayReady,
-            envHint: 'CLOUDFLARE_CALLS_APP_* & TURN_*',
-            icon: Wifi,
-            activeNote: 'STUN Edge Hà Nội/TP.HCM đang bật sẵn',
+            title: 'Cloudflare KV Cache',
+            quota: '1 GB · 100k reads/ngày',
+            ready: readiness.kvCacheReady,
+            envHint: 'CLOUDFLARE_KV_NAMESPACE_ID',
+            icon: Zap,
+            activeNote: `${inventory.estimatedKvKeysPlanned} khóa công khai (TTL ${draft.edgeOptimization.kvCmsTtlSeconds}s)`,
           },
           {
             title: 'Cloudflare R2 Media',
@@ -321,23 +504,31 @@ export function CloudflareEdgeAndMeetPanel({
             ready: readiness.r2StorageReady,
             envHint: 'CLOUDFLARE_R2_ACCESS_KEY_ID',
             icon: HardDrive,
-            activeNote: `${inventory.totalR2AssetsDetected} tài nguyên sẵn sàng chuyển`,
+            activeNote: `${formatBytes(inventory.totalBytes)} · ${inventory.totalR2AssetsDetected} media`,
           },
           {
-            title: 'Cloudflare D1 Edge SQL',
-            quota: '5 GB · 5M reads/ngày',
-            ready: readiness.d1DatabaseReady,
-            envHint: 'CLOUDFLARE_D1_DATABASE_ID',
-            icon: Database,
-            activeNote: `${inventory.totalRecords} bản ghi (${formatBytes(inventory.totalBytes)})`,
+            title: 'Cloudflare SFU + TURN',
+            quota: '1,000 GB/tháng miễn phí',
+            ready: readiness.realtimeSfuReady && readiness.turnRelayReady,
+            envHint: 'CLOUDFLARE_CALLS_APP_*',
+            icon: Wifi,
+            activeNote: 'STUN PoP Hà Nội/TP.HCM sẵn sàng',
           },
           {
-            title: 'Cloudflare Stream Live',
-            quota: 'Simulcast YT · FB · Zalo HLS',
+            title: 'Cloudflare Stream',
+            quota: 'Simulcast YT · FB · Zalo',
             ready: readiness.streamLiveReady,
-            envHint: 'CLOUDFLARE_ACCOUNT_ID & API_TOKEN',
+            envHint: 'CLOUDFLARE_API_TOKEN',
             icon: Radio,
-            activeNote: 'Không tốn CPU Web Server khi live',
+            activeNote: 'LL-HLS không tốn CPU server',
+          },
+          {
+            title: 'Google Meet 4-Board',
+            quota: '0đ Video/Mic · 20–100 HS',
+            ready: readiness.googleMeetAddonReady,
+            envHint: 'GOOGLE_MEET_CLOUD_PROJECT_NUMBER',
+            icon: Video,
+            activeNote: 'Nhúng 4 Bảng ZPD vào Main Stage',
           },
         ].map((card) => {
           const Icon = card.icon;
@@ -348,20 +539,22 @@ export function CloudflareEdgeAndMeetPanel({
             >
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
-                  <Icon className="w-4 h-4 text-[#0F2D52] shrink-0" aria-hidden="true" />
+                  <Icon className="w-3.5 h-3.5 text-[#0F2D52] shrink-0" aria-hidden="true" />
                   <span>{card.title}</span>
                 </span>
                 <span
-                  className={`text-[10px] font-mono font-bold uppercase ${
+                  className={`text-[10px] font-mono font-bold whitespace-nowrap ${
                     card.ready ? 'text-emerald-700' : 'text-amber-700'
                   }`}
                 >
-                  {card.ready ? 'ENV OK' : 'CHỜ ENV'}
+                  {card.ready ? 'SẴN SÀNG' : 'CHỜ ENV'}
                 </span>
               </div>
-              <p className="text-sm font-extrabold text-[#0F2D52] tabular-nums">{card.quota}</p>
+              <p className="text-sm font-extrabold text-[#0F2D52] font-mono tabular-nums">
+                {card.quota}
+              </p>
               <div className="space-y-0.5 text-[11px] text-slate-500">
-                <p>{card.activeNote}</p>
+                <p className="truncate">{card.activeNote}</p>
                 <p className="font-mono text-[10px] text-slate-400 truncate">{card.envHint}</p>
               </div>
             </div>
@@ -369,208 +562,468 @@ export function CloudflareEdgeAndMeetPanel({
         })}
       </div>
 
-      {/* 2. TWO-COLUMN OPERATIONAL CONFIGURATION: TRANSPORT & GOOGLE MEET ADD-ON */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {/* Left: Classroom Video Transport & Multi-Platform Livestream */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div>
-              <h3 className="text-sm font-bold text-[#0F2D52] flex items-center gap-1.5">
-                <Server className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
-                <span>Chế độ Video 1 Thầy – 20 Trò & Định tuyến Lưu trữ</span>
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Mọi khóa bí mật API chỉ cấu hình qua biến môi trường server (.env / Secrets) — không nhập khóa trên trình duyệt.
-              </p>
-            </div>
+      {/* 2. UNIFIED D1 + KV + R2 DATA MIGRATION CENTER */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-[#0F2D52] flex items-center gap-2">
+              <CloudUpload className="w-4 h-4 text-[#C8102E] shrink-0" aria-hidden="true" />
+              <span>Trung Tâm Chuyển Dữ Liệu Trực Tiếp Lên Cloudflare D1 · KV · R2</span>
+            </h3>
+            <p className="text-xs text-slate-600 font-mono tabular-nums">
+              {inventory.totalDatasets} tập dữ liệu · {inventory.totalRecords} bản ghi ·{' '}
+              {formatBytes(inventory.totalBytes)} · D1: {inventory.estimatedD1UsagePct}% / 5 GB ·
+              KV: {inventory.estimatedKvKeysPlanned} khóa ({inventory.estimatedKvDailyWritePct}% hạn mức ghi/ngày) ·
+              R2: {inventory.estimatedR2UsagePct}% / 10 GB
+            </p>
           </div>
 
-          <div className="space-y-2">
-            <span className="block text-xs font-bold text-[#0F2D52]">
-              1. Kênh Video & Âm thanh Phòng học 4 Bảng
-            </span>
-            <div className="grid grid-cols-1 gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={migratingMode !== null}
+              onClick={() => void runMigration(true)}
+              className="min-h-[40px] px-3.5 rounded-lg border border-[#0F2D52] bg-white hover:bg-[#F8FAFC] disabled:opacity-50 text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Gauge className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{migratingMode === 'dry_run' ? 'Đang kiểm tra...' : 'Kiểm tra Dry-Run'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={migratingMode !== null}
+              onClick={() => void runMigration(false)}
+              className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {migratingMode === 'live'
+                  ? 'Đang đẩy lên Cloudflare...'
+                  : 'Đẩy Dữ Liệu Lên D1 · KV · R2'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Target Selector & Resource Names */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {[
+            {
+              id: 'd1' as const,
+              title: '1. Cloudflare D1 (SQLite Biên APAC)',
+              desc: 'Lưu toàn bộ dữ liệu giao dịch CMS, ERP, bài thi, lịch học, cấu hình bằng câu lệnh SQL tham số hóa.',
+              fieldLabel: 'Tên D1 Database',
+              fieldValue: draft.d1DatabaseName,
+              onFieldChange: (v: string) => setDraft({ ...draft, d1DatabaseName: v }),
+            },
+            {
+              id: 'kv' as const,
+              title: '2. Cloudflare KV (Edge Hot-Cache)',
+              desc: 'Chỉ đẩy khóa dữ liệu công khai (CMS, danh mục máy tính, gói AI, lịch live) để tải <25ms tại PoP VN — tuyệt đối không đẩy PII.',
+              fieldLabel: 'Tên KV Namespace',
+              fieldValue: draft.kvNamespaceName,
+              onFieldChange: (v: string) => setDraft({ ...draft, kvNamespaceName: v }),
+            },
+            {
+              id: 'r2' as const,
+              title: '3. Cloudflare R2 (Media & Backup 0đ Egress)',
+              desc: 'Lưu bản chụp toàn hệ thống, danh mục media, video/PDF bài giảng với Cache-Control tối ưu không tốn phí băng thông.',
+              fieldLabel: 'Tên R2 Bucket',
+              fieldValue: draft.r2BucketName,
+              onFieldChange: (v: string) => setDraft({ ...draft, r2BucketName: v }),
+            },
+          ].map((target) => (
+            <div
+              key={target.id}
+              className={`rounded-lg border p-3.5 space-y-2.5 ${
+                selectedTargets[target.id]
+                  ? 'border-[#0F2D52] bg-[#F8FAFC]'
+                  : 'border-slate-200 bg-white opacity-75'
+              }`}
+            >
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedTargets[target.id]}
+                  onChange={(e) =>
+                    setSelectedTargets((prev) => ({ ...prev, [target.id]: e.target.checked }))
+                  }
+                  className="mt-0.5 rounded border-slate-300 text-[#0F2D52]"
+                />
+                <div className="space-y-0.5">
+                  <span className="block text-xs font-bold text-[#0F2D52]">{target.title}</span>
+                  <span className="block text-[11px] text-slate-600 leading-relaxed">
+                    {target.desc}
+                  </span>
+                </div>
+              </label>
+              <div className="space-y-1 pt-1">
+                <span className="block text-[11px] font-semibold text-slate-600">
+                  {target.fieldLabel}
+                </span>
+                <input
+                  type="text"
+                  value={target.fieldValue}
+                  onChange={(e) => target.onFieldChange(e.target.value)}
+                  className="w-full min-h-[36px] px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-xs text-[#0F2D52]"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Live Migration Execution Result Table */}
+        {migrationReport && (
+          <div className="border border-slate-200 rounded-lg overflow-hidden">
+            <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[#0F2D52]">
+                Kết quả lượt chạy gần nhất ({migrationReport.mode === 'dry_run' ? 'Kiểm tra Dry-Run' : 'Đồng bộ trực tiếp'})
+              </span>
+              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                {migrationReport.runId} · {migrationReport.durationMs} ms ·{' '}
+                {new Date(migrationReport.completedAt).toLocaleTimeString('vi-VN')}
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] text-slate-500 font-semibold">
+                    <th className="py-2 px-4">Tầng Cloudflare</th>
+                    <th className="py-2 px-3">Trạng thái</th>
+                    <th className="py-2 px-3 text-right">Số mục</th>
+                    <th className="py-2 px-3 text-right">Dung lượng</th>
+                    <th className="py-2 px-3 text-right">Độ trễ</th>
+                    <th className="py-2 px-4">Chi tiết</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {migrationReport.results.map((r) => (
+                    <tr key={r.target}>
+                      <td className="py-2.5 px-4 font-mono font-bold text-[#0F2D52] uppercase">
+                        {r.target}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[11px] font-semibold">
+                        <span
+                          className={
+                            r.status === 'synced' || r.status === 'dry_run_ready'
+                              ? 'text-emerald-700'
+                              : r.status === 'missing_env'
+                                ? 'text-amber-700'
+                                : 'text-[#C8102E]'
+                          }
+                        >
+                          {r.status === 'synced'
+                            ? 'Đã đồng bộ'
+                            : r.status === 'dry_run_ready'
+                              ? 'Sẵn sàng đẩy'
+                              : r.status === 'missing_env'
+                                ? 'Chờ khóa ENV'
+                                : 'Lỗi kết nối'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#0F2D52]">
+                        {r.itemsProcessed}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                        {formatBytes(r.bytesProcessed)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
+                        {r.latencyMs} ms
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-700">{r.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Export Files & Filterable Complete Dataset Table */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {(
                 [
+                  { id: 'active', label: `Đang có dữ liệu (${inventory.totalDatasets})` },
                   {
-                    id: 'google_meet_addon',
-                    title: 'Nhúng Lớp 4 Bảng vào Google Meet (Khuyên dùng · 0đ phí Video)',
-                    desc: 'Google Meet xử lý 100% camera/mic 20 học sinh, chống ồn & ghi hình Drive; 4 Bảng ZPD chạy ngay giữa Màn hình Chính.',
+                    id: 'kv_safe',
+                    label: `Tầng KV công khai (${inventory.datasets.filter((d) => d.exists && d.isPublicKvSafe).length})`,
                   },
-                  {
-                    id: 'cloudflare_sfu',
-                    title: 'Cloudflare Realtime SFU + TURN (1,000 GB/tháng miễn phí)',
-                    desc: 'Thầy chỉ upload 1 luồng Simulcast lên Cloudflare Edge; SFU tự nhân bản xuống 20 học sinh + Phụ huynh không giật lag.',
-                  },
-                  {
-                    id: 'p2p_cloudflare_stun',
-                    title: 'WebRTC P2P + Cloudflare Anycast STUN (Lớp nhỏ 1–5 học sinh)',
-                    desc: 'Dùng stun.cloudflare.com:3478 đặt tại VN hoàn toàn miễn phí cho nhóm kèm riêng 1–5 em.',
-                  },
+                  { id: 'all', label: `Tất cả (${inventory.datasets.length})` },
                 ] as const
-              ).map((mode) => (
+              ).map((tab) => (
                 <button
-                  key={mode.id}
+                  key={tab.id}
                   type="button"
-                  onClick={() => setDraft({ ...draft, videoTransportMode: mode.id })}
-                  className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
-                    draft.videoTransportMode === mode.id
-                      ? 'border-[#0F2D52] bg-[#F8FAFC]'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  onClick={() => setDatasetFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    datasetFilter === tab.id
+                      ? 'bg-white text-[#0F2D52] shadow-sm'
+                      : 'text-slate-600 hover:text-[#0F2D52]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#0F2D52]">{mode.title}</span>
-                    {draft.videoTransportMode === mode.id && (
-                      <span className="text-[10px] font-mono font-bold text-[#C8102E] shrink-0">
-                        ĐANG CHỌN
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">{mode.desc}</p>
+                  {tab.label}
                 </button>
               ))}
             </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void handleAuthenticatedDownload(
+                    '/api/cloudflare/migration/d1-sql',
+                    'tks-d1-migration.sql'
+                  )
+                }
+                className="min-h-[36px] px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Xuất D1 (.sql)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleAuthenticatedDownload(
+                    '/api/cloudflare/migration/kv-bulk',
+                    'tks-kv-bulk.json'
+                  )
+                }
+                className="min-h-[36px] px-3 rounded-lg border border-[#0F2D52] text-[#0F2D52] hover:bg-[#0F2D52] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Xuất KV (.json)</span>
+              </button>
+              <a
+                href="/api/cloudflare/migration/wrangler-toml"
+                download="wrangler.toml"
+                className="min-h-[36px] px-3 rounded-lg border border-slate-300 text-[#0F2D52] hover:border-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>wrangler.toml</span>
+              </a>
+              <a
+                href="/api/cloudflare/migration/r2-cors"
+                download="tks-r2-cors-policy.json"
+                className="min-h-[36px] px-3 rounded-lg border border-slate-300 text-[#0F2D52] hover:border-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>R2 CORS (.json)</span>
+              </a>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div className="space-y-1">
-              <label className="block text-xs font-bold text-[#0F2D52]">Kho lưu Media / Đề thi</label>
-              <select
-                value={draft.mediaStorageTarget}
-                onChange={(e) =>
-                  setDraft({ ...draft, mediaStorageTarget: e.target.value as MediaStorageTarget })
-                }
-                className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52] bg-white"
-              >
-                <option value="cloudflare_r2">Cloudflare R2 (10GB Free · 0đ Egress)</option>
-                <option value="local">Lưu cục bộ máy chủ</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="block text-xs font-bold text-[#0F2D52]">Cơ sở dữ liệu Biên</label>
-              <select
-                value={draft.dbSyncTarget}
-                onChange={(e) =>
-                  setDraft({ ...draft, dbSyncTarget: e.target.value as DatabaseSyncTarget })
-                }
-                className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-xs text-[#0F2D52] bg-white"
-              >
-                <option value="cloudflare_d1">Cloudflare D1 Edge SQLite (5GB Free)</option>
-                <option value="local_firestore">Firestore / JSON cục bộ</option>
-              </select>
-            </div>
+          <div className="border border-slate-200 rounded-lg overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-slate-200 text-[11px] text-slate-500 font-semibold">
+                  <th className="py-2.5 px-3.5">Tập dữ liệu</th>
+                  <th className="py-2.5 px-3">Phân hệ nghiệp vụ</th>
+                  <th className="py-2.5 px-3 text-right">Bản ghi</th>
+                  <th className="py-2.5 px-3 text-right">Dung lượng</th>
+                  <th className="py-2.5 px-3.5 text-right">Đích đồng bộ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredDatasets.map((ds) => (
+                  <tr key={ds.key} className="hover:bg-[#F8FAFC]">
+                    <td className="py-2.5 px-3.5 font-mono text-[11px] font-semibold text-[#0F2D52]">
+                      {ds.key}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-700">{ds.category}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#0F2D52]">
+                      {ds.recordCount}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
+                      {formatBytes(ds.sizeBytes)}
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right font-mono text-[11px]">
+                      {ds.exists ? (
+                        <span className="text-emerald-700 font-semibold">
+                          {ds.isPublicKvSafe
+                            ? `D1 · KV (${ds.kvTtlSeconds}s) · R2`
+                            : 'D1 · R2 riêng tư (Che PII)'}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">Chưa phát sinh</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
 
-          {/* Public Watch URLs for Multi-Platform Livestream & Student/Parent Sharing */}
-          <div className="border-t border-slate-100 pt-3 space-y-2.5">
+          {/* Copyable Wrangler CLI Provisioning Script */}
+          <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
-                <Share2 className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
-                <span>Đường link Xem Live Công Khai (Khi Thầy cho phép HS/PH chia sẻ)</span>
+              <span className="text-xs font-bold text-[#0F2D52]">
+                Chuỗi lệnh Wrangler CLI khởi tạo & nạp D1 · KV · R2 (chạy 1 lần)
               </span>
+              <button
+                type="button"
+                onClick={() => copyText('wrangler-cli', wranglerCliScript)}
+                className="text-xs font-semibold text-[#0F2D52] hover:text-[#C8102E] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{copiedId === 'wrangler-cli' ? 'Đã sao chép' : 'Sao chép lệnh'}</span>
+              </button>
             </div>
+            <pre className="text-[11px] font-mono text-slate-700 overflow-x-auto leading-relaxed">
+              {wranglerCliScript}
+            </pre>
+          </div>
+        </div>
+      </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-slate-600">
-                  YouTube Live URL
-                </label>
-                <input
-                  type="url"
-                  value={draft.publicWatchUrls.youtubeLiveUrl}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      publicWatchUrls: { ...draft.publicWatchUrls, youtubeLiveUrl: e.target.value },
-                    })
-                  }
-                  className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-slate-600">
-                  Facebook Live Fanpage URL
-                </label>
-                <input
-                  type="url"
-                  value={draft.publicWatchUrls.facebookLiveUrl}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      publicWatchUrls: { ...draft.publicWatchUrls, facebookLiveUrl: e.target.value },
-                    })
-                  }
-                  className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-slate-600">
-                  Zalo OA / Trình phát LL-HLS
-                </label>
-                <input
-                  type="url"
-                  value={draft.publicWatchUrls.zaloOaBroadcastUrl}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      publicWatchUrls: {
-                        ...draft.publicWatchUrls,
-                        zaloOaBroadcastUrl: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-slate-600">
-                  Quyền chia sẻ mặc định trong lớp
-                </label>
-                <select
-                  value={draft.defaultPublicSharePolicy}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      defaultPublicSharePolicy: e.target.value as LivePublicSharePolicy,
-                    })
-                  }
-                  className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52] bg-white"
-                >
-                  <option value="locked">Khóa mặc định (Thầy tự mở trong lớp)</option>
-                  <option value="public_watch">Cho phép chia sẻ Live công khai (Ẩn học sinh)</option>
-                  <option value="public_affiliate">Cho phép chia sẻ + Tự gắn mã giới thiệu</option>
-                </select>
-              </div>
-            </div>
+      {/* 3. OPTIMAL CLOUDFLARE INFRASTRUCTURE TUNING & LIVE DIAGNOSTICS */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {/* Left: Edge Optimization Parameters + Video Transport */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="border-b border-slate-100 pb-3">
+            <h3 className="text-sm font-bold text-[#0F2D52] flex items-center gap-1.5">
+              <Server className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+              <span>Cấu Hình Tối Ưu Hạ Tầng Cloudflare Edge & Lưu Trữ</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Tối ưu độ trễ cho người dùng Việt Nam (APAC PoP Hà Nội / TP.HCM / Singapore) và tự động đồng bộ hai chiều.
+            </p>
+          </div>
 
-            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={draft.livestreamDefaultHideStudents}
+          {/* Optimization Switches */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            {[
+              {
+                key: 'smartPlacement' as const,
+                label: 'Smart Placement (Đặt Worker gần D1 APAC)',
+                checked: draft.edgeOptimization.smartPlacement,
+              },
+              {
+                key: 'tieredCacheEnabled' as const,
+                label: 'Smart Tiered Cache (Giảm tải origin 80%)',
+                checked: draft.edgeOptimization.tieredCacheEnabled,
+              },
+              {
+                key: 'http3QuicEnabled' as const,
+                label: 'HTTP/3 + QUIC (Ổn định trên 4G Việt Nam)',
+                checked: draft.edgeOptimization.http3QuicEnabled,
+              },
+              {
+                key: 'brotliCompression' as const,
+                label: 'Nén Brotli + Early Hints 103',
+                checked: draft.edgeOptimization.brotliCompression,
+              },
+              {
+                key: 'dualWriteOnMutation' as const,
+                label: 'Tự đồng bộ D1 + làm nóng KV khi lưu CMS',
+                checked: draft.edgeOptimization.dualWriteOnMutation,
+              },
+              {
+                key: 'wafStrictTls' as const,
+                label: 'Full (Strict) TLS + Chặn truy cập bất thường',
+                checked: draft.edgeOptimization.wafStrictTls,
+              },
+            ].map((opt) => (
+              <label
+                key={opt.key}
+                className="flex items-start gap-2 p-2.5 rounded-lg border border-slate-200 bg-[#F8FAFC] cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={opt.checked}
+                  onChange={(e) => updateEdgeOpt({ [opt.key]: e.target.checked })}
+                  className="mt-0.5 rounded border-slate-300 text-[#0F2D52]"
+                />
+                <span className="text-[11px] font-medium text-[#0F2D52] leading-snug">
+                  {opt.label}
+                </span>
+              </label>
+            ))}
+          </div>
+
+          {/* Region & TTL Controls */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="space-y-1 text-xs">
+              <span className="block font-semibold text-[#0F2D52]">Vùng ưu tiên D1/R2</span>
+              <select
+                value={draft.edgeOptimization.regionHint}
                 onChange={(e) =>
-                  setDraft({ ...draft, livestreamDefaultHideStudents: e.target.checked })
+                  updateEdgeOpt({ regionHint: e.target.value as CloudflareRegionHint })
                 }
-                className="rounded border-slate-300 text-[#0F2D52]"
+                className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52] bg-white"
+              >
+                <option value="apac">APAC (Tối ưu Việt Nam)</option>
+                <option value="auto">Tự động toàn cầu</option>
+              </select>
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="block font-semibold text-[#0F2D52]">TTL KV CMS (giây)</span>
+              <input
+                type="number"
+                min={60}
+                max={86400}
+                value={draft.edgeOptimization.kvCmsTtlSeconds}
+                onChange={(e) =>
+                  updateEdgeOpt({ kvCmsTtlSeconds: Number(e.target.value) || 300 })
+                }
+                className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-[#0F2D52]"
               />
-              <span>
-                Bắt buộc ẩn camera, tên thật & điểm số học sinh khi đẩy Livestream đa nền tảng
-              </span>
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="block font-semibold text-[#0F2D52]">TTL KV Live (giây)</span>
+              <input
+                type="number"
+                min={60}
+                max={3600}
+                value={draft.edgeOptimization.kvLiveTtlSeconds}
+                onChange={(e) =>
+                  updateEdgeOpt({ kvLiveTtlSeconds: Number(e.target.value) || 60 })
+                }
+                className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-[#0F2D52]"
+              />
             </label>
           </div>
 
-          {/* Live Diagnostics */}
-          <div className="border-t border-slate-100 pt-3 space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="space-y-1 text-xs">
+              <span className="block font-semibold text-[#0F2D52]">Đường dẫn CDN R2 công khai</span>
+              <input
+                type="url"
+                value={draft.r2PublicBaseUrl}
+                onChange={(e) => setDraft({ ...draft, r2PublicBaseUrl: e.target.value })}
+                className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-[#0F2D52]"
+              />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="block font-semibold text-[#0F2D52]">Kênh Video Phòng Học 4 Bảng</span>
+              <select
+                value={draft.videoTransportMode}
+                onChange={(e) =>
+                  setDraft({ ...draft, videoTransportMode: e.target.value as VideoTransportMode })
+                }
+                className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52] bg-white"
+              >
+                <option value="google_meet_addon">Google Meet Add-on (0đ phí video)</option>
+                <option value="cloudflare_sfu">Cloudflare Realtime SFU + TURN (1TB Free)</option>
+                <option value="p2p_cloudflare_stun">WebRTC P2P + Cloudflare STUN (Nhóm 1–5 HS)</option>
+              </select>
+            </label>
+          </div>
+
+          {/* 6-Service Live Diagnostics */}
+          <div className="border-t border-slate-100 pt-3.5 space-y-2.5">
             <span className="block text-xs font-bold text-[#0F2D52]">
-              Kiểm tra kết nối trực tiếp tới cụm máy chủ Cloudflare
+              Kiểm tra kết nối trực tiếp tới 6 cụm dịch vụ Cloudflare
             </span>
             <div className="flex flex-wrap gap-2">
               {(
                 [
-                  { id: 'turn', label: 'Test TURN/STUN Edge' },
+                  { id: 'd1', label: 'Test D1 SQL' },
+                  { id: 'kv', label: 'Test KV Cache' },
+                  { id: 'r2', label: 'Test R2 Bucket' },
+                  { id: 'turn', label: 'Test TURN/STUN' },
                   { id: 'sfu', label: 'Test SFU 1TB' },
                   { id: 'stream', label: 'Test Stream Live' },
-                  { id: 'r2', label: 'Test R2 SigV4' },
                 ] as const
               ).map((btn) => (
                 <button
@@ -578,7 +1031,7 @@ export function CloudflareEdgeAndMeetPanel({
                   type="button"
                   disabled={testingTool !== null}
                   onClick={() => void runLiveDiagnostic(btn.id)}
-                  className="min-h-[36px] px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[11px] font-semibold text-[#0F2D52] cursor-pointer"
+                  className="min-h-[36px] px-3 rounded-lg border border-slate-300 bg-white hover:border-[#0F2D52] text-[11px] font-semibold text-[#0F2D52] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {testingTool === btn.id ? 'Đang kiểm tra...' : btn.label}
                 </button>
@@ -592,74 +1045,130 @@ export function CloudflareEdgeAndMeetPanel({
           </div>
         </div>
 
-        {/* Right: Google Meet Embedded 4-Board Add-on Studio */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div>
-              <h3 className="text-sm font-bold text-[#0F2D52] flex items-center gap-1.5">
-                <MonitorPlay className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
-                <span>Google Meet Add-on · Nhúng Lớp 4 Bảng vào Phòng Họp</span>
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Thầy và 20 trò họp trên Google Meet (miễn phí âm thanh/video), toàn bộ 4 Bảng ZPD chạy ngay trong khung chính Google Meet.
-              </p>
-            </div>
+        {/* Right: Livestream Public Share & Google Meet Embedded 4-Board Add-on */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="border-b border-slate-100 pb-3">
+            <h3 className="text-sm font-bold text-[#0F2D52] flex items-center gap-1.5">
+              <MonitorPlay className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+              <span>Google Meet Add-on & Đường Link Livestream Công Khai</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Nhúng trọn 4 Bảng ZPD vào khung chính Google Meet và quản lý link phát đồng thời YouTube · Facebook · Zalo.
+            </p>
           </div>
 
           {/* Interactive Live Preview Launchers */}
-          <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#0F2D52]">
-                Xem thử & Chạy ngay Chế độ Nhúng Google Meet
-              </span>
-              <span className="text-[11px] font-mono text-emerald-700 font-semibold">
-                SDK @googleworkspace/meet-addons
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenGoogleMeetPreview?.('sidepanel')}
+              className="min-h-[40px] px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Mở Side Panel Meet</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenGoogleMeetPreview?.('mainstage')}
+              className="min-h-[40px] px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <MonitorPlay className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Mở Main Stage 4 Bảng</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenGoogleMeetPreview?.('exam')}
+              className="min-h-[40px] px-3 rounded-lg border border-[#0F2D52] bg-white hover:bg-[#0F2D52] hover:text-white text-[#0F2D52] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Phòng Thi Chấm AI</span>
+            </button>
+            {onOpenPublicLiveWatch && (
               <button
                 type="button"
-                onClick={() => onOpenGoogleMeetPreview?.('sidepanel')}
-                className="min-h-[42px] px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                onClick={onOpenPublicLiveWatch}
+                className="min-h-[40px] px-3 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-[#C8102E] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
-                <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Mở Side Panel (Thanh điều khiển)</span>
+                <Radio className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Trang Xem Live (#live)</span>
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenGoogleMeetPreview?.('mainstage')}
-                className="min-h-[42px] px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <MonitorPlay className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Mở Main Stage (4 Bảng trong Meet)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenGoogleMeetPreview?.('exam')}
-                className="min-h-[42px] px-3 rounded-lg border border-[#0F2D52] bg-white hover:bg-[#0F2D52] hover:text-white text-[#0F2D52] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Phòng Thi & Chấm AI (Google Meet)</span>
-              </button>
-              {onOpenPublicLiveWatch && (
-                <button
-                  type="button"
-                  onClick={onOpenPublicLiveWatch}
-                  className="min-h-[42px] px-3 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-[#C8102E] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            )}
+          </div>
+
+          {/* Public Watch URLs */}
+          <div className="border-t border-slate-100 pt-3 space-y-2.5">
+            <span className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
+              <Share2 className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+              <span>Kênh Xem Live Công Khai (Ẩn thông tin học sinh)</span>
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="block text-[11px] font-semibold text-slate-600">YouTube Live URL</span>
+                <input
+                  type="url"
+                  value={draft.publicWatchUrls.youtubeLiveUrl}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      publicWatchUrls: { ...draft.publicWatchUrls, youtubeLiveUrl: e.target.value },
+                    })
+                  }
+                  className="w-full min-h-[36px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] font-semibold text-slate-600">Facebook Live URL</span>
+                <input
+                  type="url"
+                  value={draft.publicWatchUrls.facebookLiveUrl}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      publicWatchUrls: { ...draft.publicWatchUrls, facebookLiveUrl: e.target.value },
+                    })
+                  }
+                  className="w-full min-h-[36px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] font-semibold text-slate-600">Zalo OA / LL-HLS</span>
+                <input
+                  type="url"
+                  value={draft.publicWatchUrls.zaloOaBroadcastUrl}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      publicWatchUrls: { ...draft.publicWatchUrls, zaloOaBroadcastUrl: e.target.value },
+                    })
+                  }
+                  className="w-full min-h-[36px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] font-semibold text-slate-600">Quyền chia sẻ mặc định</span>
+                <select
+                  value={draft.defaultPublicSharePolicy}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      defaultPublicSharePolicy: e.target.value as LivePublicSharePolicy,
+                    })
+                  }
+                  className="w-full min-h-[36px] px-2.5 rounded-lg border border-slate-300 text-xs text-[#0F2D52] bg-white"
                 >
-                  <Radio className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Trang Xem Live Công Khai (#live)</span>
-                </button>
-              )}
+                  <option value="locked">Khóa mặc định</option>
+                  <option value="public_watch">Cho phép xem công khai (Ẩn HS)</option>
+                  <option value="public_affiliate">Công khai + Gắn mã giới thiệu</option>
+                </select>
+              </label>
             </div>
           </div>
 
-          {/* Deployment Endpoints */}
-          <div className="space-y-2.5">
+          {/* Meet Endpoints */}
+          <div className="border-t border-slate-100 pt-3 space-y-2">
             {[
-              { id: 'sp', label: 'Side Panel URI (Dán vào Google Workspace Add-on)', value: googleMeetUrls.sidePanelUri },
-              { id: 'ms', label: 'Main Stage URL (Khung 4 Bảng ZPD chính)', value: googleMeetUrls.mainStageUrl },
-              { id: 'mf', label: 'Deployment Manifest JSON tự động', value: googleMeetUrls.manifestUrl },
+              { id: 'sp', label: 'Side Panel URI', value: googleMeetUrls.sidePanelUri },
+              { id: 'ms', label: 'Main Stage URL', value: googleMeetUrls.mainStageUrl },
             ].map((row) => (
               <div key={row.id} className="space-y-1">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -673,7 +1182,7 @@ export function CloudflareEdgeAndMeetPanel({
                     <span>{copiedId === row.id ? 'Đã chép' : 'Sao chép'}</span>
                   </button>
                 </div>
-                <div className="px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-700 break-all">
+                <div className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-700 break-all">
                   {row.value}
                 </div>
               </div>
@@ -684,113 +1193,32 @@ export function CloudflareEdgeAndMeetPanel({
             <a
               href="/api/integrations/google-meet/manifest.json"
               download="google-meet-addon-manifest.json"
-              className="min-h-[38px] px-3 rounded-lg border border-[#0F2D52] text-[#0F2D52] hover:bg-[#0F2D52] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[36px] px-3 rounded-lg border border-[#0F2D52] text-[#0F2D52] hover:bg-[#0F2D52] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Tải Manifest Google Meet (.json)</span>
+              <span>Tải Manifest Meet (.json)</span>
             </a>
             <a
               href={draft.meetDefaultRoomUrl || 'https://meet.google.com/new'}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[38px] px-3 rounded-lg border border-slate-300 text-slate-700 hover:border-[#0F2D52] hover:text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[36px] px-3 rounded-lg border border-slate-300 text-slate-700 hover:border-[#0F2D52] hover:text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Mở Google Meet</span>
             </a>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5 text-[11px] text-slate-600">
-            <p className="font-bold text-[#0F2D52] flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-              <span>3 bước kích hoạt Google Meet Add-on cho Trung tâm (Miễn phí)</span>
-            </p>
-            <ol className="list-decimal list-inside space-y-1 leading-relaxed">
-              <li>Mở Google Cloud Console → bật <strong>Google Workspace Marketplace SDK</strong> và lấy <code>Project Number</code>.</li>
-              <li>Thêm biến <code>GOOGLE_MEET_CLOUD_PROJECT_NUMBER</code> & <code>VITE_GOOGLE_MEET_CLOUD_PROJECT_NUMBER</code> vào Secrets máy chủ.</li>
-              <li>Nhập file <code>google-meet-addon-manifest.json</code> (vừa tải ở trên) vào mục Meet Add-on Configuration → Cài nội bộ cho toàn bộ giáo viên & học sinh.</li>
-            </ol>
+          <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 text-[11px] text-slate-600 flex items-start gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Toàn bộ khóa kết nối Cloudflare (<code className="font-mono">CLOUDFLARE_API_TOKEN</code>,{' '}
+              <code className="font-mono">CLOUDFLARE_D1_DATABASE_ID</code>,{' '}
+              <code className="font-mono">CLOUDFLARE_KV_NAMESPACE_ID</code>,{' '}
+              <code className="font-mono">CLOUDFLARE_R2_SECRET_ACCESS_KEY</code>) chỉ cấu hình trong{' '}
+              <strong>Settings → Secrets</strong> ở máy chủ, không bao giờ lưu trên trình duyệt.
+            </span>
           </div>
-        </div>
-      </div>
-
-      {/* 3. ONE-CLICK DATA & MEDIA MIGRATION TO CLOUDFLARE D1 + R2 */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="text-sm font-bold text-[#0F2D52] flex items-center gap-1.5">
-              <Database className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
-              <span>Chuyển đổi Dữ liệu & Tài nguyên Media sang Cloudflare D1 + R2 (1 Chạm)</span>
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-              Hiện có <strong>{inventory.totalDatasets}</strong> tập dữ liệu ·{' '}
-              <strong>{inventory.totalRecords}</strong> bản ghi · Tổng dung lượng{' '}
-              <strong>{formatBytes(inventory.totalBytes)}</strong> (chỉ chiếm{' '}
-              <strong>{inventory.estimatedD1UsagePct}%</strong> hạn mức 5 GB miễn phí của Cloudflare D1).
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <a
-              href="/api/cloudflare/migration/d1-sql"
-              download="tks-d1-migration.sql"
-              className="min-h-[40px] px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold inline-flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Xuất SQL nạp Cloudflare D1 (.sql)</span>
-            </a>
-            <a
-              href="/api/cloudflare/migration/wrangler-toml"
-              download="wrangler.toml"
-              className="min-h-[40px] px-3.5 rounded-lg border border-[#0F2D52] text-[#0F2D52] hover:bg-[#0F2D52] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Tải cấu hình wrangler.toml</span>
-            </a>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-[11px] text-slate-500 uppercase font-mono">
-                <th className="py-2 pr-3">Tập dữ liệu</th>
-                <th className="py-2 px-3">Phân hệ nghiệp vụ</th>
-                <th className="py-2 px-3 text-right">Bản ghi</th>
-                <th className="py-2 px-3 text-right">Dung lượng</th>
-                <th className="py-2 pl-3 text-right">Đích Cloudflare</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {inventory.datasets.map((ds) => (
-                <tr key={ds.key} className="hover:bg-[#F8FAFC]">
-                  <td className="py-2.5 pr-3 font-mono text-[11px] font-semibold text-[#0F2D52]">
-                    {ds.key}
-                  </td>
-                  <td className="py-2.5 px-3 text-slate-700">{ds.category}</td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#0F2D52]">
-                    {ds.recordCount}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                    {formatBytes(ds.sizeBytes)}
-                  </td>
-                  <td className="py-2.5 pl-3 text-right font-mono text-[11px]">
-                    <span className={ds.exists ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
-                      {ds.exists ? 'D1 + R2 Sẵn sàng' : 'Chưa phát sinh'}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 text-[11px] font-mono text-slate-700 space-y-1">
-          <p className="font-sans font-bold text-[#0F2D52]">
-            Lệnh đẩy toàn bộ Dữ liệu & Kho Media lên Cloudflare Free Tier (chạy 1 lần):
-          </p>
-          <p>1. npx wrangler d1 create {draft.d1DatabaseName}</p>
-          <p>2. npx wrangler d1 execute {draft.d1DatabaseName} --remote --file=tks-d1-migration.sql</p>
-          <p>3. npx wrangler r2 bucket create {draft.r2BucketName}</p>
         </div>
       </div>
     </div>
