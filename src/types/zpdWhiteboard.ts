@@ -1,4 +1,5 @@
 import type { StudentZpdState, ZpdClassroomStudent, ZpdZone } from '../data/zpdClassroomData';
+import type { SpatialGeometrySyncState } from './spatialGeometry';
 
 export type ClassroomRole = 'teacher' | 'student' | 'parent' | 'principal';
 
@@ -537,6 +538,7 @@ export interface SharedClassroomState {
   mediaQuestions: MediaQuestionItem[];
   classRequests: ClassEnrollmentRequest[];
   parentReports: Record<string, StudentSessionReport>;
+  spatialGeometry?: SpatialGeometrySyncState;
   updatedAt: string;
 }
 
@@ -771,6 +773,7 @@ export type ClientWsEvent =
           | 'savedClusterPresets'
           | 'boardMetaOverrides'
           | 'students'
+          | 'spatialGeometry'
         >
       >;
     }
@@ -1016,6 +1019,7 @@ export type ServerWsEvent =
             | 'savedClusterPresets'
             | 'boardMetaOverrides'
             | 'students'
+            | 'spatialGeometry'
           >
         >;
         updatedAt: string;

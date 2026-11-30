@@ -46,6 +46,7 @@ import {
   Layers,
   Ungroup,
   Check,
+  Box,
 } from 'lucide-react';
 import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
@@ -135,6 +136,11 @@ import { ZoomableClassroomBlock } from './ZoomableClassroomBlock';
 import { PrincipalLiveObservationBar } from './PrincipalLiveObservationBar';
 import { DraggableFloatingSurface } from './DraggableFloatingSurface';
 import { WhipLiveStudioModal } from './WhipLiveStudioModal';
+import { SpatialGeometry3DStudio } from './SpatialGeometry3DStudio';
+import {
+  DEFAULT_SPATIAL_GEOMETRY_STATE,
+  type SpatialGeometrySyncState,
+} from '../types/spatialGeometry';
 import type { ClassroomActivityLogEntry } from '../types/recordings';
 
 interface ZpdMultiBoardClassroomProps {
@@ -607,13 +613,14 @@ export function ZpdMultiBoardClassroom({
   // Local UI preferences (not forced globally)
   const [showDistributionPanel, setShowDistributionPanel] = useState<boolean>(false);
   const [boardSurfaceModes, setBoardSurfaceModes] = useState<
-    Record<string, 'mafs' | 'whiteboard' | 'split'>
+    Record<string, 'mafs' | 'whiteboard' | 'split' | '3d'>
   >({
     'board-1': 'whiteboard',
     'board-2': 'whiteboard',
     'board-3': 'mafs',
     'board-4': 'mafs',
   });
+  const [studentView3DMode, setStudentView3DMode] = useState<'auto' | '3d' | '2d'>('auto');
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([
     'stu-1',
     'stu-3',
@@ -897,6 +904,7 @@ export function ZpdMultiBoardClassroom({
           | 'savedClusterPresets'
           | 'boardMetaOverrides'
           | 'students'
+          | 'spatialGeometry'
         >
       >
     ) => {
@@ -1257,6 +1265,54 @@ export function ZpdMultiBoardClassroom({
       payload: { boardId, board: nextBoard },
     });
   }, []);
+
+  const handleExport3DToWhiteboard = useCallback(
+    (
+      boardId: string,
+      payload: { strokes: WhiteboardStroke[]; notes: WhiteboardNote[]; summary: string }
+    ) => {
+      const currentWb = sharedState.boardWhiteboards[boardId] || EMPTY_WHITEBOARD;
+      const pages =
+        Array.isArray(currentWb.pages) && currentWb.pages.length > 0
+          ? [...currentWb.pages]
+          : [
+              {
+                id: 'pg-1',
+                title: 'Trang 1 · Bảng chính',
+                gridStyle: currentWb.gridStyle || 'dots',
+                strokes: currentWb.strokes || [],
+                notes: currentWb.notes || [],
+                mindmapNodes: currentWb.mindmapNodes || [],
+              },
+            ];
+      const activeIdx = Math.max(0, Math.min(pages.length - 1, currentWb.activePageIndex ?? 0));
+      const curPage = pages[activeIdx];
+      const updatedPage = {
+        ...curPage,
+        strokes: [...curPage.strokes, ...payload.strokes],
+        notes: [...curPage.notes, ...payload.notes],
+      };
+      pages[activeIdx] = updatedPage;
+
+      const nextBoard: BoardWhiteboardData = {
+        ...currentWb,
+        strokes: updatedPage.strokes,
+        notes: updatedPage.notes,
+        activePageIndex: activeIdx,
+        pages,
+      };
+      handleReplaceWhiteboard(boardId, nextBoard);
+      setBoardSurfaceModes((prev) => ({ ...prev, [boardId]: 'whiteboard' }));
+      appendActivityLog({
+        category: 'teacher_action',
+        actorName: currentDisplayName,
+        actorRole: 'teacher',
+        boardLabel: boardId.toUpperCase(),
+        summary: `Chiếu hình 3D nét liền/nét đứt lên Bảng trắng 2D: ${payload.summary}`,
+      });
+    },
+    [appendActivityLog, currentDisplayName, handleReplaceWhiteboard, sharedState.boardWhiteboards]
+  );
 
   const handleUndoWhiteboard = useCallback((boardId: string) => {
     clientRef.current?.send({
@@ -3287,12 +3343,14 @@ export function ZpdMultiBoardClassroom({
                   const isFocused =
                     focusedBoardId === cluster.id ||
                     (!isMerged && focusedBoardId === board.id);
+                  const explicitSurface =
+                    boardSurfaceModes[canvasKey] || boardSurfaceModes[board.id];
                   const surfaceMode =
-                    isFocused || visibleClusters.length === 1
-                      ? 'split'
-                      : boardSurfaceModes[canvasKey] ||
-                        boardSurfaceModes[board.id] ||
-                        'whiteboard';
+                    explicitSurface === '3d'
+                      ? '3d'
+                      : isFocused || visibleClusters.length === 1
+                        ? 'split'
+                        : explicitSurface || 'whiteboard';
                   const wbData = boardWhiteboards[canvasKey] || EMPTY_WHITEBOARD;
                   const wbCount = wbData.strokes.length + wbData.notes.length;
                   const boardPendingQuestions = mediaQuestions.filter(
@@ -3616,53 +3674,84 @@ export function ZpdMultiBoardClassroom({
                           })}
                         </div>
 
-                        {!isFocused && visibleClusters.length > 1 && (
-                          <div className="inline-flex rounded-md border border-slate-200 p-0.5 bg-[#F8FAFC] text-[10px]">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setBoardSurfaceModes((p) => ({ ...p, [canvasKey]: 'mafs' }))
-                              }
-                              className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
-                                surfaceMode === 'mafs'
-                                  ? 'bg-[#0F2D52] text-white'
-                                  : 'text-slate-600'
-                              }`}
-                            >
-                              Đồ thị
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setBoardSurfaceModes((p) => ({
-                                  ...p,
-                                  [canvasKey]: 'whiteboard',
-                                }))
-                              }
-                              className={`px-2 py-0.5 rounded font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                                surfaceMode === 'whiteboard'
-                                  ? 'bg-[#0F2D52] text-white'
-                                  : 'text-slate-600'
-                              }`}
-                            >
-                              <PenTool className="w-2.5 h-2.5" aria-hidden="true" />
-                              <span>Bảng ({wbCount})</span>
-                            </button>
+                        <div className="inline-flex rounded-md border border-slate-200 p-0.5 bg-[#F8FAFC] text-[10px]">
+                          {!isFocused && visibleClusters.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBoardSurfaceModes((p) => ({ ...p, [canvasKey]: 'mafs' }))
+                                }
+                                className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                                  surfaceMode === 'mafs'
+                                    ? 'bg-[#0F2D52] text-white'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                Đồ thị
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBoardSurfaceModes((p) => ({
+                                    ...p,
+                                    [canvasKey]: 'whiteboard',
+                                  }))
+                                }
+                                className={`px-2 py-0.5 rounded font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                                  surfaceMode === 'whiteboard'
+                                    ? 'bg-[#0F2D52] text-white'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                <PenTool className="w-2.5 h-2.5" aria-hidden="true" />
+                                <span>Bảng ({wbCount})</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBoardSurfaceModes((p) => ({ ...p, [canvasKey]: 'split' }))
+                                }
+                                className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                                  surfaceMode === 'split'
+                                    ? 'bg-[#0F2D52] text-white'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                Song song
+                              </button>
+                            </>
+                          )}
+                          {(isFocused || visibleClusters.length === 1) && surfaceMode === '3d' && (
                             <button
                               type="button"
                               onClick={() =>
                                 setBoardSurfaceModes((p) => ({ ...p, [canvasKey]: 'split' }))
                               }
-                              className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
-                                surfaceMode === 'split'
-                                  ? 'bg-[#0F2D52] text-white'
-                                  : 'text-slate-600'
-                              }`}
+                              className="px-2 py-0.5 rounded font-semibold text-slate-600 hover:text-[#0F2D52] cursor-pointer"
                             >
-                              Song song
+                              Quay lại Bảng 2D
                             </button>
-                          </div>
-                        )}
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBoardSurfaceModes((p) => ({
+                                ...p,
+                                [canvasKey]: surfaceMode === '3d' ? 'whiteboard' : '3d',
+                              }))
+                            }
+                            className={`px-2 py-0.5 rounded font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                              surfaceMode === '3d'
+                                ? 'bg-[#C8102E] text-white'
+                                : 'text-[#0F2D52] hover:bg-slate-200/70'
+                            }`}
+                            title="Mở phòng Hình học Không gian 3D đồng bộ cả lớp"
+                          >
+                            <Box className="w-2.5 h-2.5" aria-hidden="true" />
+                            <span>3D Không gian</span>
+                          </button>
+                        </div>
                       </div>
 
                       {/* Board Problem + Interactive Mafs / Shared Whiteboard (Independently Zoomable Per Sub-Component!) */}
@@ -3817,6 +3906,43 @@ export function ZpdMultiBoardClassroom({
                                   </div>
                                 </ZoomableClassroomBlock>
                               ) : null;
+
+                            const spatial3dBlock =
+                              surfaceMode === '3d' ? (
+                                <ZoomableClassroomBlock
+                                  key="spatial-3d"
+                                  title={`Phòng Hình Học Không Gian 3D (${board.boardNumber})`}
+                                  subtitle="Đồng bộ góc xoay, thiết diện & tọa độ Oxyz qua WebSocket"
+                                  zoomPercent={100}
+                                  onZoomChange={() => {}}
+                                >
+                                  <div className="p-2">
+                                    <SpatialGeometry3DStudio
+                                      lang={lang}
+                                      syncedState={
+                                        sharedState.spatialGeometry ||
+                                        DEFAULT_SPATIAL_GEOMETRY_STATE
+                                      }
+                                      onSyncedStateChange={(nextSg: SpatialGeometrySyncState) =>
+                                        dispatchClassroomPatch({ spatialGeometry: nextSg })
+                                      }
+                                      isLiveSynced={true}
+                                      compact={!isFocused && visibleClusters.length > 1}
+                                      canvasHeight={
+                                        isFocused || visibleClusters.length === 1 ? 390 : 300
+                                      }
+                                      authorName={currentDisplayName}
+                                      onExportToWhiteboard={(payload) =>
+                                        handleExport3DToWhiteboard(canvasKey, payload)
+                                      }
+                                    />
+                                  </div>
+                                </ZoomableClassroomBlock>
+                              ) : null;
+
+                            if (surfaceMode === '3d') {
+                              return [spatial3dBlock];
+                            }
 
                             return teacherLayout.orderMode === 'graphFirst'
                               ? [graphBlock, wbBlock]
@@ -4299,24 +4425,69 @@ export function ZpdMultiBoardClassroom({
                           }
                           isSpotlighted={sharedState.spotlight?.section === 'graph'}
                         >
-                          <div className="p-2">
-                            <InteractiveBoardMafs
-                              kind={
-                                studentShowingBridge
-                                  ? 'bridge'
-                                  : studentDisplayedProblemBoard.graphKind
-                              }
-                              height={220}
-                              interactive={activeStudentRule.syncMode === 'independent'}
-                              slopeParam={slopeParam}
-                              interceptParam={interceptParam}
-                              tangentX={tangentX}
-                              onTangentXChange={
-                                activeStudentRule.syncMode === 'independent'
-                                  ? (nextX) => dispatchClassroomPatch({ tangentX: nextX })
-                                  : undefined
-                              }
-                            />
+                          <div className="p-2 space-y-2">
+                            {(() => {
+                              const showingStudent3D =
+                                studentView3DMode === '3d' ||
+                                (studentView3DMode === 'auto' &&
+                                  Boolean(sharedState.spatialGeometry));
+                              return (
+                                <>
+                                  <div className="flex items-center justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setStudentView3DMode(showingStudent3D ? '2d' : '3d')
+                                      }
+                                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                                        showingStudent3D
+                                          ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                                          : 'bg-white text-[#0F2D52] border-slate-300 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <Box className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>
+                                        {showingStudent3D
+                                          ? 'Chuyển về Đồ thị 2D Mafs'
+                                          : 'Mở Không gian 3D (Đồng bộ Thầy)'}
+                                      </span>
+                                    </button>
+                                  </div>
+                                  {showingStudent3D ? (
+                                    <SpatialGeometry3DStudio
+                                      lang={lang}
+                                      syncedState={
+                                        sharedState.spatialGeometry ||
+                                        DEFAULT_SPATIAL_GEOMETRY_STATE
+                                      }
+                                      readOnly={activeStudentRule.syncMode === 'follow-teacher'}
+                                      isLiveSynced={activeStudentRule.syncMode === 'follow-teacher'}
+                                      compact
+                                      canvasHeight={300}
+                                      authorName={activeStudent.name}
+                                    />
+                                  ) : (
+                                    <InteractiveBoardMafs
+                                      kind={
+                                        studentShowingBridge
+                                          ? 'bridge'
+                                          : studentDisplayedProblemBoard.graphKind
+                                      }
+                                      height={220}
+                                      interactive={activeStudentRule.syncMode === 'independent'}
+                                      slopeParam={slopeParam}
+                                      interceptParam={interceptParam}
+                                      tangentX={tangentX}
+                                      onTangentXChange={
+                                        activeStudentRule.syncMode === 'independent'
+                                          ? (nextX) => dispatchClassroomPatch({ tangentX: nextX })
+                                          : undefined
+                                      }
+                                    />
+                                  )}
+                                </>
+                              );
+                            })()}
                           </div>
                         </ZoomableClassroomBlock>
 
@@ -4904,6 +5075,32 @@ export function ZpdMultiBoardClassroom({
             boardLabel: targetBoardId.toUpperCase(),
             summary: `Dùng Máy tính chuẩn Bộ GD&ĐT chèn kết quả lên bảng: ${resultText}`,
           });
+        }}
+        onSendOxyzTo3D={(vecU, vecV) => {
+          const targetBoardId =
+            calcTargetBoardId ||
+            (roleView === 'student' ? studentResolvedBoard.id : focusedBoardId || 'board-1');
+          const baseSg = sharedState.spatialGeometry || DEFAULT_SPATIAL_GEOMETRY_STATE;
+          const nextSg: SpatialGeometrySyncState = {
+            ...baseSg,
+            activeTab: 'oxyz',
+            cameraPreset: 'oxyz_iso',
+            oxyz: {
+              ...baseSg.oxyz,
+              vecU,
+              vecV,
+              showCrossProduct: true,
+              showParallelogram: true,
+            },
+            updatedAt: new Date().toISOString(),
+          };
+          if (roleView === 'teacher') {
+            dispatchClassroomPatch({ spatialGeometry: nextSg });
+            setBoardSurfaceModes((prev) => ({ ...prev, [targetBoardId]: '3d' }));
+          } else {
+            setStudentView3DMode('3d');
+          }
+          setShowMoetCalculator(false);
         }}
       />
 

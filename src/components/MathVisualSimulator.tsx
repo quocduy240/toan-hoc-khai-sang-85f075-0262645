@@ -1,15 +1,16 @@
 import { useState, useMemo } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { Box, RotateCcw } from 'lucide-react';
 import type { Lang } from '../types/app';
+import { SpatialGeometry3DStudio } from './SpatialGeometry3DStudio';
 
 interface MathVisualSimulatorProps {
   lang: Lang;
 }
 
-type SimMode = 'parabola' | 'triangle';
+type SimMode = 'spatial3d' | 'parabola' | 'triangle';
 
 export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
-  const [simMode, setSimMode] = useState<SimMode>('parabola');
+  const [simMode, setSimMode] = useState<SimMode>('spatial3d');
 
   // Quadratic y = a*x^2 + b*x + c
   const [a, setA] = useState<number>(1);
@@ -77,7 +78,19 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
     <div className="flex flex-col h-full">
       {/* Sub-mode switcher */}
       <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-[#0D1E34] flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1 p-1 bg-[#0F2D52] border border-white/10 rounded-lg">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#0F2D52] border border-white/10 rounded-lg">
+          <button
+            type="button"
+            onClick={() => setSimMode('spatial3d')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              simMode === 'spatial3d'
+                ? 'bg-[#C8102E] text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Box className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{lang === 'vi' ? 'Hình Không Gian 3D' : '3D Spatial Geometry'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setSimMode('parabola')}
@@ -102,18 +115,24 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleReset}
-          className="h-8 px-2.5 rounded-md border border-white/15 text-xs text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{lang === 'vi' ? 'Mặc định' : 'Reset'}</span>
-        </button>
+        {simMode !== 'spatial3d' && (
+          <button
+            type="button"
+            onClick={handleReset}
+            className="h-8 px-2.5 rounded-md border border-white/15 text-xs text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{lang === 'vi' ? 'Mặc định' : 'Reset'}</span>
+          </button>
+        )}
       </div>
 
-      {/* Main Interactive Stage */}
-      <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+      {simMode === 'spatial3d' ? (
+        <div className="p-3 sm:p-4 flex-1">
+          <SpatialGeometry3DStudio lang={lang} canvasHeight={330} compact />
+        </div>
+      ) : (
+        <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
           {/* Interactive SVG Coordinate Canvas (7 cols) */}
           <div className="md:col-span-7 bg-[#0F2D52] border border-white/12 rounded-lg p-3">
@@ -460,7 +479,8 @@ export function MathVisualSimulator({ lang }: MathVisualSimulatorProps) {
             ? 'Hãy thử trượt đỉnh A ngang dọc đường song song xanh: cạnh AB và AC thay đổi liên tục nhưng diện tích S hoàn toàn bất biến! Đây là chìa khóa giải hàng loạt bài toán tỷ số diện tích THCS.'
             : 'Slide apex A horizontally along the dashed parallel line: sides AB and AC stretch, yet area S remains strictly invariant.'}
         </div>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

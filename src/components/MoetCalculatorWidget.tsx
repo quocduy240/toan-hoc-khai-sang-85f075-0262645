@@ -59,6 +59,7 @@ export interface MoetCalculatorWidgetProps {
     payload: Omit<CalcMirrorKeystroke, 'teacherName' | 'timestampMs'>
   ) => void;
   onLogExamEntry?: (entry: ExamCalcKeyLogEntry) => void;
+  onSendOxyzTo3D?: (vecU: [number, number, number], vecV: [number, number, number]) => void;
 }
 
 type CalcTabMode = 'calc' | 'eqn' | 'table' | 'calculus' | 'oxyz';
@@ -90,6 +91,7 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   incomingMirror = null,
   onBroadcastKeystroke,
   onLogExamEntry,
+  onSendOxyzTo3D,
 }) => {
   const [config, setConfig] = useState<PlatformGovernanceConfig>(
     () => governanceConfig || createInitialPlatformGovernanceConfig()
@@ -1442,6 +1444,30 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
                   <p>
                     <strong>Góc ∠(u, v) ≈</strong> {formatNumberDisplay(oxyzOut.angleDeg)}°
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const uTuple: [number, number, number] = [
+                        Number(vecU[0]) || 0,
+                        Number(vecU[1]) || 0,
+                        Number(vecU[2]) || 0,
+                      ];
+                      const vTuple: [number, number, number] = [
+                        Number(vecV[0]) || 0,
+                        Number(vecV[1]) || 0,
+                        Number(vecV[2]) || 0,
+                      ];
+                      window.dispatchEvent(
+                        new CustomEvent('tks:send-oxyz-to-3d', {
+                          detail: { vecU: uTuple, vecV: vTuple },
+                        })
+                      );
+                      onSendOxyzTo3D?.(uTuple, vTuple);
+                    }}
+                    className="mt-2 w-full py-1.5 px-3 rounded-md bg-[#0F2D52] hover:bg-[#193E6E] text-white font-sans text-xs font-bold cursor-pointer"
+                  >
+                    Dựng trực quan 2 vector & [u, v] trong không gian 3D Oxyz →
+                  </button>
                 </div>
               )}
             </div>

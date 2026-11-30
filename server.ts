@@ -827,7 +827,7 @@ const aiRouteRateLimiter = createSlidingRateLimiter({
   errorMessageVi: 'Bạn đã gửi quá nhiều yêu cầu AI trong 1 phút',
 });
 app.use(
-  /^\/api\/(tutor|diagnostic|autopilot\/(article|seo|promo-report)|ops\/(triage-proposal|process-insights)|upgrade-proposals(\/batch-md|\/[^/]+\/regenerate-md)?|zpd\/(analyze-session|suggest-clusters|handwriting-to-latex)|exam-studio\/ai-generate-exam|recordings\/ai-(seo|moderate)|live-suite\/(clips\/generate|zalo-digest\/generate|exam\/grade)|handbook\/explain-term|calculator\/diagnose-keylog|explanations\/tier[13]|parent\/session-digest)/,
+  /^\/api\/(tutor|diagnostic|autopilot\/(article|seo|promo-report)|ops\/(triage-proposal|process-insights)|upgrade-proposals(\/batch-md|\/[^/]+\/regenerate-md)?|zpd\/(analyze-session|suggest-clusters|handwriting-to-latex)|exam-studio\/ai-generate-exam|recordings\/ai-(seo|moderate)|live-suite\/(clips\/generate|zalo-digest\/generate|exam\/grade)|handbook\/explain-term|spatial-geometry\/parse-problem|calculator\/diagnose-keylog|explanations\/tier[13]|parent\/session-digest)/,
   aiRouteRateLimiter
 );
 
@@ -5428,6 +5428,168 @@ app.post('/api/handbook/explain-term', async (req: Request, res: Response) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Lỗi kết nối AI giải thích cụm từ.';
     res.status(502).json({ error: `Không thể gọi Gemini giải thích lúc này: ${msg}` });
+  }
+});
+
+const ALLOWED_SPATIAL_SOLID_KINDS = new Set([
+  'pyramid_square',
+  'pyramid_perp',
+  'tetrahedron',
+  'prism_tri',
+  'cube',
+  'cone',
+  'cylinder',
+  'sphere',
+]);
+
+app.post('/api/spatial-geometry/parse-problem', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as { problemText?: string };
+  const problemText = cleanText(body.problemText, 1200);
+  if (problemText.length < 6) {
+    res.status(400).json({ error: 'Vui lòng nhập nội dung đề bài hình học không gian (tối thiểu 6 ký tự).' });
+    return;
+  }
+
+  const buildHeuristicFallback = () => {
+    const lower = problemText.toLowerCase();
+    let solidKind = 'pyramid_perp';
+    if (/lăng trụ|prism|abc\.a'b'c'/.test(lower)) solidKind = 'prism_tri';
+    else if (/lập phương|hình hộp|abcd\.a'b'c'd'/.test(lower)) solidKind = 'cube';
+    else if (/hình nón|nón tròn xoay/.test(lower)) solidKind = 'cone';
+    else if (/hình trụ|trụ tròn xoay/.test(lower)) solidKind = 'cylinder';
+    else if (/mặt cầu|hình cầu/.test(lower)) solidKind = 'sphere';
+    else if (/sa\s*(⊥|vuông góc|vuong goc)/.test(lower)) solidKind = 'pyramid_perp';
+    else if (/chóp tứ giác đều|chóp đều/.test(lower)) solidKind = 'pyramid_square';
+    else if (/tứ diện|s\.abc(?![d\w])/.test(lower)) solidKind = 'tetrahedron';
+    else if (/s\.abcd/.test(lower)) solidKind = 'pyramid_perp';
+
+    const sectionEnabled = /thiết diện|giao tuyến|mặt phẳng\s*\([mnpijk]/i.test(problemText);
+    const angleVisual = /nhị diện|góc giữa hai mặt phẳng|mặt bên/i.test(problemText)
+      ? 'dihedral'
+      : /góc giữa.*đáy|góc giữa.*mặt phẳng/i.test(problemText)
+        ? 'line_base'
+        : 'dihedral';
+
+    return {
+      title: 'Mô hình 3D phân tích từ đề bài',
+      summaryVi: 'Đã tự động dựng khối không gian tương ứng theo giả thiết chính của đề bài.',
+      solidKind,
+      baseSize: 3.6,
+      height: 3.8,
+      angleVisual,
+      sectionEnabled,
+      hintsZpd: [
+        'Tầng 1 (Quan sát): Xoay mô hình 3D để phân biệt nét liền/nét đứt và nhận diện chân đường cao.',
+        'Tầng 2 (Dựng yếu tố phụ): Từ chân đường cao, kẻ vuông góc tới giao tuyến hoặc nối tạo tam giác vuông đặc trưng.',
+        'Tầng 3 (Khai sáng): Bật mặt cắt thiết diện / góc và áp dụng hệ thức lượng tính toán chính xác.',
+      ],
+      keyFormulaLatex: 'V = \\frac{1}{3} S_{\\text{đáy}} \\cdot h',
+      source: 'analytical-parser',
+    };
+  };
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.json(buildHeuristicFallback());
+    return;
+  }
+
+  try {
+    const prompt = [
+      wrapUntrustedForLlm('spatialGeometryProblem', problemText, 1200),
+      'Hãy phân tích đề bài hình học không gian trên thành cấu hình JSON để dựng trực quan trong mô phỏng 3D.',
+      'solidKind chỉ chọn 1 trong: pyramid_square, pyramid_perp, tetrahedron, prism_tri, cube, cone, cylinder, sphere.',
+      'angleVisual chỉ chọn 1 trong: none, line_base, dihedral.',
+      'baseSize và height là số thực trong đoạn [1.8, 5.2].',
+      'hintsZpd gồm đúng 3 gợi ý ngắn theo 3 tầng ZPD (Tầng 1: quan sát; Tầng 2: dựng hình phụ; Tầng 3: tính toán/chứng minh).',
+    ].join('\n');
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        systemInstruction: `Bạn là giáo viên chuyên Toán Hình học Không gian THPT của Toán Học Khai Sáng. Chỉ trả về JSON hợp lệ, ngắn gọn, chính xác sư phạm.\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+        maxOutputTokens: 750,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            summaryVi: { type: Type.STRING },
+            solidKind: { type: Type.STRING },
+            baseSize: { type: Type.NUMBER },
+            height: { type: Type.NUMBER },
+            angleVisual: { type: Type.STRING },
+            sectionEnabled: { type: Type.BOOLEAN },
+            hintsZpd: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            keyFormulaLatex: { type: Type.STRING },
+          },
+          required: [
+            'title',
+            'summaryVi',
+            'solidKind',
+            'baseSize',
+            'height',
+            'angleVisual',
+            'sectionEnabled',
+            'hintsZpd',
+            'keyFormulaLatex',
+          ],
+        },
+      },
+    });
+
+    const raw = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    const fallback = buildHeuristicFallback();
+    const solidKind =
+      typeof raw.solidKind === 'string' && ALLOWED_SPATIAL_SOLID_KINDS.has(raw.solidKind)
+        ? raw.solidKind
+        : fallback.solidKind;
+    const angleVisual =
+      raw.angleVisual === 'none' || raw.angleVisual === 'line_base' || raw.angleVisual === 'dihedral'
+        ? raw.angleVisual
+        : fallback.angleVisual;
+    const baseSize =
+      typeof raw.baseSize === 'number' && Number.isFinite(raw.baseSize)
+        ? Math.max(1.8, Math.min(5.2, raw.baseSize))
+        : fallback.baseSize;
+    const height =
+      typeof raw.height === 'number' && Number.isFinite(raw.height)
+        ? Math.max(1.8, Math.min(5.2, raw.height))
+        : fallback.height;
+    const rawHints = Array.isArray(raw.hintsZpd)
+      ? raw.hintsZpd
+          .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+          .slice(0, 3)
+          .map((h) => sanitizeLlmOutputText(h).slice(0, 260))
+      : [];
+    const hintsZpd: [string, string, string] = [
+      rawHints[0] || fallback.hintsZpd[0],
+      rawHints[1] || fallback.hintsZpd[1],
+      rawHints[2] || fallback.hintsZpd[2],
+    ];
+
+    res.json({
+      title: sanitizeLlmOutputText(typeof raw.title === 'string' ? raw.title : fallback.title).slice(0, 120),
+      summaryVi: sanitizeLlmOutputText(
+        typeof raw.summaryVi === 'string' ? raw.summaryVi : fallback.summaryVi
+      ).slice(0, 280),
+      solidKind,
+      baseSize,
+      height,
+      angleVisual,
+      sectionEnabled: typeof raw.sectionEnabled === 'boolean' ? raw.sectionEnabled : fallback.sectionEnabled,
+      hintsZpd,
+      keyFormulaLatex: sanitizeLlmOutputText(
+        typeof raw.keyFormulaLatex === 'string' ? raw.keyFormulaLatex : fallback.keyFormulaLatex
+      ).slice(0, 180),
+      source: 'gemini-4-hydrogen',
+    });
+  } catch {
+    res.json(buildHeuristicFallback());
   }
 });
 
@@ -11182,6 +11344,36 @@ async function startServer() {
             }
             safePatch.boardMetaOverrides = nextOverrides;
             room.state.boardMetaOverrides = nextOverrides;
+          }
+          if (patch.spatialGeometry && typeof patch.spatialGeometry === 'object') {
+            try {
+              const serialized = JSON.stringify(patch.spatialGeometry);
+              if (serialized.length <= 24_000) {
+                const rawSg = patch.spatialGeometry;
+                const cleanSg = {
+                  ...rawSg,
+                  solidKind: ALLOWED_SPATIAL_SOLID_KINDS.has(rawSg.solidKind)
+                    ? rawSg.solidKind
+                    : 'pyramid_perp',
+                  baseSize: Math.max(1.4, Math.min(6, Number(rawSg.baseSize) || 3.6)),
+                  height: Math.max(1.4, Math.min(6, Number(rawSg.height) || 3.8)),
+                  unfoldProgress: Math.max(0, Math.min(1, Number(rawSg.unfoldProgress) || 0)),
+                  customPoints: Array.isArray(rawSg.customPoints)
+                    ? rawSg.customPoints.slice(0, 16)
+                    : [],
+                  customSegments: Array.isArray(rawSg.customSegments)
+                    ? rawSg.customSegments.slice(0, 20)
+                    : [],
+                  activeProblemTitle: rawSg.activeProblemTitle
+                    ? cleanText(rawSg.activeProblemTitle, 140)
+                    : undefined,
+                };
+                safePatch.spatialGeometry = cleanSg;
+                room.state.spatialGeometry = cleanSg;
+              }
+            } catch {
+              // Ignore malformed spatialGeometry payloads
+            }
           }
 
           room.state.version += 1;
