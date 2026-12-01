@@ -19,6 +19,7 @@ import { DraggableFloatingSurface } from './DraggableFloatingSurface';
 
 interface StudioCompanionDockProps {
   lang: Lang;
+  isAdmin?: boolean;
   onOpenCms: () => void;
   onOpenAutopilot: () => void;
   onJumpToBooking: () => void;
@@ -28,6 +29,7 @@ type CompanionTab = 'rationales' | 'roadmap' | 'ownership' | 'request';
 
 export function StudioCompanionDock({
   lang,
+  isAdmin = false,
   onOpenCms,
   onOpenAutopilot,
   onJumpToBooking,
@@ -231,23 +233,25 @@ export function StudioCompanionDock({
                 </div>
               </button>
 
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpenPanel('companion');
-                  setMenuOpen(false);
-                }}
-                className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-slate-50 text-left flex items-center gap-2.5 text-xs font-semibold text-[#0F2D52] cursor-pointer"
-              >
-                <Layers className="w-4 h-4 text-[#0F2D52] shrink-0" aria-hidden="true" />
-                <div className="min-w-0">
-                  <p className="truncate">{lang === 'vi' ? 'Hồ sơ Thiết kế & Lộ trình' : 'Studio Companion'}</p>
-                  <p className="text-[10px] font-normal text-slate-500 truncate">
-                    {lang === 'vi' ? 'Minh bạch vận hành & góp ý' : 'Design & roadmap'}
-                  </p>
-                </div>
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenPanel('companion');
+                    setMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-slate-50 text-left flex items-center gap-2.5 text-xs font-semibold text-[#0F2D52] cursor-pointer"
+                >
+                  <Layers className="w-4 h-4 text-[#0F2D52] shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="truncate">{lang === 'vi' ? 'Hồ sơ Thiết kế & Lộ trình' : 'Studio Companion'}</p>
+                    <p className="text-[10px] font-normal text-slate-500 truncate">
+                      {lang === 'vi' ? 'Minh bạch vận hành & góp ý' : 'Design & roadmap'}
+                    </p>
+                  </div>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -325,7 +329,8 @@ export function StudioCompanionDock({
         onJumpToBooking={onJumpToBooking}
       />
 
-      {/* Collapsible Draggable Studio Companion Panel */}
+      {/* Collapsible Draggable Studio Companion Panel (Admin Only) */}
+      {isAdmin && (
       <DraggableFloatingSurface
         storageKey="tks-studio-companion"
         isOpen={openPanel === 'companion'}
@@ -618,6 +623,7 @@ export function StudioCompanionDock({
           </div>
         </div>
       </DraggableFloatingSurface>
+      )}
     </>
   );
 }

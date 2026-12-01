@@ -193,6 +193,7 @@ export const VisualWorkflowStepper: React.FC<VisualWorkflowStepperProps> = ({
 interface EcosystemVisualMapProps {
   activeSurface: HandbookSurface;
   activeChapterId: string;
+  showBackendMap?: boolean;
   onSelectNode: (surface: HandbookSurface, chapterId: string) => void;
 }
 
@@ -315,6 +316,7 @@ const BACKEND_MAP_NODES: Array<{
 export const EcosystemVisualMap: React.FC<EcosystemVisualMapProps> = ({
   activeSurface,
   activeChapterId,
+  showBackendMap = false,
   onSelectNode,
 }) => {
   return (
@@ -322,22 +324,24 @@ export const EcosystemVisualMap: React.FC<EcosystemVisualMapProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div>
           <h2 className="text-sm font-bold text-[#0F2D52]">
-            Bản Đồ Trực Quan Toàn Hệ Sinh Thái (Frontend ↔ Backend)
+            {showBackendMap
+              ? 'Bản Đồ Trực Quan Toàn Hệ Sinh Thái (Frontend ↔ Backend)'
+              : 'Bản Đồ Trực Quan Hành Trình Dạy & Học'}
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
-            Chạm vào bất kỳ khối chức năng nào bên dưới để mở thẳng hướng dẫn từng bước và sơ đồ nút bấm tương ứng.
+            Chạm vào bất kỳ khối chức năng nào bên dưới để mở thẳng hướng dẫn từng bước tương ứng.
           </p>
         </div>
         <span className="text-xs font-mono text-slate-500 shrink-0">
-          6 Luồng Frontend · 4 Trụ cột Backend
+          {showBackendMap ? '6 Luồng Frontend · 4 Trụ cột Backend' : '6 Không gian Học tập'}
         </span>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      <div className={`grid grid-cols-1 ${showBackendMap ? 'xl:grid-cols-2' : ''} gap-4`}>
         {/* Frontend Visual Column */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between text-xs font-bold text-[#0F2D52] px-1">
-            <span>A. Giao Diện Dạy & Học (Frontend)</span>
+            <span>{showBackendMap ? 'A. Giao Diện Dạy & Học (Frontend)' : 'Các Không Gian Dạy & Học'}</span>
             <span className="font-normal text-slate-500">Thầy · Trò · Phụ huynh</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -392,63 +396,65 @@ export const EcosystemVisualMap: React.FC<EcosystemVisualMapProps> = ({
           </div>
         </div>
 
-        {/* Backend Visual Column */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold text-[#0F2D52] px-1">
-            <span>B. Trung Tâm Quản Trị 4 Trụ Cột (Backend)</span>
-            <span className="font-normal text-slate-500">SuperAdmin · Admin · GV</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {BACKEND_MAP_NODES.map((item) => {
-              const Icon = item.icon;
-              const isCurrent =
-                activeSurface === 'backend' && activeChapterId === item.chapterId;
-              return (
-                <button
-                  key={item.chapterId}
-                  type="button"
-                  onClick={() => onSelectNode('backend', item.chapterId)}
-                  className={`text-left rounded-lg border p-3 transition-colors cursor-pointer space-y-1.5 ${
-                    isCurrent
-                      ? 'border-[#C8102E] bg-[#C8102E] text-white'
-                      : 'border-slate-200 bg-[#F8FAFC] hover:border-[#C8102E] hover:bg-white text-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold">
-                      <Icon
+        {/* Backend Visual Column (Only shown inside Backend Handbook) */}
+        {showBackendMap && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-bold text-[#0F2D52] px-1">
+              <span>B. Trung Tâm Quản Trị 4 Trụ Cột (Backend)</span>
+              <span className="font-normal text-slate-500">SuperAdmin · Admin · GV</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {BACKEND_MAP_NODES.map((item) => {
+                const Icon = item.icon;
+                const isCurrent =
+                  activeSurface === 'backend' && activeChapterId === item.chapterId;
+                return (
+                  <button
+                    key={item.chapterId}
+                    type="button"
+                    onClick={() => onSelectNode('backend', item.chapterId)}
+                    className={`text-left rounded-lg border p-3 transition-colors cursor-pointer space-y-1.5 ${
+                      isCurrent
+                        ? 'border-[#C8102E] bg-[#C8102E] text-white'
+                        : 'border-slate-200 bg-[#F8FAFC] hover:border-[#C8102E] hover:bg-white text-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold">
+                        <Icon
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isCurrent ? 'text-white' : 'text-[#0F2D52]'
+                          }`}
+                        />
+                        <span>Mục {item.code}</span>
+                      </span>
+                      <ArrowRight
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          isCurrent ? 'text-white' : 'text-[#0F2D52]'
+                          isCurrent ? 'text-white/80' : 'text-slate-400'
                         }`}
                       />
-                      <span>Mục {item.code}</span>
-                    </span>
-                    <ArrowRight
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        isCurrent ? 'text-white/80' : 'text-slate-400'
+                    </div>
+                    <div className="text-xs font-bold leading-snug">{item.title}</div>
+                    <div
+                      className={`text-[11px] leading-snug ${
+                        isCurrent ? 'text-rose-100' : 'text-slate-600'
                       }`}
-                    />
-                  </div>
-                  <div className="text-xs font-bold leading-snug">{item.title}</div>
-                  <div
-                    className={`text-[11px] leading-snug ${
-                      isCurrent ? 'text-rose-100' : 'text-slate-600'
-                    }`}
-                  >
-                    {item.summary}
-                  </div>
-                  <div
-                    className={`text-[10px] font-mono truncate pt-0.5 ${
-                      isCurrent ? 'text-white/90' : 'text-slate-500'
-                    }`}
-                  >
-                    {item.routeHint}
-                  </div>
-                </button>
-              );
-            })}
+                    >
+                      {item.summary}
+                    </div>
+                    <div
+                      className={`text-[10px] font-mono truncate pt-0.5 ${
+                        isCurrent ? 'text-white/90' : 'text-slate-500'
+                      }`}
+                    >
+                      {item.routeHint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </section>
   );

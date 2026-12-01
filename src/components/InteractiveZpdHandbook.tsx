@@ -988,6 +988,7 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
                 <EcosystemVisualMap
                   activeSurface={activeSurface}
                   activeChapterId={activeChapter.id}
+                  showBackendMap={activeSurface === 'backend'}
                   onSelectNode={(targetSurface, targetChapterId) => {
                     handleJumpCrossLink(targetSurface, targetChapterId);
                   }}

@@ -10,8 +10,7 @@ import {
   RecordingChapter,
   RecordingsSnapshot,
   YoutubePublishConfig,
-  createInitialExplanationThreads,
-  createInitialRecordingsSnapshot,
+  createInitialYoutubeConfig,
 } from '../types/recordings';
 
 export function extractYoutubeIdFromUrl(url: string): string | null {
@@ -212,12 +211,26 @@ run().catch((err) => {
 }
 
 export async function fetchRecordingsSnapshot(): Promise<RecordingsSnapshot> {
+  const emptySnapshot: RecordingsSnapshot = {
+    config: createInitialYoutubeConfig(),
+    recordings: [],
+    updatedAt: '',
+  };
   try {
     const res = await fetch('/api/recordings');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as RecordingsSnapshot;
+    if (!res.ok) return emptySnapshot;
+    const raw = (await res.json()) as Record<string, unknown> | null;
+    const payload = (raw && typeof raw === 'object' && 'data' in raw && raw.data && typeof raw.data === 'object'
+      ? raw.data
+      : raw) as Partial<RecordingsSnapshot> | null;
+    if (!payload) return emptySnapshot;
+    return {
+      config: payload.config ?? emptySnapshot.config,
+      recordings: Array.isArray(payload.recordings) ? payload.recordings : [],
+      updatedAt: typeof payload.updatedAt === 'string' ? payload.updatedAt : '',
+    };
   } catch {
-    return createInitialRecordingsSnapshot();
+    return emptySnapshot;
   }
 }
 
@@ -419,14 +432,16 @@ export async function fetchExplanationThreadsApi(
     if (targetId) params.set('targetId', targetId);
     const qs = params.toString();
     const res = await fetch(`/api/explanations${qs ? `?${qs}` : ''}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as { threads: ExplanationThread[] };
-    return data.threads || [];
+    if (!res.ok) return [];
+    const raw = (await res.json()) as { threads?: ExplanationThread[]; data?: { threads?: ExplanationThread[] } };
+    const list = Array.isArray(raw.threads)
+      ? raw.threads
+      : Array.isArray(raw.data?.threads)
+      ? raw.data.threads
+      : [];
+    return list;
   } catch {
-    const seed = createInitialExplanationThreads();
-    return seed.filter(
-      (t) => (!targetType || t.targetType === targetType) && (!targetId || t.targetId === targetId)
-    );
+    return [];
   }
 }
 

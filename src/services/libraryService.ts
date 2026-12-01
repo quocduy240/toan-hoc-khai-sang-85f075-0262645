@@ -87,7 +87,15 @@ export function isDirectVideoFileUrl(rawUrl: string): boolean {
 export async function fetchLibrarySnapshot(): Promise<LibrarySnapshot> {
   const res = await fetch('/api/library');
   if (!res.ok) throw new Error('Không thể tải dữ liệu thư viện.');
-  return (await res.json()) as LibrarySnapshot;
+  const raw = (await res.json()) as Record<string, unknown> | null;
+  const payload = (raw && typeof raw === 'object' && 'data' in raw && raw.data && typeof raw.data === 'object'
+    ? raw.data
+    : raw) as Partial<LibrarySnapshot> | null;
+  return {
+    resources: Array.isArray(payload?.resources) ? payload.resources : [],
+    folders: Array.isArray(payload?.folders) ? payload.folders : [],
+    updatedAt: typeof payload?.updatedAt === 'string' ? payload.updatedAt : '',
+  };
 }
 
 export async function createLibraryResourceApi(

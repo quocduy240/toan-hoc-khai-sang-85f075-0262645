@@ -22,10 +22,6 @@ import type {
   CalculatorStoreSku,
   DiscountVoucherRule,
 } from '../types/examStudioAndCommerce';
-import {
-  DEFAULT_CALCULATOR_STORE_SKUS,
-  DEFAULT_DISCOUNT_VOUCHERS,
-} from '../types/examStudioAndCommerce';
 
 const SKU_IMAGE_MAP: Record<string, string> = {
   'sku-casio-580vnx': '/src/assets/images/calc_casio_580vnx_1795765537178.jpg',
@@ -58,8 +54,8 @@ export const CalculatorStoreModal: React.FC<CalculatorStoreModalProps> = ({
   initialAffiliateCode = '',
 }) => {
   const [viewTab, setViewTab] = useState<'shop' | 'affiliate'>('shop');
-  const [skus, setSkus] = useState<CalculatorStoreSku[]>(DEFAULT_CALCULATOR_STORE_SKUS);
-  const [vouchers, setVouchers] = useState<DiscountVoucherRule[]>(DEFAULT_DISCOUNT_VOUCHERS);
+  const [skus, setSkus] = useState<CalculatorStoreSku[]>([]);
+  const [vouchers, setVouchers] = useState<DiscountVoucherRule[]>([]);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
@@ -82,8 +78,8 @@ export const CalculatorStoreModal: React.FC<CalculatorStoreModalProps> = ({
   const [confirmedOrder, setConfirmedOrder] = useState<CalculatorOrderRecord | null>(null);
 
   // Affiliate self-registration state
-  const [affName, setAffName] = useState<string>(defaultBuyerName || 'ThS. Nguyễn Minh Khôi');
-  const [affEmail, setAffEmail] = useState<string>(defaultBuyerEmail || 'thaykhoi.tks@gmail.com');
+  const [affName, setAffName] = useState<string>(defaultBuyerName || '');
+  const [affEmail, setAffEmail] = useState<string>(defaultBuyerEmail || '');
   const [affRole, setAffRole] = useState<'teacher' | 'student'>(
     buyerRole === 'teacher' ? 'teacher' : 'student'
   );
@@ -115,27 +111,35 @@ export const CalculatorStoreModal: React.FC<CalculatorStoreModalProps> = ({
     let active = true;
     fetch('/api/commerce/store')
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        if (Array.isArray(data.skus) && data.skus.length > 0) {
+      .then((raw) => {
+        if (!active || !raw) return;
+        const data = (raw && typeof raw === 'object' && 'data' in raw && raw.data && typeof raw.data === 'object'
+          ? raw.data
+          : raw) as { skus?: CalculatorStoreSku[]; vouchers?: DiscountVoucherRule[] };
+        if (Array.isArray(data.skus)) {
           setSkus(data.skus);
-          // Pre-add highlighted model if cart is empty
-          setCart((prev) => {
-            if (Object.keys(prev).length > 0) return prev;
-            const match = highlightModelName
-              ? (data.skus as CalculatorStoreSku[]).find((s) =>
-                  s.name.toLowerCase().includes(highlightModelName.toLowerCase().slice(0, 8))
-                )
-              : null;
-            const initialSku = match || data.skus[0];
-            return initialSku ? { [initialSku.id]: 1 } : prev;
-          });
+          if (data.skus.length > 0) {
+            setCart((prev) => {
+              if (Object.keys(prev).length > 0) return prev;
+              const match = highlightModelName
+                ? data.skus!.find((s) =>
+                    s.name.toLowerCase().includes(highlightModelName.toLowerCase().slice(0, 8))
+                  )
+                : null;
+              const initialSku = match || data.skus![0];
+              return initialSku ? { [initialSku.id]: 1 } : prev;
+            });
+          }
         }
-        if (Array.isArray(data.vouchers) && data.vouchers.length > 0) {
+        if (Array.isArray(data.vouchers)) {
           setVouchers(data.vouchers);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!active) return;
+        setSkus([]);
+        setVouchers([]);
+      });
     return () => {
       active = false;
     };

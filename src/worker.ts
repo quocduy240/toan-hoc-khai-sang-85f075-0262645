@@ -1329,18 +1329,14 @@ export default {
       if (pathname === '/api/health' && method === 'GET') {
         return jsonResponse(request, env, {
           ok: true,
-          runtime: 'cloudflare-workers',
-          bindings: {
-            db: Boolean(env.DB),
-            kv: Boolean(env.KV),
-            r2: Boolean(env.R2),
-            assets: Boolean(env.ASSETS),
-          },
+          status: 'healthy',
           timestamp: new Date().toISOString(),
         });
       }
 
       if (pathname === '/api/infra/cloudflare/status' && method === 'GET') {
+        const authError = await requireAdminBearer(request, env);
+        if (authError) return authError;
         return jsonResponse(request, env, {
           ok: true,
           mode: 'cloudflare-workers-native',
@@ -1361,6 +1357,8 @@ export default {
       }
 
       if (pathname === '/api/files' && method === 'GET') {
+        const authError = await requireAdminBearer(request, env);
+        if (authError) return authError;
         return await handleFileList(request, env, ctx);
       }
 
@@ -1378,6 +1376,30 @@ export default {
       const collectionMeta = COLLECTION_ROUTE_MAP[pathname];
       if (collectionMeta) {
         if (method === 'GET') {
+          if (pathname === '/api/erp/bootstrap') {
+            const adminErr = await requireAdminBearer(request, env);
+            if (adminErr) {
+              // Unauthenticated public storefront only receives published catalog & active campaigns (no accounting/orders/tax/internal data)
+              const row = await env.DB.prepare(
+                `SELECT payload_json, updated_at FROM tks_d1_collections WHERE collection_key = ?`
+              )
+                .bind(collectionMeta.collectionKey)
+                .first<{ payload_json: string; updated_at: string }>();
+              const full = row ? safeParseJson<Record<string, unknown>>(row.payload_json, {}) : {};
+              return jsonResponse(request, env, {
+                ok: true,
+                collection: collectionMeta.collectionKey,
+                data: {
+                  catalog: Array.isArray(full.catalog) ? full.catalog : [],
+                  campaigns: Array.isArray(full.campaigns) ? full.campaigns : [],
+                },
+                updatedAt: row?.updated_at ?? null,
+              });
+            }
+          } else if (collectionMeta.publicKvSafe === 0) {
+            const authError = await requireAdminBearer(request, env);
+            if (authError) return authError;
+          }
           return await handleCollectionGet(request, env, ctx, collectionMeta);
         }
         if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
@@ -1424,6 +1446,8 @@ export default {
 
       /* -------------------- Bookings ------------------------------------- */
       if ((pathname === '/api/bookings' || pathname === '/api/leads/summary') && method === 'GET') {
+        const authError = await requireAdminBearer(request, env);
+        if (authError) return authError;
         return await handleBookingsGet(request, env, ctx);
       }
 
@@ -1452,6 +1476,8 @@ export default {
 
       /* -------------------- Upgrade Proposals ---------------------------- */
       if (pathname === '/api/upgrade-proposals' && method === 'GET') {
+        const authError = await requireAdminBearer(request, env);
+        if (authError) return authError;
         return await handleProposalsGet(request, env, ctx);
       }
       if (pathname === '/api/upgrade-proposals' && method === 'POST') {

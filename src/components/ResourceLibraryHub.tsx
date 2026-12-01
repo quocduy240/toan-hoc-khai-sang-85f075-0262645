@@ -116,21 +116,12 @@ interface ActiveProfile {
   isLiveGmail: boolean;
 }
 
-const DEMO_PROFILES: Record<'teacher' | 'student', ActiveProfile> = {
-  teacher: {
-    uid: 'demo-teacher-khoi',
-    email: 'thaykhoi.tks@gmail.com',
-    name: 'ThS. Nguyễn Minh Khôi',
-    role: 'teacher',
-    isLiveGmail: false,
-  },
-  student: {
-    uid: 'demo-student-quan',
-    email: 'minhquan.lop8@gmail.com',
-    name: 'Trần Minh Quân (Lớp 8)',
-    role: 'student',
-    isLiveGmail: false,
-  },
+const GUEST_PROFILE: ActiveProfile = {
+  uid: '',
+  email: '',
+  name: 'Khách xem thư viện',
+  role: 'student',
+  isLiveGmail: false,
 };
 
 function getTypeIcon(type: LibraryResourceType) {
@@ -168,13 +159,8 @@ export function ResourceLibraryHub({
   onOpenRecordingsArchive,
 }: ResourceLibraryHubProps) {
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
-  const [demoRole, setDemoRole] = useState<'teacher' | 'student'>('teacher');
-  const [resources, setResources] = useState<LibraryResourceItem[]>(
-    () => createInitialLibrarySnapshot().resources
-  );
-  const [folders, setFolders] = useState<LibraryFolder[]>(
-    () => createInitialLibrarySnapshot().folders
-  );
+  const [resources, setResources] = useState<LibraryResourceItem[]>([]);
+  const [folders, setFolders] = useState<LibraryFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [recordingsList, setRecordingsList] = useState<ClassRecordingItem[]>([]);
@@ -254,8 +240,8 @@ export function ResourceLibraryHub({
         isLiveGmail: true,
       };
     }
-    return DEMO_PROFILES[demoRole];
-  }, [authUser, demoRole]);
+    return GUEST_PROFILE;
+  }, [authUser]);
 
   const canPublishToCenter = activeProfile.role === 'teacher' || activeProfile.role === 'admin';
 
@@ -278,15 +264,13 @@ export function ResourceLibraryHub({
     fetchLibrarySnapshot()
       .then((snap) => {
         if (!active) return;
-        if (Array.isArray(snap.resources) && snap.resources.length > 0) {
-          setResources(snap.resources);
-        }
-        if (Array.isArray(snap.folders) && snap.folders.length > 0) {
-          setFolders(snap.folders);
-        }
+        setResources(Array.isArray(snap.resources) ? snap.resources : []);
+        setFolders(Array.isArray(snap.folders) ? snap.folders : []);
       })
       .catch(() => {
-        // Keep seeded library snapshot smoothly
+        if (!active) return;
+        setResources([]);
+        setFolders([]);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -1260,7 +1244,7 @@ export function ResourceLibraryHub({
               </button>
             </div>
 
-            {/* Active Owner Identity or Demo Teacher/Student Switcher */}
+            {/* Active Owner Identity */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {activeProfile.isLiveGmail ? (
                 <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
@@ -1271,36 +1255,17 @@ export function ResourceLibraryHub({
                   </span>
                 </div>
               ) : (
-                <div className="inline-flex items-center gap-1.5 bg-[#F8FAFC] border border-slate-200 rounded-lg p-1">
-                  <span className="text-[11px] text-slate-500 px-2">Tủ cá nhân xem thử:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDemoRole('teacher');
-                      setSelectedFolderId('all');
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                      demoRole === 'teacher'
-                        ? 'bg-[#0F2D52] text-white'
-                        : 'text-[#0F2D52] hover:bg-slate-200/70'
-                    }`}
-                  >
-                    Giáo viên (Thầy Khôi)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDemoRole('student');
-                      setSelectedFolderId('all');
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                      demoRole === 'student'
-                        ? 'bg-[#0F2D52] text-white'
-                        : 'text-[#0F2D52] hover:bg-slate-200/70'
-                    }`}
-                  >
-                    Học sinh (Minh Quân)
-                  </button>
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-slate-200 text-slate-600">
+                  <span>Đang xem Kho công khai · Đăng nhập Gmail để mở Tủ cá nhân</span>
+                  {onOpenQuickJoin && (
+                    <button
+                      type="button"
+                      onClick={onOpenQuickJoin}
+                      className="px-2.5 py-1 rounded-md bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      Đăng nhập Gmail
+                    </button>
+                  )}
                 </div>
               )}
             </div>

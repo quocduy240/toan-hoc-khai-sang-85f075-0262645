@@ -254,10 +254,12 @@ export function PublicLiveWatchPage({
                   <Radio className="w-3 h-3" aria-hidden="true" />
                   <span>{session?.isLive ? 'ĐANG PHÁT TRỰC TIẾP' : 'CHỜ PHÁT SÓNG'}</span>
                 </span>
-                <span className="font-mono text-[11px] text-sky-200 inline-flex items-center gap-1 tabular-nums">
-                  <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{session?.viewerCount || 48} người đang xem</span>
-                </span>
+                {session?.isLive && typeof session.viewerCount === 'number' && session.viewerCount > 0 && (
+                  <span className="font-mono text-[11px] text-sky-200 inline-flex items-center gap-1 tabular-nums">
+                    <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{session.viewerCount} người đang xem</span>
+                  </span>
+                )}
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 font-semibold">
                 <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -276,7 +278,7 @@ export function PublicLiveWatchPage({
             ) : (
               <div className="aspect-video w-full flex flex-col items-center justify-center p-6 text-center text-white bg-gradient-to-br from-[#0F2D52] via-[#133866] to-[#0A203C] space-y-3">
                 <span className="text-[11px] font-mono uppercase tracking-widest text-sky-300">
-                  Cloudflare LL-HLS · YouTube · Facebook Multi-Platform Watch
+                  Phát trực tiếp đa nền tảng · Toán Học Khai Sáng
                 </span>
                 <h1 className="text-lg sm:text-2xl font-bold max-w-2xl leading-snug">
                   {session?.title || 'Lớp Học 4 Bảng ZPD · Toán Học Khai Sáng'}
@@ -417,7 +419,7 @@ export function PublicLiveWatchPage({
               </h2>
               <p className="text-xs text-slate-600 leading-relaxed">
                 Phân tích chính xác vùng hổng kiến thức, gợi ý lộ trình học 4 Bảng ZPD và tặng
-                phiếu bài tập PDF qua Zalo. ({totalLeads} phụ huynh đã đăng ký)
+                phiếu bài tập PDF qua Zalo.
               </p>
             </div>
 

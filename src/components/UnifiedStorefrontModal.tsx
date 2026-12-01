@@ -82,7 +82,10 @@ export function UnifiedStorefrontModal({
     setLoading(true);
     fetch('/api/erp/bootstrap')
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
+      .then((raw) => {
+        const data = raw && typeof raw === 'object' && 'data' in raw && raw.data && typeof raw.data === 'object'
+          ? raw.data
+          : raw;
         if (data) {
           setCatalog(Array.isArray(data.catalog) ? data.catalog : []);
           setCampaigns(Array.isArray(data.campaigns) ? data.campaigns : []);

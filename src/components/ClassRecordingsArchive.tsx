@@ -73,8 +73,10 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
   onOpenQuickJoin,
   currentUserEmail = '',
   currentUserName = '',
-  currentUserRole = 'teacher',
+  currentUserRole = 'student',
 }) => {
+  const isStaff = currentUserRole === 'teacher' || currentUserRole === 'admin';
+  const isAdmin = currentUserRole === 'admin';
   const [recordings, setRecordings] = useState<ClassRecordingItem[]>([]);
   const [config, setConfig] = useState<YoutubePublishConfig>(createInitialYoutubeConfig());
   const [libraryResources, setLibraryResources] = useState<LibraryResourceItem[]>([]);
@@ -110,7 +112,7 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newClassGroup, setNewClassGroup] = useState('Lớp 8A · Khai Sáng Nền Tảng');
   const [newGrade, setNewGrade] = useState('Lớp 8');
-  const [newTeacherName, setNewTeacherName] = useState(currentUserName || 'ThS. Nguyễn Minh Khôi');
+  const [newTeacherName, setNewTeacherName] = useState(currentUserName || '');
   const [newTopic, setNewTopic] = useState('');
   const [newDuration, setNewDuration] = useState(50);
   const [newVideoUrl, setNewVideoUrl] = useState('');
@@ -560,34 +562,38 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isScreenRecording ? (
-              <button
-                type="button"
-                onClick={stopLiveScreenRecording}
-                className="px-3 py-2 bg-[#C8102E] hover:bg-[#A60D26] text-white text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Square className="w-3.5 h-3.5" />
-                Dừng Ghi Hình Buổi Học
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={startLiveScreenRecording}
-                className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Radio className="w-3.5 h-3.5 text-rose-300" />
-                Ghi Hình Màn Hình Lớp
-              </button>
+            {isStaff && (
+              <>
+                {isScreenRecording ? (
+                  <button
+                    type="button"
+                    onClick={stopLiveScreenRecording}
+                    className="px-3 py-2 bg-[#C8102E] hover:bg-[#A60D26] text-white text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Square className="w-3.5 h-3.5" />
+                    Dừng Ghi Hình Buổi Học
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startLiveScreenRecording}
+                    className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Radio className="w-3.5 h-3.5 text-rose-300" />
+                    Ghi Hình Màn Hình Lớp
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(true)}
+                  className="px-3 py-2 bg-[#C8102E] hover:bg-[#A60D26] text-white text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Lưu Buổi Học Mới
+                </button>
+              </>
             )}
-            <button
-              type="button"
-              onClick={() => setShowCreateModal(true)}
-              className="px-3 py-2 bg-[#C8102E] hover:bg-[#A60D26] text-white text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Lưu Buổi Học Mới
-            </button>
-            {onOpenCmsYoutubeConfig && (
+            {isAdmin && onOpenCmsYoutubeConfig && (
               <button
                 type="button"
                 onClick={onOpenCmsYoutubeConfig}
@@ -611,39 +617,41 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
       </header>
 
       <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {/* Channel Governance Summary Bar */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
-              <Youtube className="w-5 h-5 text-[#C8102E]" />
+        {/* Channel Governance Summary Bar (Staff / Backend Only — hides internal recipient emails & approval modes from public) */}
+        {isStaff && (
+          <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+                <Youtube className="w-5 h-5 text-[#C8102E]" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#0F2D52] truncate">
+                  Kênh đích: {config.channelName}
+                </p>
+                <p className="text-xs text-slate-600 truncate">
+                  Chế độ duyệt:{' '}
+                  <strong className="text-[#0F2D52]">
+                    {config.approvalMode === 'ai_auto_agent'
+                      ? `AI Agent Chuyên biệt tự duyệt (≥ ${config.aiMinPassScore} điểm)`
+                      : config.approvalMode === 'delegated_reviewer'
+                        ? `Ủy quyền duyệt: ${config.delegatedReviewerName || config.delegatedReviewerEmail}`
+                        : 'Người phụ trách duyệt thủ công trước khi Publish'}
+                  </strong>{' '}
+                  · Báo cáo Email: {config.reportRecipientEmails.join(', ') || 'Chưa cấu hình'}
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-[#0F2D52] truncate">
-                Kênh đích: {config.channelName}
-              </p>
-              <p className="text-xs text-slate-600 truncate">
-                Chế độ duyệt:{' '}
-                <strong className="text-[#0F2D52]">
-                  {config.approvalMode === 'ai_auto_agent'
-                    ? `AI Agent Chuyên biệt tự duyệt (≥ ${config.aiMinPassScore} điểm)`
-                    : config.approvalMode === 'delegated_reviewer'
-                      ? `Ủy quyền duyệt: ${config.delegatedReviewerName || config.delegatedReviewerEmail}`
-                      : 'Người phụ trách duyệt thủ công trước khi Publish'}
-                </strong>{' '}
-                · Báo cáo Email: {config.reportRecipientEmails.join(', ') || 'Chưa cấu hình'}
-              </p>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="px-2.5 py-1 bg-slate-100 border border-slate-200 rounded font-semibold text-slate-700 tabular-nums">
-              {recordings.length} buổi học lưu trữ
-            </span>
-            <span className="px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded font-semibold text-emerald-800 tabular-nums">
-              {recordings.reduce((sum, r) => sum + (r.chapters?.length || 0), 0)} mốc Timeline gắn tài liệu
-            </span>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2.5 py-1 bg-slate-100 border border-slate-200 rounded font-semibold text-slate-700 tabular-nums">
+                {recordings.length} buổi học lưu trữ
+              </span>
+              <span className="px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded font-semibold text-emerald-800 tabular-nums">
+                {recordings.reduce((sum, r) => sum + (r.chapters?.length || 0), 0)} mốc Timeline gắn tài liệu
+              </span>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Status / Error Banners */}
         {statusBanner && (
@@ -900,18 +908,20 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
                         <Play className="w-3.5 h-3.5" />
                         Xem lại & Timeline Thông minh ({editChapters.length})
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('youtube_studio')}
-                        className={`px-3.5 py-2 text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                          activeTab === 'youtube_studio'
-                            ? 'bg-[#C8102E] text-white'
-                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        <Youtube className="w-3.5 h-3.5" />
-                        Tự động YouTube SEO & AI Kiểm duyệt
-                      </button>
+                      {isStaff && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('youtube_studio')}
+                          className={`px-3.5 py-2 text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                            activeTab === 'youtube_studio'
+                              ? 'bg-[#C8102E] text-white'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          <Youtube className="w-3.5 h-3.5" />
+                          Tự động YouTube SEO & AI Kiểm duyệt
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setActiveTab('feedback')}
@@ -924,18 +934,20 @@ export const ClassRecordingsArchive: React.FC<ClassRecordingsArchiveProps> = ({
                         <MessageSquarePlus className="w-3.5 h-3.5" />
                         Góp ý Chuyên môn & Phụ huynh ({selectedRecording.feedbackComments.length})
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('ai_clips_r2')}
-                        className={`px-3.5 py-2 text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                          activeTab === 'ai_clips_r2'
-                            ? 'bg-[#C8102E] text-white'
-                            : 'bg-rose-50 text-[#C8102E] border border-rose-200 hover:bg-rose-100'
-                        }`}
-                      >
-                        <Scissors className="w-3.5 h-3.5" />
-                        Xưởng Clip 9:16 AI & Zalo R2 (0đ)
-                      </button>
+                      {isStaff && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('ai_clips_r2')}
+                          className={`px-3.5 py-2 text-xs font-bold rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                            activeTab === 'ai_clips_r2'
+                              ? 'bg-[#C8102E] text-white'
+                              : 'bg-rose-50 text-[#C8102E] border border-rose-200 hover:bg-rose-100'
+                          }`}
+                        >
+                          <Scissors className="w-3.5 h-3.5" />
+                          Xưởng Clip 9:16 AI & Zalo R2 (0đ)
+                        </button>
+                      )}
                     </div>
                   </div>
 

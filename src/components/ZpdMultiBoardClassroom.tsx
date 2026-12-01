@@ -418,55 +418,7 @@ export function ZpdMultiBoardClassroom({
     setShowMoetCalculator(true);
     setCalcRestoreSignal((n) => n + 1);
   }, []);
-  const [activityLog, setActivityLog] = useState<ClassroomActivityLogEntry[]>(() => {
-    const now = Date.now();
-    const fmt = (ms: number) =>
-      new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    return [
-      {
-        id: 'log-seed-1',
-        timestampIso: new Date(now - 22 * 60000).toISOString(),
-        timeLabel: fmt(now - 22 * 60000),
-        category: 'problem',
-        actorName: 'ThS. Nguyễn Minh Khôi',
-        actorRole: 'teacher',
-        boardLabel: 'BẢNG 1–4',
-        summary:
-          'Mở buổi học đa trình độ ZPD: đồng bộ 4 bảng (Phân số lớp 5, Hàm số lớp 8, Đường tròn lớp 9, Đạo hàm lớp 11).',
-      },
-      {
-        id: 'log-seed-2',
-        timestampIso: new Date(now - 15 * 60000).toISOString(),
-        timeLabel: fmt(now - 15 * 60000),
-        category: 'student_activity',
-        actorName: 'Trần Minh Quân',
-        actorRole: 'student',
-        boardLabel: 'BẢNG 2',
-        summary: 'Gửi câu hỏi vướng bước đổi dấu hệ số góc âm ở phương trình đường thẳng y = -2x + 4.',
-      },
-      {
-        id: 'log-seed-3',
-        timestampIso: new Date(now - 10 * 60000).toISOString(),
-        timeLabel: fmt(now - 10 * 60000),
-        category: 'resolved',
-        actorName: 'ThS. Nguyễn Minh Khôi',
-        actorRole: 'teacher',
-        boardLabel: 'BẢNG 2',
-        summary:
-          'Phóng to Bảng 2 + dùng đồ thị tương tác Mafs giải thích trực quan độ dốc âm → Minh Quân bấm "Em đã hiểu!" và tự làm đúng câu tiếp theo.',
-      },
-      {
-        id: 'log-seed-4',
-        timestampIso: new Date(now - 4 * 60000).toISOString(),
-        timeLabel: fmt(now - 4 * 60000),
-        category: 'reaction',
-        actorName: 'Phạm Khánh Linh',
-        actorRole: 'student',
-        boardLabel: 'BẢNG 3',
-        summary: 'Phạm Khánh Linh gửi tới Thầy: 💡 Em đã hiểu! (Hoàn thành sớm Vùng ZPD, chuyển sang Vùng Bứt phá).',
-      },
-    ];
-  });
+  const [activityLog, setActivityLog] = useState<ClassroomActivityLogEntry[]>([]);
   const appendActivityLog = useCallback(
     (entry: Omit<ClassroomActivityLogEntry, 'id' | 'timestampIso' | 'timeLabel'>) => {
       const now = new Date();

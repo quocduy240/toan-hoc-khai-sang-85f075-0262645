@@ -317,17 +317,35 @@ export async function requestQuickJoinApi(email: string): Promise<QuickJoinResol
 // ============================================================================
 
 export async function fetchAcademySnapshot(): Promise<AcademySnapshot> {
+  const emptySnapshot: AcademySnapshot = {
+    teachers: [],
+    students: [],
+    parents: [],
+    groups: [],
+    schedules: [],
+    updatedAt: '',
+  };
   try {
     const res = await fetch('/api/academy');
-    if (!res.ok) throw new Error('HTTP error');
-    const data = (await res.json()) as AcademySnapshot;
-    if (data && Array.isArray(data.teachers) && Array.isArray(data.schedules)) {
-      return data;
+    if (!res.ok) return emptySnapshot;
+    const raw = (await res.json()) as Record<string, unknown> | null;
+    const data = (raw && typeof raw === 'object' && 'data' in raw && raw.data && typeof raw.data === 'object'
+      ? raw.data
+      : raw) as Partial<AcademySnapshot> | null;
+    if (data && typeof data === 'object') {
+      return {
+        teachers: Array.isArray(data.teachers) ? data.teachers : [],
+        students: Array.isArray(data.students) ? data.students : [],
+        parents: Array.isArray(data.parents) ? data.parents : [],
+        groups: Array.isArray(data.groups) ? data.groups : [],
+        schedules: Array.isArray(data.schedules) ? data.schedules : [],
+        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+      };
     }
   } catch {
-    // Fall back gracefully to initial seed
+    // Return clean empty state when offline/unseeded instead of fabricated mock records
   }
-  return createInitialAcademySnapshot();
+  return emptySnapshot;
 }
 
 export async function saveAcademySnapshotToServer(
