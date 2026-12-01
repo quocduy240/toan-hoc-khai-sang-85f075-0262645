@@ -1858,7 +1858,10 @@ async function handleAdaptiveWorksheet(
 
 async function runScheduledCronJob(event: ScheduledController, env: Env): Promise<void> {
   const nowIso = new Date(event.scheduledTime || Date.now()).toISOString();
-  const jobName = event.cron === '0 12 * * 0' ? 'weekly_zpd_parent_digest' : 't_minus_10m_class_reminders';
+  const jobName =
+    event.cron === '0 12 * * SUN' || event.cron === '0 12 * * 1'
+      ? 'weekly_zpd_parent_digest'
+      : 't_minus_10m_class_reminders';
   let processedCount = 0;
   let details: Record<string, unknown> = {};
 
