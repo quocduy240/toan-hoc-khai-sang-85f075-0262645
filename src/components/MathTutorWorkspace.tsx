@@ -357,8 +357,8 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
           </h2>
           <p className="mt-4 text-slate-300 text-base leading-relaxed">
             {lang === 'vi'
-              ? 'Học sinh thử hỏi Gia sư AI 24/7 bằng chữ hoặc ảnh chụp đề bài theo thang gợi ý 3 nấc, kéo thanh trượt trực quan hóa Parabol/Hình học, hoặc làm bài Test tư duy nhanh 3 câu để nhận chẩn đoán ngay lập tức.'
-              : 'Try our photo-enabled 24/7 Socratic AI across 3 hint tiers, manipulate live Parabola & Geometry models, or take the 3-question diagnostic for an instant reasoning profile.'}
+              ? 'Học sinh thử hỏi Gia sư AI 24/7 bằng chữ hoặc ảnh chụp đề bài theo thang gợi ý 3 nấc, thực hành Kịch bản giảng 3D, Đồ thị đạo hàm f(x) ↔ f′(x), Tích phân lát cắt 3D, hoặc làm bài Test tư duy nhanh 3 câu để nhận chẩn đoán ngay lập tức.'
+              : 'Try our photo-enabled 24/7 Socratic AI across 3 hint tiers, explore synchronized 3D geometry scripts, f(x) ↔ f′(x) derivative graphs, and 3D integral slicers, or take the 3-question diagnostic.'}
           </p>
         </div>
 

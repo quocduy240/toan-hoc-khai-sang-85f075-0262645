@@ -20,7 +20,13 @@ import {
   Trophy,
   Loader2,
   Radio,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Play,
+  Pause,
 } from 'lucide-react';
+import { SPATIAL_LESSON_SCRIPTS } from '../data/interactiveMathScripts';
 import type { Lang } from '../types/app';
 import {
   DEFAULT_SPATIAL_GEOMETRY_STATE,
@@ -131,6 +137,20 @@ export function SpatialGeometry3DStudio({
     () => SPATIAL_CHALLENGES.find((c) => c.id === activeChallengeId) || SPATIAL_CHALLENGES[0],
     [activeChallengeId]
   );
+
+  // Synchronized Step-by-Step 3D Proof Script state (Noctorium bai.js <-> app.js pattern)
+  const [scriptAutoPlay, setScriptAutoPlay] = useState<boolean>(false);
+  const activeScript = useMemo(
+    () =>
+      SPATIAL_LESSON_SCRIPTS.find((sc) => sc.id === state.activeScriptId) ||
+      SPATIAL_LESSON_SCRIPTS[0],
+    [state.activeScriptId]
+  );
+  const activeScriptStepIndex = Math.max(
+    0,
+    Math.min(activeScript.steps.length - 1, state.activeScriptStep ?? 0)
+  );
+  const activeScriptStep = activeScript.steps[activeScriptStepIndex];
 
   // Listen for 1-click "Send Vector Oxyz to 3D" events dispatched from MoetCalculatorWidget
   useEffect(() => {
@@ -398,6 +418,58 @@ export function SpatialGeometry3DStudio({
     canvasRef.current?.flyToPreset('textbook_34');
   };
 
+  const applyLessonScriptStep = useCallback(
+    (scriptId: string, stepIdx: number) => {
+      const sc =
+        SPATIAL_LESSON_SCRIPTS.find((item) => item.id === scriptId) ||
+        SPATIAL_LESSON_SCRIPTS[0];
+      const safeIdx = Math.max(0, Math.min(sc.steps.length - 1, stepIdx));
+      const step = sc.steps[safeIdx];
+      const cue = step.cue;
+      updateState({
+        activeTab: 'lesson_script',
+        activeScriptId: sc.id,
+        activeScriptStep: safeIdx,
+        solidKind: sc.solidKind,
+        baseSize: sc.baseSize,
+        height: sc.height,
+        showAltitude: cue.showAltitude ?? true,
+        xrayMode: cue.xrayMode ?? true,
+        autoDashedHidden: cue.autoDashedHidden ?? true,
+        angleVisual: cue.angleVisual ?? 'none',
+        sectionEnabled: cue.sectionEnabled ?? false,
+        sectionMode: cue.sectionMode ?? 'three_points',
+        sectionHeightRatio: cue.sectionHeightRatio ?? 0.48,
+        sectionAnchors: cue.sectionAnchors ?? state.sectionAnchors,
+        unfoldProgress: cue.unfoldProgress ?? 0,
+        cameraPreset: cue.cameraPreset ?? 'textbook_34',
+        activeProblemTitle: sc.titleVi,
+      });
+      if (cue.cameraPreset) {
+        setTimeout(() => canvasRef.current?.flyToPreset(cue.cameraPreset!), 30);
+      }
+    },
+    [state.sectionAnchors, updateState]
+  );
+
+  // Auto-advance lesson script every 4.2s when teacher enables Auto-Play
+  useEffect(() => {
+    if (!scriptAutoPlay || readOnly || state.activeTab !== 'lesson_script') return;
+    const timer = window.setInterval(() => {
+      const nextIdx = (activeScriptStepIndex + 1) % activeScript.steps.length;
+      applyLessonScriptStep(activeScript.id, nextIdx);
+    }, 4200);
+    return () => window.clearInterval(timer);
+  }, [
+    scriptAutoPlay,
+    readOnly,
+    state.activeTab,
+    activeScript.id,
+    activeScript.steps.length,
+    activeScriptStepIndex,
+    applyLessonScriptStep,
+  ]);
+
   const pickMode: 'none' | 'vertex' | 'point_on_edge' | 'segment' =
     state.activeTab === 'ai_practice' && activeChallenge.taskType === 'pick_vertex'
       ? 'vertex'
@@ -419,6 +491,7 @@ export function SpatialGeometry3DStudio({
           {(
             [
               { id: 'solids', labelVi: 'Khối 3D & Trải phẳng', icon: Box },
+              { id: 'lesson_script', labelVi: 'Kịch bản giảng 3D', icon: BookOpen },
               { id: 'construct', labelVi: 'Dựng hình & Thiết diện', icon: Scissors },
               { id: 'oxyz', labelVi: 'Không gian Oxyz', icon: Axis3d },
               { id: 'ai_practice', labelVi: 'AI Dựng đề & ZPD', icon: Sparkles },
@@ -432,6 +505,11 @@ export function SpatialGeometry3DStudio({
                 type="button"
                 disabled={readOnly}
                 onClick={() => {
+                  setScriptAutoPlay(false);
+                  if (tab.id === 'lesson_script') {
+                    applyLessonScriptStep(activeScript.id, activeScriptStepIndex);
+                    return;
+                  }
                   updateState({
                     activeTab: tab.id as SpatialStudioTab,
                     sectionEnabled: tab.id === 'construct' ? true : state.sectionEnabled,
@@ -494,9 +572,11 @@ export function SpatialGeometry3DStudio({
           interactivePickMode={pickMode}
           selectedSegmentStart={segmentStart}
           highlightVertexLabel={
-            state.activeTab === 'ai_practice' && challengeStatus[activeChallenge.id]?.solved
-              ? activeChallenge.targetVertexLabel || null
-              : null
+            state.activeTab === 'lesson_script'
+              ? activeScriptStep?.cue.highlightVertexLabel || null
+              : state.activeTab === 'ai_practice' && challengeStatus[activeChallenge.id]?.solved
+                ? activeChallenge.targetVertexLabel || null
+                : null
           }
           onVertexClick={handleVertexClick}
           onEdgeClick={handleEdgeClick}
@@ -1161,6 +1241,157 @@ export function SpatialGeometry3DStudio({
                       </span>
                     </p>
                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* === TAB 3B: SYNCHRONIZED 3D LESSON SCRIPTS (STEP-BY-STEP PROOF <-> 3D SCENE) === */}
+          {state.activeTab === 'lesson_script' && (
+            <div className="space-y-3">
+              {/* Script Selector Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {SPATIAL_LESSON_SCRIPTS.map((sc) => {
+                    const active = sc.id === activeScript.id;
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => {
+                          setScriptAutoPlay(false);
+                          applyLessonScriptStep(sc.id, 0);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-65 ${
+                          active
+                            ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {sc.grade} · {sc.titleVi.split(':')[0].slice(0, 28)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Playback Controls */}
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={readOnly || activeScriptStepIndex === 0}
+                    onClick={() => {
+                      setScriptAutoPlay(false);
+                      applyLessonScriptStep(activeScript.id, activeScriptStepIndex - 1);
+                    }}
+                    className="px-2 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Lùi</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => setScriptAutoPlay((p) => !p)}
+                    className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                      scriptAutoPlay
+                        ? 'bg-[#C8102E] text-white'
+                        : 'bg-[#0F2D52] text-white hover:bg-[#163B6B]'
+                    }`}
+                  >
+                    {scriptAutoPlay ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" />
+                        <span>Dừng chiếu</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Trình chiếu tự động</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnly || activeScriptStepIndex >= activeScript.steps.length - 1}
+                    onClick={() => {
+                      setScriptAutoPlay(false);
+                      applyLessonScriptStep(activeScript.id, activeScriptStepIndex + 1);
+                    }}
+                    className="px-2 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <span>Tiếp</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Editorial Problem Statement + Interactive Step Timeline */}
+              <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2 border-b border-slate-100">
+                  <div>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      {activeScript.grade} · {activeScript.topicTag}
+                    </p>
+                    <h4 className="text-xs font-bold text-[#0F2D52] mt-0.5">
+                      {activeScript.titleVi}
+                    </h4>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-600 tabular-nums">
+                    Bước {activeScriptStepIndex + 1}/{activeScript.steps.length}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  {activeScript.problemStatementVi}
+                </p>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
+                  {activeScript.steps.map((st, idx) => {
+                    const isCurrent = idx === activeScriptStepIndex;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => {
+                          setScriptAutoPlay(false);
+                          applyLessonScriptStep(activeScript.id, idx);
+                        }}
+                        className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer disabled:cursor-default ${
+                          isCurrent
+                            ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                            : 'bg-[#F8FAFC] text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="flex items-baseline gap-2">
+                          <span
+                            className={`font-mono text-[11px] font-bold tabular-nums ${
+                              isCurrent ? 'text-amber-300' : 'text-[#C8102E]'
+                            }`}
+                          >
+                            0{st.stepNumber}.
+                          </span>
+                          <span className="text-xs font-semibold leading-snug">{st.titleVi}</span>
+                        </div>
+                        <p
+                          className={`mt-1.5 text-[11px] leading-relaxed ${
+                            isCurrent ? 'text-slate-200' : 'text-slate-600'
+                          }`}
+                        >
+                          {st.explanationVi}
+                        </p>
+                        <div
+                          className={`mt-2 px-2 py-1 rounded overflow-x-auto text-xs ${
+                            isCurrent
+                              ? 'bg-white/10 text-white'
+                              : 'bg-white border border-slate-200 text-slate-900'
+                          }`}
+                        >
+                          <MathFormula latex={st.formulaLatex} />
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
