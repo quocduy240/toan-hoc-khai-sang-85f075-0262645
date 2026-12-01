@@ -238,10 +238,36 @@ export function registerFullstackRoutes(app: Express): void {
     res.json({ ok: true, user: next });
   });
 
-  // 3. Immutable Audit Trail
+  // 3. Immutable Audit Trail & Cron Execution Logs
   app.get('/api/admin/audit-logs', requireVerifiedAdmin, (req: Request, res: Response) => {
     const limit = Math.min(200, Math.max(10, Number.parseInt(String(req.query.limit || '60'), 10) || 60));
     res.json({ ok: true, logs: store.auditLogs.slice(0, limit) });
+  });
+
+  app.get('/api/admin/cron-logs', requireVerifiedAdmin, (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      logs: [
+        {
+          id: 'local-cron-reminders',
+          jobName: 't_minus_10m_class_reminders',
+          cronExpr: '*/10 * * * *',
+          status: 'ok',
+          processedCount: 0,
+          details: { mode: 'local-dev-interval', schedule: 'Mỗi 10 phút trên Cloudflare Edge' },
+          executedAt: new Date().toISOString(),
+        },
+        {
+          id: 'local-cron-digest',
+          jobName: 'weekly_zpd_parent_digest',
+          cronExpr: '0 12 * * SUN',
+          status: 'ok',
+          processedCount: store.zpdMastery.length,
+          details: { mode: 'cloudflare-cron-ready', totalMasteryRecords: store.zpdMastery.length },
+          executedAt: new Date().toISOString(),
+        },
+      ],
+    });
   });
 
   // 4. Orders Checkout & VietQR HMAC Webhook

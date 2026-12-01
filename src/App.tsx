@@ -53,6 +53,7 @@ import { UnifiedStorefrontModal } from './components/UnifiedStorefrontModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { GlobalCommandPalette } from './components/GlobalCommandPalette';
 
 // Layer 4: Route-based code splitting for heavy interactive sub-applications
 const OperationsPortal = lazy(() =>
@@ -82,6 +83,9 @@ const ClassRecordingsArchive = lazy(() =>
 const InteractiveZpdHandbook = lazy(() =>
   import('./components/InteractiveZpdHandbook').then((m) => ({ default: m.InteractiveZpdHandbook }))
 );
+const PersonalLearningHub = lazy(() =>
+  import('./components/PersonalLearningHub').then((m) => ({ default: m.PersonalLearningHub }))
+);
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './firebase';
@@ -98,6 +102,7 @@ import { trackReferralVisit } from './services/handbookAndUpgradesService';
 
 type ActiveView =
   | 'public'
+  | 'learning'
   | 'operations'
   | 'backend'
   | 'zpd'
@@ -113,6 +118,7 @@ function getInitialViewFromHash(): ActiveView {
   if (params.get('watch') === 'live') return 'live';
   const hash = window.location.hash.toLowerCase();
   if (hash.startsWith('#live') || hash.startsWith('#xem-live')) return 'live';
+  if (hash.startsWith('#hoc-tap') || hash.startsWith('#learning')) return 'learning';
   if (hash.startsWith('#backend') || hash.startsWith('#admin') || hash.startsWith('#cms')) return 'backend';
   if (hash.startsWith('#zpd') || hash.startsWith('#classroom')) return 'zpd';
   if (hash.startsWith('#schedule') || hash.startsWith('#lich-hoc')) return 'schedule';
@@ -188,12 +194,27 @@ export default function App() {
   const [storeInitCode, setStoreInitCode] = useState('');
   const [activePromoBanner, setActivePromoBanner] = useState<ErpMarketingCampaign | null>(null);
   const [promoBannerDismissed, setPromoBannerDismissed] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  // Global Ctrl+K / Cmd+K Quick Search Shortcut across every view
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   function navigateView(nextView: ActiveView) {
     setActiveView(nextView);
     if (typeof window !== 'undefined') {
       const targetHash =
-        nextView === 'backend'
+        nextView === 'learning'
+          ? '#hoc-tap'
+          : nextView === 'backend'
           ? '#backend'
           : nextView === 'zpd'
           ? '#zpd'
@@ -215,6 +236,8 @@ export default function App() {
           window.history.pushState(null, '', targetHash);
         }
       } else if (
+        window.location.hash.startsWith('#hoc-tap') ||
+        window.location.hash.startsWith('#learning') ||
         window.location.hash.startsWith('#backend') ||
         window.location.hash.startsWith('#zpd') ||
         window.location.hash.startsWith('#schedule') ||
@@ -534,14 +557,38 @@ export default function App() {
   }
 
   const quickJoinModalEl = (
-    <QuickJoinModal
-      open={quickJoinOpen}
-      lang={lang}
-      onClose={() => setQuickJoinOpen(false)}
-      onEnterClassroom={(roomId, role, bannerNote) =>
-        launchZpdClassroom(roomId, role, bannerNote)
-      }
-    />
+    <>
+      <QuickJoinModal
+        open={quickJoinOpen}
+        lang={lang}
+        onClose={() => setQuickJoinOpen(false)}
+        onEnterClassroom={(roomId, role, bannerNote) =>
+          launchZpdClassroom(roomId, role, bannerNote)
+        }
+      />
+      <GlobalCommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        lang={lang}
+        courses={cms.courses}
+        articles={cms.articles}
+        isVerifiedAdmin={isVerifiedAdmin}
+        onNavigateView={(nextView) => navigateView(nextView)}
+        onOpenLibraryItem={(itemId) => {
+          setLibraryDeepLinkItemId(itemId);
+          navigateView('library');
+        }}
+        onOpenArticle={(article) => {
+          navigateView('public');
+          setReadingArticle(article);
+        }}
+        onSelectCourse={(course) => {
+          navigateView('public');
+          window.setTimeout(() => handleSelectCourse(course.id), 140);
+        }}
+        onOpenQuickJoin={() => setQuickJoinOpen(true)}
+      />
+    </>
   );
 
   const lazyFallback = (
@@ -566,6 +613,28 @@ export default function App() {
             }}
           />
         </Suspense>
+        <OfflineIndicator lang={lang} />
+      </ErrorBoundary>
+    );
+  }
+
+  if (activeView === 'learning') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={lazyFallback}>
+          <PersonalLearningHub
+            lang={lang}
+            authUser={authUser}
+            onBackToHome={() => navigateView('public')}
+            onOpenZpdClassroom={(roomId, role) => launchZpdClassroom(roomId, role)}
+            onOpenSchedule={() => navigateView('schedule')}
+            onOpenLibrary={() => navigateView('library')}
+            onOpenRecordings={() => navigateView('recordings')}
+            onOpenQuickJoin={() => setQuickJoinOpen(true)}
+            onOpenCommandSearch={() => setCommandPaletteOpen(true)}
+          />
+        </Suspense>
+        {quickJoinModalEl}
         <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
@@ -875,21 +944,35 @@ export default function App() {
           {/* Zone 2: 5 concise single-line text nav links */}
           <nav
             aria-label={lang === 'vi' ? 'Điều hướng chính' : 'Primary navigation'}
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-[#1E4B85]"
+            className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium text-[#1E4B85]"
           >
+            <button
+              type="button"
+              onClick={() => navigateView('learning')}
+              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Học tập' : 'Learning'}
+            </button>
+            <button
+              type="button"
+              onClick={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
+              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Lớp học ZPD' : 'ZPD Class'}
+            </button>
             <button
               type="button"
               onClick={() => navigateView('library')}
               className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {lang === 'vi' ? 'Thư viện TKS' : 'Library'}
+              {lang === 'vi' ? 'Thư viện' : 'Library'}
             </button>
             <button
               type="button"
               onClick={() => navigateView('recordings')}
               className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {lang === 'vi' ? 'Kho Video' : 'Recordings'}
+              {lang === 'vi' ? 'Kho Video' : 'Videos'}
             </button>
             <button
               type="button"
@@ -898,28 +981,27 @@ export default function App() {
             >
               {lang === 'vi' ? 'Lịch học' : 'Schedule'}
             </button>
-            <button
-              type="button"
-              onClick={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
-              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {lang === 'vi' ? 'Lớp học ZPD' : 'ZPD Classroom'}
-            </button>
-            <a
-              href="#chuong-trinh"
-              className="hover:text-[#0F2D52] transition-colors whitespace-nowrap shrink-0"
-            >
-              {ui.nav.programs}
-            </a>
           </nav>
 
-          {/* Zone 3: PWA Install + Quick-Join CTA + Primary CTA (plus mobile menu button on <md) */}
+          {/* Zone 3: Quick Search (Ctrl+K) + PWA Install + Quick-Join CTA + Primary CTA */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              aria-label={lang === 'vi' ? 'Tìm kiếm nhanh (Ctrl+K)' : 'Quick search (Ctrl+K)'}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] px-2.5 lg:px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[#0F2D52] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline">{lang === 'vi' ? 'Tìm nhanh' : 'Search'}</span>
+              <kbd className="hidden lg:inline-block font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">
+                Ctrl+K
+              </kbd>
+            </button>
             <PWAInstallButton lang={lang} />
             <button
               type="button"
               onClick={() => setQuickJoinOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 sm:px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{lang === 'vi' ? 'Vào lớp nhanh' : 'Quick Join'}</span>
@@ -946,6 +1028,30 @@ export default function App() {
         {/* Mobile Nav Drawer */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-white border-t border-slate-200 px-4 py-4 space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setCommandPaletteOpen(true);
+              }}
+              className="w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-sm font-semibold text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Search className="w-4 h-4 text-slate-600" aria-hidden="true" />
+                <span>{lang === 'vi' ? 'Tìm kiếm khóa học, tài liệu, video...' : 'Quick Search...'}</span>
+              </span>
+              <span className="font-mono text-[11px] text-slate-500">Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                navigateView('learning');
+              }}
+              className="w-full min-h-[44px] text-left px-3 py-2.5 rounded-lg text-sm font-bold text-[#0F2D52] bg-slate-100 hover:bg-slate-200 cursor-pointer"
+            >
+              {lang === 'vi' ? 'Cổng Học Tập Cá Nhân & Phụ Huynh (#hoc-tap)' : 'Personal & Parent Learning Hub'}
+            </button>
             {[
               { id: 'phuong-phap', label: ui.nav.method },
               { id: 'gia-su-ai', label: ui.nav.tutor },
@@ -956,7 +1062,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => scrollToSection(item.id)}
-                className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
+                className="w-full min-h-[44px] text-left px-3 py-2.5 rounded-lg text-sm font-medium text-[#0F2D52] hover:bg-slate-100 cursor-pointer"
               >
                 {item.label}
               </button>
@@ -967,7 +1073,7 @@ export default function App() {
                 setMobileMenuOpen(false);
                 setQuickJoinOpen(true);
               }}
-              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
+              className="w-full min-h-[44px] text-left px-3 py-2.5 rounded-lg text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
             >
               {lang === 'vi' ? 'Vào lớp nhanh bằng Gmail (Không cần tìm lớp)' : 'One-Click Gmail Quick Join'}
             </button>

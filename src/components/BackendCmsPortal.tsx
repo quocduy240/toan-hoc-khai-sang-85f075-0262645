@@ -58,6 +58,8 @@ import { CloudflareEdgeAndMeetPanel } from './CloudflareEdgeAndMeetPanel';
 import { InteractiveZpdHandbook } from './InteractiveZpdHandbook';
 import { SuperAdminUpgradeInbox } from './SuperAdminUpgradeInbox';
 import { ContextualUpgradeProposalModal } from './ContextualUpgradeProposalModal';
+import { EdgeGovernanceCenter } from './EdgeGovernanceCenter';
+import { useToast } from './ToastProvider';
 import type {
   ErpSystemState,
   ErpTaxRegime,
@@ -175,6 +177,14 @@ export function BackendCmsPortal({
   }));
   const [saving, setSaving] = useState(false);
   const [saveBanner, setSaveBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [conflictState, setConflictState] = useState<{
+    serverUpdatedAt?: string;
+    message: string;
+    pendingSummary?: string;
+    pendingOverride?: CmsData;
+  } | null>(null);
+  const [reloadingLatest, setReloadingLatest] = useState(false);
+  const toast = useToast();
 
   // Governance data (for SuperAdmin / Admin)
   const [usersList, setUsersList] = useState<UserProfileRecord[]>([]);
@@ -410,21 +420,81 @@ export function BackendCmsPortal({
     setPreviewMode(false);
   }
 
-  async function handleSaveAll(customSummary?: string, overrideCms?: CmsData) {
+  async function handleReloadLatestCms() {
+    setReloadingLatest(true);
+    try {
+      const res = await fetch('/api/cms');
+      if (!res.ok) {
+        throw new Error(`Không thể tải bản CMS mới nhất (HTTP ${res.status}).`);
+      }
+      const raw = await res.json();
+      const latest = (raw && typeof raw === 'object' && 'data' in raw && raw.data ? raw.data : raw) as CmsData;
+      if (latest && Array.isArray(latest.courses)) {
+        setDraft((prev) => ({
+          ...prev,
+          ...latest,
+          faculty: latest.faculty && latest.faculty.length > 0 ? latest.faculty : prev.faculty,
+        }));
+        onCmsUpdated(latest);
+        setConflictState(null);
+        toast.info(
+          lang === 'vi'
+            ? 'Đã tải lại phiên bản CMS mới nhất từ máy chủ.'
+            : 'Reloaded the latest CMS version from server.'
+        );
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Không thể tải lại bản mới nhất.');
+    } finally {
+      setReloadingLatest(false);
+    }
+  }
+
+  async function handleSaveAll(
+    customSummary?: string,
+    overrideCms?: CmsData,
+    options?: { forceOverwrite?: boolean }
+  ) {
+    const baseCms = overrideCms || draft;
+    const expectedUpdatedAt = options?.forceOverwrite
+      ? undefined
+      : cms.updatedAt || baseCms.updatedAt || undefined;
     const payload: CmsData = {
-      ...(overrideCms || draft),
+      ...baseCms,
       updatedAt: new Date().toISOString(),
     };
     setSaving(true);
     setSaveBanner(null);
+    setConflictState(null);
 
     try {
-      // 1. Sync to local Express runtime CMS API for instant server consistency
-      await fetch('/api/cms', {
+      // 1. Sync to Edge D1 / Express CMS API with optimistic-locking version check
+      const cmsRes = await fetch('/api/cms', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }).catch(() => {});
+        body: JSON.stringify({
+          ...payload,
+          ...(expectedUpdatedAt ? { _expectedUpdatedAt: expectedUpdatedAt } : {}),
+        }),
+      }).catch(() => null);
+
+      if (cmsRes && cmsRes.status === 409) {
+        const conflictJson = (await cmsRes.json().catch(() => ({}))) as {
+          error?: string;
+          serverUpdatedAt?: string;
+        };
+        const msg =
+          conflictJson.error ||
+          'Dữ liệu CMS đã được một quản trị viên khác cập nhật trước đó. Vui lòng tải lại bản mới nhất hoặc xác nhận ghi đè.';
+        setConflictState({
+          serverUpdatedAt: conflictJson.serverUpdatedAt,
+          message: msg,
+          pendingSummary: customSummary,
+          pendingOverride: overrideCms,
+        });
+        toast.warning(msg);
+        return;
+      }
 
       // 2. If signed in as verified SuperAdmin or Admin, persist permanently to Cloud Firestore + Audit Log
       if (hasBackendAccess && profile) {
@@ -435,30 +505,29 @@ export function BackendCmsPortal({
             customSummary ||
             `Cập nhật nội dung website chính thức ${payload.domain || BRAND_CONFIG.domain} qua TKS Backend CMS`,
         });
+        setDraft(payload);
         onCmsUpdated(payload);
-        setSaveBanner({
-          type: 'ok',
-          text:
-            lang === 'vi'
-              ? 'Đã lưu vĩnh viễn lên Cloud Firestore & đồng bộ tức thì ra trang chính thức toankhaisang.app.'
-              : 'Published permanently to Cloud Firestore and synced live to toankhaisang.app.',
-        });
+        const okText =
+          lang === 'vi'
+            ? 'Đã lưu vĩnh viễn & đồng bộ tức thì ra trang chính thức toankhaisang.app.'
+            : 'Published permanently and synced live to toankhaisang.app.';
+        setSaveBanner({ type: 'ok', text: okText });
+        toast.success(okText);
       } else {
         // Local preview mode update
+        setDraft(payload);
         onCmsUpdated(payload);
-        setSaveBanner({
-          type: 'ok',
-          text:
-            lang === 'vi'
-              ? 'Đã cập nhật trên phiên bản chạy thử cục bộ. Hãy đăng nhập SuperAdmin/Admin để lưu vĩnh viễn lên Cloud Firestore.'
-              : 'Applied to local preview session. Sign in as SuperAdmin/Admin to publish permanently to Cloud Firestore.',
-        });
+        const previewText =
+          lang === 'vi'
+            ? 'Đã cập nhật trên máy chủ cục bộ. Hãy đăng nhập SuperAdmin/Admin để lưu vĩnh viễn lên Cloud.'
+            : 'Applied to local runtime. Sign in as SuperAdmin/Admin to publish permanently.';
+        setSaveBanner({ type: 'ok', text: previewText });
+        toast.info(previewText);
       }
     } catch (err) {
-      setSaveBanner({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Không thể lưu cấu hình CMS.',
-      });
+      const errMsg = err instanceof Error ? err.message : 'Không thể lưu cấu hình CMS.';
+      setSaveBanner({ type: 'err', text: errMsg });
+      toast.error(errMsg);
     } finally {
       setSaving(false);
     }
@@ -784,7 +853,7 @@ export function BackendCmsPortal({
   ];
 
   const SYSTEM_SUB_TABS: Array<{ id: BackendTab; label: string; icon: typeof Layers }> = [
-    { id: 'governance', label: 'Phân quyền & Mockdata FE+BE', icon: UserCog },
+    { id: 'governance', label: 'Phân quyền 5 vai trò · Kiểm toán · VietQR · Cron', icon: UserCog },
     { id: 'cloudflare_edge', label: 'Cloudflare Edge & Google Meet', icon: Cloud },
     { id: 'upgrade_inbox', label: 'Hộp thư Đề xuất AI (.md)', icon: Inbox },
     { id: 'backend_handbook', label: 'Cẩm nang Quản trị 4 Cấp', icon: BookMarked },
@@ -1412,6 +1481,61 @@ export function BackendCmsPortal({
             </div>
           )}
 
+          {conflictState && (
+            <div
+              role="alert"
+              className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 space-y-3"
+            >
+              <div className="flex items-start gap-2.5 text-xs">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <p className="font-bold text-amber-950">
+                    {lang === 'vi'
+                      ? 'Phát hiện xung đột phiên bản dữ liệu (409 Conflict)'
+                      : 'Version Conflict Detected (409 Conflict)'}
+                  </p>
+                  <p>{conflictState.message}</p>
+                  {conflictState.serverUpdatedAt && (
+                    <p className="font-mono text-[11px] text-amber-800 tabular-nums">
+                      Phiên bản máy chủ mới nhất: {new Date(conflictState.serverUpdatedAt).toLocaleString('vi-VN')}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={reloadingLatest || saving}
+                  onClick={() => void handleReloadLatestCms()}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#0F2D52] hover:bg-[#1E4B85] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {reloadingLatest ? 'Đang tải bản mới...' : 'Tải lại bản mới nhất'}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || reloadingLatest}
+                  onClick={() =>
+                    void handleSaveAll(
+                      conflictState.pendingSummary,
+                      conflictState.pendingOverride,
+                      { forceOverwrite: true }
+                    )
+                  }
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[#C8102E] bg-white hover:bg-rose-50 text-[#C8102E] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Xác nhận ghi đè bằng bản đang sửa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConflictState(null)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium text-amber-900 hover:bg-amber-100 cursor-pointer"
+                >
+                  Đóng thông báo
+                </button>
+              </div>
+            </div>
+          )}
+
           {saveBanner && (
             <div
               className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
@@ -2002,6 +2126,7 @@ export function BackendCmsPortal({
           {/* TAB 7: GOVERNANCE & AUDIT */}
           {activeTab === 'governance' && (
             <section className="space-y-5">
+              <EdgeGovernanceCenter />
               <AdminSystemAuditPanel />
               <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                 <h2 className="font-display text-lg font-bold text-[#0F2D52]">

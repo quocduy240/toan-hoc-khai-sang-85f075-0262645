@@ -720,11 +720,15 @@ async function handleCollectionUpsert(
       .bind(meta.collectionKey)
       .first<{ updated_at?: string }>();
     if (current?.updated_at && current.updated_at !== expectedUpdatedAt) {
-      return errorResponse(
+      return jsonResponse(
         request,
         env,
-        409,
-        'Conflict: collection was modified by another session. Reload before saving.'
+        {
+          ok: false,
+          error: 'Phiên khác vừa cập nhật dữ liệu này. Hãy tải lại bản mới nhất hoặc xác nhận ghi đè.',
+          serverUpdatedAt: current.updated_at,
+        },
+        409
       );
     }
   }
@@ -1369,6 +1373,26 @@ async function handleAuditLogsGet(request: Request, env: Env): Promise<Response>
     ipHash: row.ip_hash,
     metadata: safeParseJson<Record<string, unknown>>(String(row.metadata_json ?? '{}'), {}),
     createdAt: row.created_at,
+  }));
+  return jsonResponse(request, env, { ok: true, logs });
+}
+
+async function handleCronLogsGet(request: Request, env: Env): Promise<Response> {
+  const res = await env.DB.prepare(
+    `SELECT id, job_name, cron_expr, status, processed_count, details_json, executed_at
+     FROM tks_scheduled_jobs_log
+     ORDER BY executed_at DESC
+     LIMIT 50`
+  ).all();
+
+  const logs = (res.results ?? []).map((row) => ({
+    id: row.id,
+    jobName: row.job_name,
+    cronExpr: row.cron_expr,
+    status: row.status,
+    processedCount: Number(row.processed_count ?? 0),
+    details: safeParseJson<Record<string, unknown>>(String(row.details_json ?? '{}'), {}),
+    executedAt: row.executed_at,
   }));
   return jsonResponse(request, env, { ok: true, logs });
 }
@@ -2084,6 +2108,13 @@ export default {
           return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
         }
         return await handleAuditLogsGet(request, env);
+      }
+
+      if (pathname === '/api/admin/cron-logs' && method === 'GET') {
+        if (!isAdminRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
+        return await handleCronLogsGet(request, env);
       }
 
       if (pathname === '/api/orders' && method === 'GET') {

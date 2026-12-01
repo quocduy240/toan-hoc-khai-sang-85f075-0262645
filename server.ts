@@ -870,6 +870,16 @@ app.put('/api/cms', requireVerifiedAdmin, (req: Request, res: Response) => {
     return;
   }
 
+  const expectedUpdatedAt = typeof body._expectedUpdatedAt === 'string' ? body._expectedUpdatedAt.trim() : '';
+  if (expectedUpdatedAt && cmsState.updatedAt && cmsState.updatedAt !== expectedUpdatedAt) {
+    res.status(409).json({
+      ok: false,
+      error: 'Phiên khác vừa cập nhật cấu hình CMS. Hãy tải lại bản mới nhất hoặc xác nhận ghi đè.',
+      serverUpdatedAt: cmsState.updatedAt,
+    });
+    return;
+  }
+
   const nextState: CmsData = {
     ...cmsState,
     brandName: cleanText(body.brandName, 80) || cmsState.brandName,

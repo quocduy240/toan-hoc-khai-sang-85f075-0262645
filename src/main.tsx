@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App.tsx';
 import './index.css';
 import { installAuthFetchInterceptor } from './services/authFetch';
+import { ToastProvider } from './components/ToastProvider';
 
 installAuthFetchInterceptor();
 
@@ -19,6 +20,8 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queryClient}>
-    <App />
+    <ToastProvider>
+      <App />
+    </ToastProvider>
   </QueryClientProvider>
 );

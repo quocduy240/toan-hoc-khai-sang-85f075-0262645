@@ -4,6 +4,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Download,
   Loader2,
   Plus,
   Sparkles,
@@ -17,6 +18,8 @@ import {
   upsertZpdMasteryRecord,
   type ZpdMasteryItem,
 } from '../services/zpdMasteryService';
+import { downloadCsvFile } from '../utils/csvExport';
+import { useToast } from './ToastProvider';
 
 interface ZpdMasteryRadarPanelProps {
   lang: Lang;
@@ -56,6 +59,7 @@ export function ZpdMasteryRadarPanel({
   canEditAnyStudent = false,
 }: ZpdMasteryRadarPanelProps) {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [gradeFilter, setGradeFilter] = useState<string>('');
   const [studentName, setStudentName] = useState(defaultStudentName);
   const [studentId, setStudentId] = useState(defaultStudentId);
@@ -85,6 +89,14 @@ export function ZpdMasteryRadarPanel({
       setTopicCode('');
       setTopicLabel('');
       setLastErrorPattern('');
+      toast.success(
+        lang === 'vi'
+          ? 'Đã lưu hồ sơ năng lực ZPD thành công.'
+          : 'Saved ZPD mastery record successfully.'
+      );
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Không thể lưu hồ sơ ZPD.');
     },
   });
 
@@ -114,11 +126,40 @@ export function ZpdMasteryRadarPanel({
         content: result.text,
         cached: result.cached,
       });
+      toast.success(
+        lang === 'vi'
+          ? `Đã sinh phiếu bài tập ZPD cho "${item.topicLabel}".`
+          : `Generated adaptive worksheet for "${item.topicLabel}".`
+      );
     } catch (err) {
-      setWorksheetError(err instanceof Error ? err.message : 'Lỗi tạo phiếu bài tập ZPD.');
+      const msg = err instanceof Error ? err.message : 'Lỗi tạo phiếu bài tập ZPD.';
+      setWorksheetError(msg);
+      toast.error(msg);
     } finally {
       setGeneratingId(null);
     }
+  }
+
+  function handleExportCsv() {
+    if (items.length === 0) {
+      toast.info(lang === 'vi' ? 'Chưa có bản ghi ZPD để xuất CSV.' : 'No ZPD records to export.');
+      return;
+    }
+    downloadCsvFile('tks-zpd-mastery', items, [
+      { header: 'Học sinh', accessor: (item) => item.studentName },
+      { header: 'Khối lớp', accessor: (item) => `Lớp ${item.grade}` },
+      { header: 'Chuyên đề', accessor: (item) => item.topicLabel },
+      { header: 'Điểm làm chủ (%)', accessor: (item) => item.masteryScore },
+      { header: 'Phân vùng ZPD', accessor: (item) => item.zpdZone },
+      { header: 'Lỗi sai điển hình', accessor: (item) => item.lastErrorPattern || '' },
+      { header: 'Khuyến nghị', accessor: (item) => item.recommendedAction || '' },
+      { header: 'Cập nhật', accessor: (item) => item.updatedAt || '' },
+    ]);
+    toast.success(
+      lang === 'vi'
+        ? `Đã xuất ${items.length} bản ghi ZPD ra tệp CSV (hỗ trợ Excel tiếng Việt).`
+        : `Exported ${items.length} ZPD records to CSV.`
+    );
   }
 
   function handleSubmitRecord(e: React.FormEvent) {
@@ -303,11 +344,22 @@ export function ZpdMasteryRadarPanel({
 
       {/* Mastery Radar Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-bold text-[#0F2D52]">
             {lang === 'vi' ? 'Bản đồ Chuyên đề ZPD Đang Theo Dõi' : 'Tracked ZPD Topic Mastery Graph'}
           </h4>
-          <span className="font-mono text-xs text-slate-500">{items.length} bản ghi</span>
+          <div className="flex items-center gap-2.5">
+            <span className="font-mono text-xs text-slate-500 tabular-nums">{items.length} bản ghi</span>
+            <button
+              type="button"
+              disabled={items.length === 0}
+              onClick={handleExportCsv}
+              className="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-45 text-xs font-semibold text-[#0F2D52] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{lang === 'vi' ? 'Xuất CSV' : 'Export CSV'}</span>
+            </button>
+          </div>
         </div>
 
         {masteryQuery.isLoading ? (

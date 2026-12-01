@@ -760,6 +760,16 @@ export function ZpdMultiBoardClassroom({
     [popupQuestionId, mediaQuestions]
   );
 
+  const [followTeacher3d, setFollowTeacher3d] = useState<boolean>(true);
+  const followTeacher3dRef = useRef<boolean>(true);
+  const roleViewRef = useRef<ClassroomRole>(roleView);
+  useEffect(() => {
+    followTeacher3dRef.current = followTeacher3d;
+  }, [followTeacher3d]);
+  useEffect(() => {
+    roleViewRef.current = roleView;
+  }, [roleView]);
+
   // Establish Real-Time WebSocket Connection to Server-Authoritative Room
   useEffect(() => {
     const client = new ZpdRealtimeClient(
@@ -795,6 +805,29 @@ export function ZpdMultiBoardClassroom({
           if (roleView === 'teacher') {
             playGentleReminderChime('question');
           }
+        },
+        onGeometry3dSync: (geoEvt) => {
+          if (roleViewRef.current !== 'teacher' && !followTeacher3dRef.current) {
+            return;
+          }
+          const g = geoEvt.geometry3d;
+          if (!g) return;
+          setSharedState((prev) => {
+            const currentSg = prev.spatialGeometry || DEFAULT_SPATIAL_GEOMETRY_STATE;
+            const nextSg: SpatialGeometrySyncState = {
+              ...currentSg,
+              ...(g.presetId ? { solidKind: g.presetId as SpatialGeometrySyncState['solidKind'] } : {}),
+              ...(typeof g.sliceRatio === 'number'
+                ? { sectionHeightRatio: Math.max(0.1, Math.min(0.9, g.sliceRatio)) }
+                : {}),
+              ...(typeof g.showLabels === 'boolean' ? { showVertexLabels: g.showLabels } : {}),
+            };
+            return {
+              ...prev,
+              spatialGeometry: nextSg,
+              updatedAt: geoEvt.updatedAt || prev.updatedAt,
+            };
+          });
         },
         onError: (msg) => {
           setSyncNotice({ type: 'err', text: msg });
@@ -3875,9 +3908,18 @@ export function ZpdMultiBoardClassroom({
                                         sharedState.spatialGeometry ||
                                         DEFAULT_SPATIAL_GEOMETRY_STATE
                                       }
-                                      onSyncedStateChange={(nextSg: SpatialGeometrySyncState) =>
-                                        dispatchClassroomPatch({ spatialGeometry: nextSg })
-                                      }
+                                      onSyncedStateChange={(nextSg: SpatialGeometrySyncState) => {
+                                        dispatchClassroomPatch({ spatialGeometry: nextSg });
+                                        clientRef.current?.send({
+                                          type: 'geometry3d:sync',
+                                          payload: {
+                                            presetId: nextSg.solidKind,
+                                            sliceRatio: nextSg.sectionHeightRatio,
+                                            showLabels: nextSg.showVertexLabels,
+                                            updatedBy: currentDisplayName,
+                                          },
+                                        });
+                                      }}
                                       isLiveSynced={true}
                                       compact={!isFocused && visibleClusters.length > 1}
                                       canvasHeight={
@@ -4406,18 +4448,42 @@ export function ZpdMultiBoardClassroom({
                                     </button>
                                   </div>
                                   {showingStudent3D ? (
-                                    <SpatialGeometry3DStudio
-                                      lang={lang}
-                                      syncedState={
-                                        sharedState.spatialGeometry ||
-                                        DEFAULT_SPATIAL_GEOMETRY_STATE
-                                      }
-                                      readOnly={activeStudentRule.syncMode === 'follow-teacher'}
-                                      isLiveSynced={activeStudentRule.syncMode === 'follow-teacher'}
-                                      compact
-                                      canvasHeight={300}
-                                      authorName={activeStudent.name}
-                                    />
+                                    <div className="space-y-2">
+                                      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                                        <span className="font-medium text-slate-600">
+                                          {followTeacher3d
+                                            ? 'Đang đồng bộ trực tiếp góc nhìn & thiết diện của Thầy.'
+                                            : 'Chế độ tự xoay khám phá độc lập (không bị ghi đè góc nhìn).'}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => setFollowTeacher3d((prev) => !prev)}
+                                          className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                                            followTeacher3d
+                                              ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                                              : 'bg-white text-[#0F2D52] border-slate-300 hover:bg-slate-100'
+                                          }`}
+                                        >
+                                          {followTeacher3d
+                                            ? 'Đang theo góc nhìn Thầy'
+                                            : 'Tự xoay khám phá (Bấm để đồng bộ lại)'}
+                                        </button>
+                                      </div>
+                                      <SpatialGeometry3DStudio
+                                        lang={lang}
+                                        syncedState={
+                                          followTeacher3d
+                                            ? sharedState.spatialGeometry ||
+                                              DEFAULT_SPATIAL_GEOMETRY_STATE
+                                            : undefined
+                                        }
+                                        readOnly={followTeacher3d}
+                                        isLiveSynced={followTeacher3d}
+                                        compact
+                                        canvasHeight={300}
+                                        authorName={activeStudent.name}
+                                      />
+                                    </div>
                                   ) : (
                                     <InteractiveBoardMafs
                                       kind={
