@@ -24,6 +24,10 @@ import {
   type CrossSectionResult,
   type PolyhedronModel,
 } from '../utils/spatialGeometryMath';
+import {
+  createDepthPrepassMesh,
+  createDepthSplitCircle,
+} from '../utils/depthHiddenLine';
 
 export interface SpatialGeometry3DCanvasHandle {
   flyToPreset: (preset: SpatialCameraPreset) => void;
@@ -858,18 +862,64 @@ export const SpatialGeometry3DCanvas = forwardRef<
 
         if (model.kind === 'cone') {
           if (u < 0.05) {
-            const coneGeo = new THREE.ConeGeometry(radius, h, 44, 1, false);
+            const coneGeo = new THREE.ConeGeometry(radius, h, 48, 1, false);
             coneGeo.translate(0, h / 2, 0);
+            if (s.xrayMode && s.autoDashedHidden) {
+              dynamicGroup.add(createDepthPrepassMesh(coneGeo.clone()));
+            }
             const coneMesh = new THREE.Mesh(coneGeo, faceMatSide);
             coneMesh.castShadow = !isSoftwareGl;
+            coneMesh.renderOrder = 4;
             dynamicGroup.add(coneMesh);
 
-            // Base circle outline & generatrix lines
-            const rimGeo = new THREE.RingGeometry(radius - 0.025, radius + 0.025, 48);
-            rimGeo.rotateX(-Math.PI / 2);
+            // GPU Depth-Buffer Base Circle: front arc solid, back arc automatically dashed!
             dynamicGroup.add(
-              new THREE.Mesh(rimGeo, new THREE.MeshBasicMaterial({ color: 0x0f2d52, side: THREE.DoubleSide }))
+              createDepthSplitCircle({
+                radius,
+                center: new THREE.Vector3(0, 0.01, 0),
+                plane: 'xz',
+                segments: 64,
+                options: {
+                  visibleColor: 0x0f2d52,
+                  hiddenColor: 0x475569,
+                  autoDashed: s.autoDashedHidden,
+                },
+              })
             );
+            // Cross-section circle if enabled on cone
+            if (s.sectionEnabled) {
+              const cutY = Math.max(0.2, Math.min(h - 0.2, s.sectionHeightRatio * h));
+              const rCut = radius * (1 - cutY / h);
+              if (rCut > 0.08) {
+                const disc = new THREE.Mesh(
+                  new THREE.CircleGeometry(rCut, 48),
+                  new THREE.MeshBasicMaterial({
+                    color: 0xf59e0b,
+                    transparent: true,
+                    opacity: 0.42,
+                    side: THREE.DoubleSide,
+                    depthWrite: false,
+                  })
+                );
+                disc.rotation.x = -Math.PI / 2;
+                disc.position.y = cutY;
+                disc.renderOrder = 12;
+                dynamicGroup.add(disc);
+                dynamicGroup.add(
+                  createDepthSplitCircle({
+                    radius: rCut,
+                    center: new THREE.Vector3(0, cutY, 0),
+                    plane: 'xz',
+                    segments: 56,
+                    options: {
+                      visibleColor: 0xb45309,
+                      hiddenColor: 0xd97706,
+                      autoDashed: s.autoDashedHidden,
+                    },
+                  })
+                );
+              }
+            }
             dynamicGroup.add(createLineSegmentMesh([0, h, 0], [radius, 0, 0], 0x0f2d52, false));
             dynamicGroup.add(createLineSegmentMesh([0, h, 0], [-radius, 0, 0], 0x0f2d52, false));
           } else {
@@ -890,11 +940,35 @@ export const SpatialGeometry3DCanvas = forwardRef<
           }
         } else if (model.kind === 'cylinder') {
           if (u < 0.05) {
-            const cylGeo = new THREE.CylinderGeometry(radius, radius, h, 44, 1, false);
+            const cylGeo = new THREE.CylinderGeometry(radius, radius, h, 48, 1, false);
             cylGeo.translate(0, h / 2, 0);
+            if (s.xrayMode && s.autoDashedHidden) {
+              dynamicGroup.add(createDepthPrepassMesh(cylGeo.clone()));
+            }
             const cylMesh = new THREE.Mesh(cylGeo, faceMatSide);
             cylMesh.castShadow = !isSoftwareGl;
+            cylMesh.renderOrder = 4;
             dynamicGroup.add(cylMesh);
+
+            // Top & bottom base circles with automatic GPU Depth-Buffer solid/dashed split
+            dynamicGroup.add(
+              createDepthSplitCircle({
+                radius,
+                center: new THREE.Vector3(0, 0.01, 0),
+                plane: 'xz',
+                segments: 64,
+                options: { visibleColor: 0x0f2d52, hiddenColor: 0x475569, autoDashed: s.autoDashedHidden },
+              })
+            );
+            dynamicGroup.add(
+              createDepthSplitCircle({
+                radius,
+                center: new THREE.Vector3(0, h, 0),
+                plane: 'xz',
+                segments: 64,
+                options: { visibleColor: 0x0f2d52, hiddenColor: 0x475569, autoDashed: s.autoDashedHidden },
+              })
+            );
             dynamicGroup.add(createLineSegmentMesh([radius, 0, 0], [radius, h, 0], 0x0f2d52, false));
             dynamicGroup.add(createLineSegmentMesh([-radius, 0, 0], [-radius, h, 0], 0x0f2d52, false));
           } else {
@@ -917,18 +991,44 @@ export const SpatialGeometry3DCanvas = forwardRef<
             dynamicGroup.add(botDisk);
           }
         } else {
-          // Sphere with equator & optional horizontal section circle
+          // Sphere with GPU Depth-Buffer solid/dashed equator, meridian & section circle
           const sphereR = Math.max(1.2, s.baseSize * 0.52);
-          const spGeo = new THREE.SphereGeometry(sphereR, 42, 32);
+          const spGeo = new THREE.SphereGeometry(sphereR, 44, 32);
+          if (s.xrayMode && s.autoDashedHidden) {
+            const prepassGeo = spGeo.clone();
+            prepassGeo.translate(0, sphereR, 0);
+            dynamicGroup.add(createDepthPrepassMesh(prepassGeo));
+          }
           const spMesh = new THREE.Mesh(spGeo, faceMatSide);
           spMesh.position.y = sphereR;
+          spMesh.renderOrder = 4;
           dynamicGroup.add(spMesh);
 
-          const eqGeo = new THREE.TorusGeometry(sphereR, 0.022, 12, 64);
-          eqGeo.rotateX(Math.PI / 2);
-          const eq = new THREE.Mesh(eqGeo, new THREE.MeshBasicMaterial({ color: 0x0f2d52 }));
-          eq.position.y = sphereR;
-          dynamicGroup.add(eq);
+          // Equator & prime meridian automatically dashed on the occluded hemisphere!
+          dynamicGroup.add(
+            createDepthSplitCircle({
+              radius: sphereR,
+              center: new THREE.Vector3(0, sphereR, 0),
+              plane: 'xz',
+              segments: 72,
+              options: { visibleColor: 0x0f2d52, hiddenColor: 0x475569, autoDashed: s.autoDashedHidden },
+            })
+          );
+          dynamicGroup.add(
+            createDepthSplitCircle({
+              radius: sphereR,
+              center: new THREE.Vector3(0, sphereR, 0),
+              plane: 'xy',
+              segments: 72,
+              options: {
+                visibleColor: 0x334155,
+                hiddenColor: 0x64748b,
+                visibleOpacity: 0.55,
+                hiddenOpacity: 0.45,
+                autoDashed: s.autoDashedHidden,
+              },
+            })
+          );
 
           if (s.sectionEnabled) {
             const cutY = Math.max(0.15, Math.min(sphereR * 1.85, s.sectionHeightRatio * sphereR * 2));
@@ -940,20 +1040,38 @@ export const SpatialGeometry3DCanvas = forwardRef<
                 new THREE.MeshBasicMaterial({
                   color: 0xf59e0b,
                   transparent: true,
-                  opacity: 0.45,
+                  opacity: 0.42,
                   side: THREE.DoubleSide,
+                  depthWrite: false,
                 })
               );
               disc.rotation.x = -Math.PI / 2;
               disc.position.y = cutY;
+              disc.renderOrder = 12;
               dynamicGroup.add(disc);
-              const ring = new THREE.Mesh(
-                new THREE.TorusGeometry(rCut, 0.04, 12, 56),
-                new THREE.MeshStandardMaterial({ color: 0xd97706 })
+              dynamicGroup.add(
+                createDepthSplitCircle({
+                  radius: rCut,
+                  center: new THREE.Vector3(0, cutY, 0),
+                  plane: 'xz',
+                  segments: 64,
+                  options: {
+                    visibleColor: 0xb45309,
+                    hiddenColor: 0xd97706,
+                    autoDashed: s.autoDashedHidden,
+                  },
+                })
               );
-              ring.rotation.x = Math.PI / 2;
-              ring.position.y = cutY;
-              dynamicGroup.add(ring);
+              // Vertical distance d(O, (P)) segment + right-angle triangle O-I-M
+              dynamicGroup.add(
+                createLineSegmentMesh([0, sphereR, 0], [0, cutY, 0], 0xc8102e, true, 0.95)
+              );
+              dynamicGroup.add(
+                createLineSegmentMesh([0, cutY, 0], [rCut, cutY, 0], 0xb45309, false, 0.95)
+              );
+              dynamicGroup.add(
+                createLineSegmentMesh([0, sphereR, 0], [rCut, cutY, 0], 0x0f2d52, false, 0.85)
+              );
             }
           }
         }

@@ -8,7 +8,7 @@ export type SpatialSolidKind =
   | 'cylinder'
   | 'sphere';
 
-export type SpatialStudioTab = 'solids' | 'construct' | 'oxyz' | 'ai_practice';
+export type SpatialStudioTab = 'solids' | 'construct' | 'oxyz' | 'lesson_script' | 'ai_practice';
 
 export type SpatialCameraPreset =
   | 'textbook_34'
@@ -117,6 +117,8 @@ export interface SpatialGeometrySyncState {
   cameraTarget?: Vec3Tuple;
   zpdScaffoldLevel: 1 | 2 | 3;
   activeProblemTitle?: string;
+  activeScriptId?: string;
+  activeScriptStep?: number;
   updatedAt?: string;
 }
 
