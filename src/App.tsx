@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, Suspense } from 'react';
 import {
   ArrowRight,
   ChevronDown,
@@ -54,36 +54,37 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { GlobalCommandPalette } from './components/GlobalCommandPalette';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-// Layer 4: Route-based code splitting for heavy interactive sub-applications
-const OperationsPortal = lazy(() =>
+// Layer 4: Route-based code splitting with automatic stale-chunk recovery after deploys
+const OperationsPortal = lazyWithRetry(() =>
   import('./components/OperationsPortal').then((m) => ({ default: m.OperationsPortal }))
 );
-const BackendCmsPortal = lazy(() =>
+const BackendCmsPortal = lazyWithRetry(() =>
   import('./components/BackendCmsPortal').then((m) => ({ default: m.BackendCmsPortal }))
 );
-const GoogleMeetAddonShell = lazy(() =>
+const GoogleMeetAddonShell = lazyWithRetry(() =>
   import('./components/GoogleMeetAddonShell').then((m) => ({ default: m.GoogleMeetAddonShell }))
 );
-const PublicLiveWatchPage = lazy(() =>
+const PublicLiveWatchPage = lazyWithRetry(() =>
   import('./components/PublicLiveWatchPage').then((m) => ({ default: m.PublicLiveWatchPage }))
 );
-const ZpdMultiBoardClassroom = lazy(() =>
+const ZpdMultiBoardClassroom = lazyWithRetry(() =>
   import('./components/ZpdMultiBoardClassroom').then((m) => ({ default: m.ZpdMultiBoardClassroom }))
 );
-const ClassScheduleHub = lazy(() =>
+const ClassScheduleHub = lazyWithRetry(() =>
   import('./components/ClassScheduleHub').then((m) => ({ default: m.ClassScheduleHub }))
 );
-const ResourceLibraryHub = lazy(() =>
+const ResourceLibraryHub = lazyWithRetry(() =>
   import('./components/ResourceLibraryHub').then((m) => ({ default: m.ResourceLibraryHub }))
 );
-const ClassRecordingsArchive = lazy(() =>
+const ClassRecordingsArchive = lazyWithRetry(() =>
   import('./components/ClassRecordingsArchive').then((m) => ({ default: m.ClassRecordingsArchive }))
 );
-const InteractiveZpdHandbook = lazy(() =>
+const InteractiveZpdHandbook = lazyWithRetry(() =>
   import('./components/InteractiveZpdHandbook').then((m) => ({ default: m.InteractiveZpdHandbook }))
 );
-const PersonalLearningHub = lazy(() =>
+const PersonalLearningHub = lazyWithRetry(() =>
   import('./components/PersonalLearningHub').then((m) => ({ default: m.PersonalLearningHub }))
 );
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';

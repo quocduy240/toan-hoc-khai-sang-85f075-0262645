@@ -1971,7 +1971,38 @@ export default {
     // Non-API requests -> serve SPA static assets via Cloudflare Workers Static Assets binding
     if (!pathname.startsWith('/api/')) {
       if (env.ASSETS) {
-        return env.ASSETS.fetch(request);
+        const assetRes = await env.ASSETS.fetch(request);
+        const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();
+
+        // Never serve index.html SPA fallback for a missing hashed JS/CSS chunk under /assets/
+        if (pathname.startsWith('/assets/') && contentType.includes('text/html')) {
+          return new Response('Asset chunk not found (outdated build).', {
+            status: 404,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-store',
+            },
+          });
+        }
+
+        const headers = new Headers(assetRes.headers);
+        if (
+          pathname === '/' ||
+          pathname.endsWith('.html') ||
+          contentType.includes('text/html') ||
+          pathname === '/sw.js' ||
+          pathname === '/registerSW.js' ||
+          pathname === '/manifest.webmanifest'
+        ) {
+          headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        } else if (pathname.startsWith('/assets/') && assetRes.ok) {
+          headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+        return new Response(assetRes.body, {
+          status: assetRes.status,
+          statusText: assetRes.statusText,
+          headers,
+        });
       }
       return new Response('Static assets binding (ASSETS) not configured.', { status: 404 });
     }

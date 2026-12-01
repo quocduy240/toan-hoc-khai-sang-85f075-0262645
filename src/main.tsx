@@ -4,8 +4,10 @@ import App from './App.tsx';
 import './index.css';
 import { installAuthFetchInterceptor } from './services/authFetch';
 import { ToastProvider } from './components/ToastProvider';
+import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
 
 installAuthFetchInterceptor();
+installVitePreloadErrorHandler();
 
 const queryClient = new QueryClient({
   defaultOptions: {

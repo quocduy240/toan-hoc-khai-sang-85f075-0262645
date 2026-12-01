@@ -11280,17 +11280,51 @@ app.post('/api/live-suite/exam/approve', requireVerifiedStaff, (req: Request, re
 
 async function startServer() {
   const httpServer = http.createServer(app);
-  const hmrDisabled = process.env.DISABLE_HMR === 'true';
+  // Keep Vite HMR WebSocket disabled in hosted/iframe dev proxy unless explicitly opted in via ENABLE_HMR=true
+  const hmrEnabled = process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true';
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: hmrDisabled ? false : { server: httpServer },
+        hmr: hmrEnabled,
+        ws: hmrEnabled ? ({ server: httpServer } as any) : false,
       },
       appType: 'spa',
     });
+    if (!hmrEnabled) {
+      app.get('/@vite/client', (_req: Request, res: Response) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(
+          [
+            'export function createHotContext() {',
+            '  return { accept() {}, acceptExports() {}, dispose() {}, prune() {}, decline() {}, invalidate() {}, on() {}, off() {}, send() {}, data: {} };',
+            '}',
+            'export function updateStyle(id, css) {',
+            '  if (typeof document === "undefined") return;',
+            '  const selector = `style[data-vite-dev-id="${CSS.escape(id)}"]`;',
+            '  let el = document.querySelector(selector);',
+            '  if (!el) {',
+            '    el = document.createElement("style");',
+            '    el.setAttribute("type", "text/css");',
+            '    el.setAttribute("data-vite-dev-id", id);',
+            '    document.head.appendChild(el);',
+            '  }',
+            '  el.textContent = css;',
+            '}',
+            'export function removeStyle(id) {',
+            '  if (typeof document === "undefined") return;',
+            '  const el = document.querySelector(`style[data-vite-dev-id="${CSS.escape(id)}"]`);',
+            '  if (el) el.remove();',
+            '}',
+            'export function injectQuery(url) { return url; }',
+            'export class ErrorOverlay extends HTMLElement {}',
+          ].join('\n')
+        );
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -11316,7 +11350,7 @@ async function startServer() {
       return;
     }
     const wsProtocol = String(request.headers['sec-websocket-protocol'] || '');
-    if (!IS_PROD && !hmrDisabled && wsProtocol.includes('vite-hmr')) {
+    if (!IS_PROD && hmrEnabled && wsProtocol.includes('vite-hmr')) {
       return;
     }
     socket.destroy();
