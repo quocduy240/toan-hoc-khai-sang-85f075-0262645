@@ -25,8 +25,8 @@
   "vars": {
     "APP_URL": "https://toankhaisang.app",
     "CLOUDFLARE_D1_JURISDICTION": "apac",
-    "CLOUDFLARE_KV_NAMESPACE_NAME": "toankhaisang-edge-kv",
-    "CLOUDFLARE_R2_BUCKET": "toankhaisang-media",
+    "CLOUDFLARE_KV_NAMESPACE_NAME": "toan-hoc-khai-sang-85f075-0262645-kv",
+    "CLOUDFLARE_R2_BUCKET": "toan-hoc-khai-sang-85f075-0262645-r2",
     "CLOUDFLARE_R2_PUBLIC_BASE_URL": "https://media.toankhaisang.app",
     "CLOUDFLARE_EDGE_CACHE_TTL": "300"
   },
@@ -35,8 +35,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "toankhaisang-edge-db",
-      "database_id": "REPLACE_WITH_WRANGLER_D1_DATABASE_ID",
+      "database_name": "toan-hoc-khai-sang-85f075-0262645-db",
+      "database_id": "98cb2607-65f3-4d60-9c0c-94f51e01b976",
       "migrations_dir": "cloudflare"
     }
   ],
@@ -45,7 +45,7 @@
   "kv_namespaces": [
     {
       "binding": "KV",
-      "id": "REPLACE_WITH_WRANGLER_KV_NAMESPACE_ID"
+      "id": "ec7c9c317f9a404cbeaf2085fa3cfabf"
     }
   ],
 
@@ -53,7 +53,7 @@
   "r2_buckets": [
     {
       "binding": "R2",
-      "bucket_name": "toankhaisang-media"
+      "bucket_name": "toan-hoc-khai-sang-85f075-0262645-r2"
     }
   ]
 

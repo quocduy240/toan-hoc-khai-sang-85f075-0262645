@@ -2,7 +2,7 @@
 -- TOAN HOC KHAI SANG (toankhaisang.app)
 -- CLOUDFLARE D1 EDGE SQLITE PRODUCTION SCHEMA (APAC OPTIMIZED)
 -- Idempotent: Safe to execute repeatedly on D1 Console without losing data.
--- Apply: npx wrangler d1 execute toankhaisang-edge-db --remote --file=schema.sql
+-- Apply: npx wrangler d1 execute toan-hoc-khai-sang-85f075-0262645-db --remote --file=schema.sql
 -- =============================================================================
 
 -- 1. Structured Domain Collections (CMS, Academy, ERP Bootstrap, Platform Config, Live Suite)
@@ -24,7 +24,7 @@ CREATE INDEX IF NOT EXISTS idx_tks_d1_collections_tier
 -- 2. KV Hot-Cache Index & Warmup Metadata
 CREATE TABLE IF NOT EXISTS tks_kv_cache_index (
   kv_key TEXT PRIMARY KEY,
-  namespace_name TEXT NOT NULL DEFAULT 'toankhaisang-edge-kv',
+  namespace_name TEXT NOT NULL DEFAULT 'toan-hoc-khai-sang-85f075-0262645-kv',
   source_collection TEXT NOT NULL,
   ttl_seconds INTEGER NOT NULL DEFAULT 300,
   is_public_safe INTEGER NOT NULL DEFAULT 1,
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS tks_kv_cache_index (
 -- 3. R2 Media & File Registry (paired with POST /api/upload & GET /api/files/*)
 CREATE TABLE IF NOT EXISTS tks_r2_media_objects (
   object_key TEXT PRIMARY KEY,
-  bucket_name TEXT NOT NULL DEFAULT 'toankhaisang-media',
+  bucket_name TEXT NOT NULL DEFAULT 'toan-hoc-khai-sang-85f075-0262645-r2',
   source_collection TEXT NOT NULL DEFAULT 'uploads',
   original_name TEXT NOT NULL DEFAULT '',
   content_type TEXT NOT NULL DEFAULT 'application/octet-stream',

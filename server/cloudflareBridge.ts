@@ -87,10 +87,10 @@ const DEFAULT_ROUTING_CONFIG: CloudflareEdgeRoutingConfig = {
   videoTransportMode: 'google_meet_addon',
   mediaStorageTarget: 'cloudflare_r2',
   dbSyncTarget: 'cloudflare_d1',
-  r2BucketName: process.env.CLOUDFLARE_R2_BUCKET || 'toankhaisang-media',
+  r2BucketName: process.env.CLOUDFLARE_R2_BUCKET || 'toan-hoc-khai-sang-85f075-0262645-r2',
   r2PublicBaseUrl: process.env.CLOUDFLARE_R2_PUBLIC_BASE_URL || 'https://media.toankhaisang.app',
-  d1DatabaseName: 'toankhaisang-edge-db',
-  kvNamespaceName: process.env.CLOUDFLARE_KV_NAMESPACE_NAME || 'toankhaisang-edge-kv',
+  d1DatabaseName: 'toan-hoc-khai-sang-85f075-0262645-db',
+  kvNamespaceName: process.env.CLOUDFLARE_KV_NAMESPACE_NAME || 'toan-hoc-khai-sang-85f075-0262645-kv',
   kvCacheEnabled: true,
   edgeOptimization: { ...DEFAULT_EDGE_OPTIMIZATION },
   meetDefaultRoomUrl: 'https://meet.google.com/new',
@@ -587,7 +587,7 @@ export function createCloudflareR2PresignedPutUrl(params: {
   const accessKeyId = (process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || '').trim();
   const secretAccessKey = (process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || '').trim();
   const routing = loadCloudflareRoutingConfig();
-  const bucket = (process.env.CLOUDFLARE_R2_BUCKET || routing.r2BucketName || 'toankhaisang-media').trim();
+  const bucket = (process.env.CLOUDFLARE_R2_BUCKET || routing.r2BucketName || 'toan-hoc-khai-sang-85f075-0262645-r2').trim();
   const keyCheck = sanitizeR2ObjectKey(params.objectKey);
   if (!keyCheck.ok) {
     securityMetrics.r2PathTraversalBlocks += 1;
@@ -693,7 +693,7 @@ export async function uploadBufferToCloudflareR2(params: {
   const accessKeyId = (process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || '').trim();
   const secretAccessKey = (process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || '').trim();
   const routing = loadCloudflareRoutingConfig();
-  const bucket = (process.env.CLOUDFLARE_R2_BUCKET || routing.r2BucketName || 'toankhaisang-media').trim();
+  const bucket = (process.env.CLOUDFLARE_R2_BUCKET || routing.r2BucketName || 'toan-hoc-khai-sang-85f075-0262645-r2').trim();
 
   const keyCheck = sanitizeR2ObjectKey(params.objectKey);
   if (!keyCheck.ok) {
@@ -784,7 +784,7 @@ export async function testCloudflareR2Connection(): Promise<{
   const accessKeyId = (process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || '').trim();
   const secretAccessKey = (process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || '').trim();
   const routing = loadCloudflareRoutingConfig();
-  const bucket = (process.env.CLOUDFLARE_R2_BUCKET || routing.r2BucketName || 'toankhaisang-media').trim();
+  const bucket = (process.env.CLOUDFLARE_R2_BUCKET || routing.r2BucketName || 'toan-hoc-khai-sang-85f075-0262645-r2').trim();
 
   if (!accountId || !accessKeyId || !secretAccessKey || !isSafeCloudflareResourceId(accountId)) {
     return {
@@ -1522,9 +1522,9 @@ export function buildCloudflareR2CorsPolicy() {
 
 export function buildWranglerToml(): string {
   const cfg = loadCloudflareRoutingConfig();
-  const d1Id = (process.env.CLOUDFLARE_D1_DATABASE_ID || 'REPLACE_WITH_WRANGLER_D1_DATABASE_ID').trim();
-  const kvId = (process.env.CLOUDFLARE_KV_NAMESPACE_ID || 'REPLACE_WITH_WRANGLER_KV_NAMESPACE_ID').trim();
-  const bucket = (process.env.CLOUDFLARE_R2_BUCKET || cfg.r2BucketName || 'toankhaisang-media').trim();
+  const d1Id = (process.env.CLOUDFLARE_D1_DATABASE_ID || '98cb2607-65f3-4d60-9c0c-94f51e01b976').trim();
+  const kvId = (process.env.CLOUDFLARE_KV_NAMESPACE_ID || 'ec7c9c317f9a404cbeaf2085fa3cfabf').trim();
+  const bucket = (process.env.CLOUDFLARE_R2_BUCKET || cfg.r2BucketName || 'toan-hoc-khai-sang-85f075-0262645-r2').trim();
   const regionFlag = cfg.edgeOptimization.regionHint === 'apac' ? ' --location=apac' : '';
   return [
     '# ============================================================================',

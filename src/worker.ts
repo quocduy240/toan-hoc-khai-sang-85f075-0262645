@@ -499,7 +499,7 @@ async function handleFileUpload(request: Request, env: Env, ctx: ExecutionContex
   const arrayBuffer = await uploadedFile.arrayBuffer();
   const sha256 = await sha256Hex(arrayBuffer);
   const publicUrl = `/api/files/${objectKey}`;
-  const bucketName = env.CLOUDFLARE_R2_BUCKET || 'toankhaisang-media';
+  const bucketName = env.CLOUDFLARE_R2_BUCKET || 'toan-hoc-khai-sang-85f075-0262645-r2';
   const createdAt = now.toISOString();
 
   await env.R2.put(objectKey, arrayBuffer, {
@@ -1345,8 +1345,8 @@ export default {
           ok: true,
           mode: 'cloudflare-workers-native',
           d1: { bound: Boolean(env.DB), jurisdiction: env.CLOUDFLARE_D1_JURISDICTION || 'apac' },
-          kv: { bound: Boolean(env.KV), namespace: env.CLOUDFLARE_KV_NAMESPACE_NAME || 'toankhaisang-edge-kv' },
-          r2: { bound: Boolean(env.R2), bucket: env.CLOUDFLARE_R2_BUCKET || 'toankhaisang-media' },
+          kv: { bound: Boolean(env.KV), namespace: env.CLOUDFLARE_KV_NAMESPACE_NAME || 'toan-hoc-khai-sang-85f075-0262645-kv' },
+          r2: { bound: Boolean(env.R2), bucket: env.CLOUDFLARE_R2_BUCKET || 'toan-hoc-khai-sang-85f075-0262645-r2' },
           secretsConfigured: {
             adminToken: Boolean(env.ADMIN_TOKEN),
             geminiApiKey: Boolean(env.GEMINI_API_KEY),
