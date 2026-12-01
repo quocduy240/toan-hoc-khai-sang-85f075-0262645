@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Toán Học Khai Sáng">
+  <defs>
+    <linearGradient id="tksBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F2D52"/>
+      <stop offset="100%" stop-color="#163B6B"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tksBg)"/>
+  <circle cx="256" cy="256" r="184" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="10"/>
+  <path d="M150 326 L256 146 L362 326 Z" fill="none" stroke="#F8FAFC" stroke-width="22" stroke-linejoin="round"/>
+  <circle cx="256" cy="146" r="18" fill="#C8102E"/>
+  <circle cx="150" cy="326" r="14" fill="#38BDF8"/>
+  <circle cx="362" cy="326" r="14" fill="#38BDF8"/>
+  <line x1="256" y1="146" x2="256" y2="326" stroke="#FBBF24" stroke-width="10" stroke-dasharray="14 10" stroke-linecap="round"/>
+  <text x="256" y="424" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, sans-serif" font-size="68" font-weight="800" letter-spacing="6">TKS</text>
+</svg>

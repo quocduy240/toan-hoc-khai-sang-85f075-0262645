@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import {
   ArrowRight,
   ChevronDown,
@@ -45,20 +45,43 @@ import { AiAutopilotDrawer } from './components/AiAutopilotDrawer';
 import { StudioCompanionDock } from './components/StudioCompanionDock';
 import { TuitionEstimator } from './components/TuitionEstimator';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
-import { OperationsPortal } from './components/OperationsPortal';
-import { BackendCmsPortal, type BackendTab } from './components/BackendCmsPortal';
-import { GoogleMeetAddonShell } from './components/GoogleMeetAddonShell';
-import { PublicLiveWatchPage } from './components/PublicLiveWatchPage';
-import { ZpdMultiBoardClassroom } from './components/ZpdMultiBoardClassroom';
-import { ClassScheduleHub } from './components/ClassScheduleHub';
-import { ResourceLibraryHub } from './components/ResourceLibraryHub';
-import { ClassRecordingsArchive } from './components/ClassRecordingsArchive';
+import type { BackendTab } from './components/BackendCmsPortal';
 import { QuickJoinModal } from './components/QuickJoinModal';
 import { SocialShareKitModal, type SocialSharePayload } from './components/SocialShareKitModal';
-import { InteractiveZpdHandbook } from './components/InteractiveZpdHandbook';
 import { ContextualUpgradeProposalModal } from './components/ContextualUpgradeProposalModal';
 import { UnifiedStorefrontModal } from './components/UnifiedStorefrontModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+
+// Layer 4: Route-based code splitting for heavy interactive sub-applications
+const OperationsPortal = lazy(() =>
+  import('./components/OperationsPortal').then((m) => ({ default: m.OperationsPortal }))
+);
+const BackendCmsPortal = lazy(() =>
+  import('./components/BackendCmsPortal').then((m) => ({ default: m.BackendCmsPortal }))
+);
+const GoogleMeetAddonShell = lazy(() =>
+  import('./components/GoogleMeetAddonShell').then((m) => ({ default: m.GoogleMeetAddonShell }))
+);
+const PublicLiveWatchPage = lazy(() =>
+  import('./components/PublicLiveWatchPage').then((m) => ({ default: m.PublicLiveWatchPage }))
+);
+const ZpdMultiBoardClassroom = lazy(() =>
+  import('./components/ZpdMultiBoardClassroom').then((m) => ({ default: m.ZpdMultiBoardClassroom }))
+);
+const ClassScheduleHub = lazy(() =>
+  import('./components/ClassScheduleHub').then((m) => ({ default: m.ClassScheduleHub }))
+);
+const ResourceLibraryHub = lazy(() =>
+  import('./components/ResourceLibraryHub').then((m) => ({ default: m.ResourceLibraryHub }))
+);
+const ClassRecordingsArchive = lazy(() =>
+  import('./components/ClassRecordingsArchive').then((m) => ({ default: m.ClassRecordingsArchive }))
+);
+const InteractiveZpdHandbook = lazy(() =>
+  import('./components/InteractiveZpdHandbook').then((m) => ({ default: m.InteractiveZpdHandbook }))
+);
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './firebase';
@@ -521,20 +544,29 @@ export default function App() {
     />
   );
 
+  const lazyFallback = (
+    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6 text-sm font-medium text-[#0F2D52]">
+      {lang === 'vi' ? 'Đang tải phân hệ học tập Toán Học Khai Sáng...' : 'Loading workspace...'}
+    </div>
+  );
+
   if (googleMeetEmbedView) {
     return (
       <ErrorBoundary>
-        <GoogleMeetAddonShell
-          initialView={googleMeetEmbedView}
-          initialRoomId={zpdLaunchRoomId}
-          initialRole={zpdLaunchRole}
-          onExitEmbed={() => {
-            setGoogleMeetEmbedView(null);
-            if (typeof window !== 'undefined' && window.location.search.includes('embed=google-meet')) {
-              window.history.replaceState(null, '', window.location.pathname + (window.location.hash || ''));
-            }
-          }}
-        />
+        <Suspense fallback={lazyFallback}>
+          <GoogleMeetAddonShell
+            initialView={googleMeetEmbedView}
+            initialRoomId={zpdLaunchRoomId}
+            initialRole={zpdLaunchRole}
+            onExitEmbed={() => {
+              setGoogleMeetEmbedView(null);
+              if (typeof window !== 'undefined' && window.location.search.includes('embed=google-meet')) {
+                window.history.replaceState(null, '', window.location.pathname + (window.location.hash || ''));
+              }
+            }}
+          />
+        </Suspense>
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -542,13 +574,16 @@ export default function App() {
   if (activeView === 'operations') {
     return (
       <ErrorBoundary>
-        <OperationsPortal
-          lang={lang}
-          courses={cms.courses}
-          onToggleLang={setLang}
-          onBackToHome={() => navigateView('public')}
-        />
+        <Suspense fallback={lazyFallback}>
+          <OperationsPortal
+            lang={lang}
+            courses={cms.courses}
+            onToggleLang={setLang}
+            onBackToHome={() => navigateView('public')}
+          />
+        </Suspense>
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -556,23 +591,26 @@ export default function App() {
   if (activeView === 'backend') {
     return (
       <ErrorBoundary>
-        <BackendCmsPortal
-          lang={lang}
-          cms={cms}
-          onCmsUpdated={(next) => setCms(next)}
-          onBackToHome={() => {
-            setBackendInitialTab(undefined);
-            navigateView('public');
-          }}
-          onOpenZpdClassroom={(roomId) => launchZpdClassroom(roomId, 'teacher')}
-          onOpenOperationsPortal={() => navigateView('operations')}
-          onOpenLibrary={() => navigateView('library')}
-          onOpenRecordingsArchive={() => navigateView('recordings')}
-          onOpenGoogleMeetPreview={(v) => setGoogleMeetEmbedView(v)}
-          onOpenPublicLiveWatch={() => navigateView('live')}
-          initialTab={backendInitialTab}
-        />
+        <Suspense fallback={lazyFallback}>
+          <BackendCmsPortal
+            lang={lang}
+            cms={cms}
+            onCmsUpdated={(next) => setCms(next)}
+            onBackToHome={() => {
+              setBackendInitialTab(undefined);
+              navigateView('public');
+            }}
+            onOpenZpdClassroom={(roomId) => launchZpdClassroom(roomId, 'teacher')}
+            onOpenOperationsPortal={() => navigateView('operations')}
+            onOpenLibrary={() => navigateView('library')}
+            onOpenRecordingsArchive={() => navigateView('recordings')}
+            onOpenGoogleMeetPreview={(v) => setGoogleMeetEmbedView(v)}
+            onOpenPublicLiveWatch={() => navigateView('live')}
+            initialTab={backendInitialTab}
+          />
+        </Suspense>
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -580,15 +618,18 @@ export default function App() {
   if (activeView === 'schedule') {
     return (
       <ErrorBoundary>
-        <ClassScheduleHub
-          lang={lang}
-          onBackToHome={() => navigateView('public')}
-          onJoinClassroom={(roomId, role) => launchZpdClassroom(roomId, role)}
-          onOpenBackendCms={() => navigateView('backend')}
-          onOpenQuickJoin={() => setQuickJoinOpen(true)}
-          onOpenLibrary={() => navigateView('library')}
-        />
+        <Suspense fallback={lazyFallback}>
+          <ClassScheduleHub
+            lang={lang}
+            onBackToHome={() => navigateView('public')}
+            onJoinClassroom={(roomId, role) => launchZpdClassroom(roomId, role)}
+            onOpenBackendCms={() => navigateView('backend')}
+            onOpenQuickJoin={() => setQuickJoinOpen(true)}
+            onOpenLibrary={() => navigateView('library')}
+          />
+        </Suspense>
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -596,15 +637,18 @@ export default function App() {
   if (activeView === 'library') {
     return (
       <ErrorBoundary>
-        <ResourceLibraryHub
-          lang={lang}
-          initialItemId={libraryDeepLinkItemId}
-          onBackToHome={() => navigateView('public')}
-          onOpenZpdClassroom={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
-          onOpenQuickJoin={() => setQuickJoinOpen(true)}
-          onOpenRecordingsArchive={() => navigateView('recordings')}
-        />
+        <Suspense fallback={lazyFallback}>
+          <ResourceLibraryHub
+            lang={lang}
+            initialItemId={libraryDeepLinkItemId}
+            onBackToHome={() => navigateView('public')}
+            onOpenZpdClassroom={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
+            onOpenQuickJoin={() => setQuickJoinOpen(true)}
+            onOpenRecordingsArchive={() => navigateView('recordings')}
+          />
+        </Suspense>
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -612,26 +656,29 @@ export default function App() {
   if (activeView === 'recordings') {
     return (
       <ErrorBoundary>
-        <ClassRecordingsArchive
-          onBackHome={() => navigateView('public')}
-          onOpenLibraryItem={(resId) => {
-            setLibraryDeepLinkItemId(resId);
-            navigateView('library');
-          }}
-          onOpenCmsYoutubeConfig={
-            isVerifiedAdmin
-              ? () => {
-                  setBackendInitialTab('youtube_archive');
-                  navigateView('backend');
-                }
-              : undefined
-          }
-          onOpenQuickJoin={() => setQuickJoinOpen(true)}
-          currentUserEmail={authUser?.email || ''}
-          currentUserName={authUser?.displayName || ''}
-          currentUserRole={isVerifiedAdmin ? 'admin' : 'student'}
-        />
+        <Suspense fallback={lazyFallback}>
+          <ClassRecordingsArchive
+            onBackHome={() => navigateView('public')}
+            onOpenLibraryItem={(resId) => {
+              setLibraryDeepLinkItemId(resId);
+              navigateView('library');
+            }}
+            onOpenCmsYoutubeConfig={
+              isVerifiedAdmin
+                ? () => {
+                    setBackendInitialTab('youtube_archive');
+                    navigateView('backend');
+                  }
+                : undefined
+            }
+            onOpenQuickJoin={() => setQuickJoinOpen(true)}
+            currentUserEmail={authUser?.email || ''}
+            currentUserName={authUser?.displayName || ''}
+            currentUserRole={isVerifiedAdmin ? 'admin' : 'student'}
+          />
+        </Suspense>
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -677,42 +724,44 @@ export default function App() {
             </div>
           </header>
           <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1">
-            <InteractiveZpdHandbook
-              surface="frontend"
-              mode="page"
-              initialContextKey="zpd"
-              userUid={auth.currentUser?.uid || 'guest-handbook'}
-              userRoleLabel="Học sinh / Phụ huynh / Giáo viên"
-              onQuickAction={(actionId) => {
-                if (actionId === 'open_zpd') launchZpdClassroom('tks-zpd-room-1', 'teacher');
-                else if (actionId === 'open_library') navigateView('library');
-                else if (actionId === 'open_schedule') navigateView('schedule');
-                else if (actionId === 'open_recordings') navigateView('recordings');
-                else if (actionId === 'open_quick_join') setQuickJoinOpen(true);
-                else if (actionId === 'open_live_watch') navigateView('live');
-                else if (actionId === 'open_meet_exam') setGoogleMeetEmbedView('exam');
-                else if (actionId === 'open_backend_cloudflare') {
-                  setBackendInitialTab('cloudflare_edge');
-                  navigateView('backend');
-                } else if (actionId === 'open_backend_erp') {
-                  setBackendInitialTab('erp_overview');
-                  navigateView('backend');
-                } else if (actionId === 'open_backend_roster') {
-                  setBackendInitialTab('academy_roster');
-                  navigateView('backend');
-                } else if (actionId === 'open_backend_youtube') {
-                  setBackendInitialTab('youtube_archive');
-                  navigateView('backend');
-                } else if (actionId === 'open_backend_inbox') {
-                  setBackendInitialTab('upgrade_inbox');
-                  navigateView('backend');
-                } else if (actionId === 'open_backend_platform') {
-                  setBackendInitialTab('platform_controls');
-                  navigateView('backend');
-                }
-              }}
-              onOpenUpgradeProposal={(contextModule) => setHandbookUpgradeCtx(contextModule)}
-            />
+            <Suspense fallback={lazyFallback}>
+              <InteractiveZpdHandbook
+                surface="frontend"
+                mode="page"
+                initialContextKey="zpd"
+                userUid={auth.currentUser?.uid || 'guest-handbook'}
+                userRoleLabel="Học sinh / Phụ huynh / Giáo viên"
+                onQuickAction={(actionId) => {
+                  if (actionId === 'open_zpd') launchZpdClassroom('tks-zpd-room-1', 'teacher');
+                  else if (actionId === 'open_library') navigateView('library');
+                  else if (actionId === 'open_schedule') navigateView('schedule');
+                  else if (actionId === 'open_recordings') navigateView('recordings');
+                  else if (actionId === 'open_quick_join') setQuickJoinOpen(true);
+                  else if (actionId === 'open_live_watch') navigateView('live');
+                  else if (actionId === 'open_meet_exam') setGoogleMeetEmbedView('exam');
+                  else if (actionId === 'open_backend_cloudflare') {
+                    setBackendInitialTab('cloudflare_edge');
+                    navigateView('backend');
+                  } else if (actionId === 'open_backend_erp') {
+                    setBackendInitialTab('erp_overview');
+                    navigateView('backend');
+                  } else if (actionId === 'open_backend_roster') {
+                    setBackendInitialTab('academy_roster');
+                    navigateView('backend');
+                  } else if (actionId === 'open_backend_youtube') {
+                    setBackendInitialTab('youtube_archive');
+                    navigateView('backend');
+                  } else if (actionId === 'open_backend_inbox') {
+                    setBackendInitialTab('upgrade_inbox');
+                    navigateView('backend');
+                  } else if (actionId === 'open_backend_platform') {
+                    setBackendInitialTab('platform_controls');
+                    navigateView('backend');
+                  }
+                }}
+                onOpenUpgradeProposal={(contextModule) => setHandbookUpgradeCtx(contextModule)}
+              />
+            </Suspense>
           </main>
         </div>
         <ContextualUpgradeProposalModal
@@ -726,6 +775,7 @@ export default function App() {
           submitterRole="student"
         />
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -733,15 +783,18 @@ export default function App() {
   if (activeView === 'live') {
     return (
       <ErrorBoundary>
-        <PublicLiveWatchPage
-          refCode={incomingRefCode}
-          onBackToHome={() => navigateView('public')}
-          onStartZpdTest={() => {
-            navigateView('public');
-            window.setTimeout(() => scrollToSection('phong-hoc-thong-minh'), 180);
-          }}
-        />
+        <Suspense fallback={lazyFallback}>
+          <PublicLiveWatchPage
+            refCode={incomingRefCode}
+            onBackToHome={() => navigateView('public')}
+            onStartZpdTest={() => {
+              navigateView('public');
+              window.setTimeout(() => scrollToSection('phong-hoc-thong-minh'), 180);
+            }}
+          />
+        </Suspense>
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -749,20 +802,23 @@ export default function App() {
   if (activeView === 'zpd') {
     return (
       <ErrorBoundary>
-        <ZpdMultiBoardClassroom
-          lang={lang}
-          initialRoomId={zpdLaunchRoomId}
-          initialRole={zpdLaunchRole}
-          quickJoinBanner={quickJoinBanner}
-          onDismissQuickJoinBanner={() => setQuickJoinBanner(null)}
-          onBackToHome={() => navigateView('public')}
-          onOpenScheduleHub={() => navigateView('schedule')}
-          onOpenLibrary={() => navigateView('library')}
-          onOpenRecordingsArchive={() => navigateView('recordings')}
-          onOpenGoogleMeetPreview={(v) => setGoogleMeetEmbedView(v)}
-          onOpenPublicLiveWatch={() => navigateView('live')}
-        />
+        <Suspense fallback={lazyFallback}>
+          <ZpdMultiBoardClassroom
+            lang={lang}
+            initialRoomId={zpdLaunchRoomId}
+            initialRole={zpdLaunchRole}
+            quickJoinBanner={quickJoinBanner}
+            onDismissQuickJoinBanner={() => setQuickJoinBanner(null)}
+            onBackToHome={() => navigateView('public')}
+            onOpenScheduleHub={() => navigateView('schedule')}
+            onOpenLibrary={() => navigateView('library')}
+            onOpenRecordingsArchive={() => navigateView('recordings')}
+            onOpenGoogleMeetPreview={(v) => setGoogleMeetEmbedView(v)}
+            onOpenPublicLiveWatch={() => navigateView('live')}
+          />
+        </Suspense>
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );
   }
@@ -857,8 +913,9 @@ export default function App() {
             </a>
           </nav>
 
-          {/* Zone 3: Quick-Join CTA + Primary CTA (plus mobile menu button on <md) */}
+          {/* Zone 3: PWA Install + Quick-Join CTA + Primary CTA (plus mobile menu button on <md) */}
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton lang={lang} />
             <button
               type="button"
               onClick={() => setQuickJoinOpen(true)}
@@ -2698,6 +2755,7 @@ export default function App() {
         defaultBuyerName={authUser?.displayName || ''}
         defaultBuyerEmail={authUser?.email || ''}
       />
+      <OfflineIndicator lang={lang} />
       </div>
     </ErrorBoundary>
   );

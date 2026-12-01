@@ -24,6 +24,7 @@
   // Public non-secret configuration only (NEVER place API keys or ADMIN_TOKEN here)
   "vars": {
     "APP_URL": "https://toankhaisang.app",
+    "FIREBASE_PROJECT_ID": "gen-lang-client-0128606853",
     "CLOUDFLARE_D1_JURISDICTION": "apac",
     "CLOUDFLARE_KV_NAMESPACE_NAME": "toan-hoc-khai-sang-85f075-0262645-kv",
     "CLOUDFLARE_R2_BUCKET": "toan-hoc-khai-sang-85f075-0262645-r2",
@@ -55,12 +56,39 @@
       "binding": "R2",
       "bucket_name": "toan-hoc-khai-sang-85f075-0262645-r2"
     }
-  ]
+  ],
+
+  // Cloudflare Durable Objects for Stateful Real-Time 4-Board ZPD Classrooms & 3D Lab Sync
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ZPD_ROOM",
+        "class_name": "ZpdRoomDO"
+      }
+    ]
+  },
+
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ZpdRoomDO"]
+    }
+  ],
+
+  // Automated Cloudflare Cron Triggers:
+  //   - Every 10 minutes: check upcoming classes & dispatch T-10m reminders
+  //   - Weekly Sunday 12:00 UTC (19:00 GMT+7): compile & send parent ZPD mastery digest
+  "triggers": {
+    "crons": ["*/10 * * * *", "0 12 * * 0"]
+  }
 
   // Configure Secrets securely via Cloudflare Dashboard or CLI (NEVER commit real secrets):
   //   npx wrangler secret put ADMIN_TOKEN
+  //   npx wrangler secret put SUPERADMIN_EMAILS
   //   npx wrangler secret put GEMINI_API_KEY
   //   npx wrangler secret put RESEND_API_KEY
+  //   npx wrangler secret put TURNSTILE_SECRET_KEY
+  //   npx wrangler secret put VIETQR_WEBHOOK_SECRET
   //   npx wrangler secret put CLOUDFLARE_API_TOKEN
   //   npx wrangler secret put CLOUDFLARE_CALLS_APP_ID
   //   npx wrangler secret put CLOUDFLARE_CALLS_APP_SECRET

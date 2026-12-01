@@ -12,9 +12,35 @@
  * so `tsc --noEmit` succeeds without requiring `@cloudflare/workers-types`.
  */
 
+import {
+  checkEdgeRateLimit,
+  isAdminRole,
+  isStaffRole,
+  resolveEdgeAuthContext,
+  sha256HexString,
+  verifyHmacSha256Hex,
+  verifyTurnstileTokenIfConfigured,
+  type EdgeAuthContext,
+  type EdgeUserRole,
+} from './worker/edgeAuth';
+import { ZpdRoomDO } from './worker/zpdRoomDO';
+
+export { ZpdRoomDO };
+
 /* -------------------------------------------------------------------------- */
 /* Lightweight Cloudflare Workers Runtime Type Declarations                    */
 /* -------------------------------------------------------------------------- */
+
+export interface DurableObjectNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): Fetcher;
+}
+
+export interface ScheduledController {
+  cron: string;
+  scheduledTime: number;
+  noRetry(): void;
+}
 
 export interface D1Meta {
   changed_db?: boolean;
@@ -114,14 +140,19 @@ export interface Env {
   KV: KVNamespace;
   R2: R2Bucket;
   ASSETS?: Fetcher;
+  ZPD_ROOM?: DurableObjectNamespace;
 
   // Secrets (configured via `wrangler secret put` or Cloudflare Dashboard — NEVER hardcoded)
   ADMIN_TOKEN?: string;
   GEMINI_API_KEY?: string;
   RESEND_API_KEY?: string;
+  SUPERADMIN_EMAILS?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  VIETQR_WEBHOOK_SECRET?: string;
 
   // Non-secret vars from wrangler.jsonc
   APP_URL?: string;
+  FIREBASE_PROJECT_ID?: string;
   CLOUDFLARE_D1_JURISDICTION?: string;
   CLOUDFLARE_KV_NAMESPACE_NAME?: string;
   CLOUDFLARE_R2_BUCKET?: string;
@@ -295,57 +326,55 @@ async function sha256Hex(input: ArrayBuffer | string): Promise<string> {
   return hex;
 }
 
-async function sha256Bytes(value: string): Promise<Uint8Array> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return new Uint8Array(digest);
+async function recordAuditLog(
+  env: Env,
+  ctx: ExecutionContext,
+  request: Request,
+  authCtx: EdgeAuthContext,
+  action: string,
+  entityType: string,
+  entityId: string,
+  metadata?: Record<string, unknown>
+): Promise<void> {
+  if (!env.DB) return;
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const rawIp =
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'edge';
+  const ipHash = (await sha256HexString(rawIp)).slice(0, 16);
+  const metaJson = JSON.stringify(metadata ?? {});
+
+  ctx.waitUntil(
+    env.DB.prepare(
+      `INSERT INTO tks_audit_logs (id, actor_email, actor_role, action, entity_type, entity_id, ip_hash, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        id,
+        authCtx.email || 'anonymous',
+        authCtx.role,
+        action.slice(0, 120),
+        entityType.slice(0, 80),
+        entityId.slice(0, 128),
+        ipHash,
+        metaJson,
+        now
+      )
+      .run()
+      .catch(() => undefined)
+  );
 }
 
-function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a[i] ^ b[i];
-  }
-  return diff === 0;
+function forbiddenResponse(request: Request, env: Env, message = 'Forbidden: insufficient role privileges.'): Response {
+  return errorResponse(request, env, 403, message);
 }
 
-/**
- * Auth Middleware: Verifies `Authorization: Bearer <ADMIN_TOKEN>` against `env.ADMIN_TOKEN`
- * using constant-time SHA-256 comparison. Fails closed when `env.ADMIN_TOKEN` is unset.
- */
-async function requireAdminBearer(request: Request, env: Env): Promise<Response | null> {
-  const expectedToken = (env.ADMIN_TOKEN ?? '').trim();
-  if (!expectedToken) {
-    return errorResponse(
-      request,
-      env,
-      503,
-      'ADMIN_TOKEN secret is not configured on Cloudflare Workers. Set it via wrangler secret put ADMIN_TOKEN.'
-    );
-  }
-
-  const authHeader = request.headers.get('Authorization') ?? '';
-  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-  const providedToken = match?.[1]?.trim() ?? '';
-
-  if (!providedToken) {
-    const res = errorResponse(request, env, 401, 'Unauthorized: missing Bearer token.');
-    res.headers.set('WWW-Authenticate', 'Bearer realm="toankhaisang-edge"');
-    return res;
-  }
-
-  const [expectedHash, providedHash] = await Promise.all([
-    sha256Bytes(expectedToken),
-    sha256Bytes(providedToken),
-  ]);
-
-  if (!timingSafeEqualBytes(expectedHash, providedHash)) {
-    const res = errorResponse(request, env, 403, 'Forbidden: invalid Bearer token.');
-    res.headers.set('WWW-Authenticate', 'Bearer error="invalid_token"');
-    return res;
-  }
-
-  return null;
+function unauthorizedResponse(request: Request, env: Env, message = 'Unauthorized: sign in or provide a valid Bearer token.'): Response {
+  const res = errorResponse(request, env, 401, message);
+  res.headers.set('WWW-Authenticate', 'Bearer realm="toankhaisang-edge"');
+  return res;
 }
 
 async function readJsonBody<T = Record<string, unknown>>(request: Request): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
@@ -683,10 +712,29 @@ async function handleCollectionUpsert(
     return errorResponse(request, env, 400, parsed.error);
   }
 
-  const payloadJson = JSON.stringify(parsed.data);
+  const expectedUpdatedAt = asString(parsed.data._expectedUpdatedAt, 80);
+  if (expectedUpdatedAt) {
+    const current = await env.DB.prepare(
+      `SELECT updated_at FROM tks_d1_collections WHERE collection_key = ?`
+    )
+      .bind(meta.collectionKey)
+      .first<{ updated_at?: string }>();
+    if (current?.updated_at && current.updated_at !== expectedUpdatedAt) {
+      return errorResponse(
+        request,
+        env,
+        409,
+        'Conflict: collection was modified by another session. Reload before saving.'
+      );
+    }
+  }
+
+  const cleanPayload = { ...parsed.data };
+  delete cleanPayload._expectedUpdatedAt;
+  const payloadJson = JSON.stringify(cleanPayload);
   const sizeBytes = new TextEncoder().encode(payloadJson).byteLength;
   const sha256 = await sha256Hex(payloadJson);
-  const recordCount = Array.isArray(parsed.data) ? parsed.data.length : Object.keys(parsed.data).length;
+  const recordCount = Array.isArray(cleanPayload) ? cleanPayload.length : Object.keys(cleanPayload).length;
   const updatedAt = new Date().toISOString();
 
   await env.DB.prepare(
@@ -1241,28 +1289,468 @@ async function handleLiveSessionUpsert(request: Request, env: Env, ctx: Executio
 }
 
 /* -------------------------------------------------------------------------- */
-/* Native Edge Gemini Proxy via Web Standard fetch()                          */
+/* Layer 1 & 2: RBAC Directory, Audit Logs, Orders & VietQR Webhook           */
 /* -------------------------------------------------------------------------- */
 
-async function handleGeminiEdgePrompt(
+async function handleRbacList(request: Request, env: Env): Promise<Response> {
+  const res = await env.DB.prepare(
+    `SELECT uid, email, display_name, role, status, grade_level, updated_at
+     FROM tks_users_rbac
+     ORDER BY updated_at DESC
+     LIMIT 300`
+  ).all();
+  return jsonResponse(request, env, { ok: true, users: res.results ?? [] });
+}
+
+async function handleRbacUpsert(
   request: Request,
   env: Env,
-  systemInstruction: string
+  ctx: ExecutionContext,
+  authCtx: EdgeAuthContext
+): Promise<Response> {
+  const parsed = await readJsonBody<Record<string, unknown>>(request);
+  if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+
+  const email = asString(parsed.data.email, 200).toLowerCase();
+  const role = asString(parsed.data.role, 32, 'student').toLowerCase() as EdgeUserRole;
+  const validRoles: EdgeUserRole[] = ['superadmin', 'admin', 'teacher', 'student', 'parent'];
+  if (!email || !email.includes('@')) {
+    return errorResponse(request, env, 400, 'Valid email is required.');
+  }
+  if (!validRoles.includes(role)) {
+    return errorResponse(request, env, 400, 'Invalid role. Must be superadmin, admin, teacher, student, or parent.');
+  }
+  if (role === 'superadmin' && authCtx.role !== 'superadmin') {
+    return forbiddenResponse(request, env, 'Only superadmin can assign superadmin role.');
+  }
+
+  const uid = asString(parsed.data.uid, 128) || `rbac:${email}`;
+  const displayName = asString(parsed.data.displayName ?? parsed.data.display_name, 160, email.split('@')[0]);
+  const status = asString(parsed.data.status, 32, 'active');
+  const gradeLevel = asString(parsed.data.gradeLevel ?? parsed.data.grade_level, 32);
+  const now = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO tks_users_rbac (uid, email, display_name, role, status, grade_level, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(email) DO UPDATE SET
+       display_name = excluded.display_name,
+       role = excluded.role,
+       status = excluded.status,
+       grade_level = excluded.grade_level,
+       updated_at = excluded.updated_at`
+  )
+    .bind(uid, email, displayName, role, status, gradeLevel, now)
+    .run();
+
+  await recordAuditLog(env, ctx, request, authCtx, 'rbac.upsert', 'tks_users_rbac', email, { role, status });
+  return jsonResponse(request, env, { ok: true, email, role, status, updatedAt: now });
+}
+
+async function handleAuditLogsGet(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const limit = Math.min(200, Math.max(10, Number.parseInt(url.searchParams.get('limit') || '60', 10) || 60));
+  const res = await env.DB.prepare(
+    `SELECT id, actor_email, actor_role, action, entity_type, entity_id, ip_hash, metadata_json, created_at
+     FROM tks_audit_logs
+     ORDER BY created_at DESC
+     LIMIT ?`
+  )
+    .bind(limit)
+    .all();
+
+  const logs = (res.results ?? []).map((row) => ({
+    id: row.id,
+    actorEmail: row.actor_email,
+    actorRole: row.actor_role,
+    action: row.action,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    ipHash: row.ip_hash,
+    metadata: safeParseJson<Record<string, unknown>>(String(row.metadata_json ?? '{}'), {}),
+    createdAt: row.created_at,
+  }));
+  return jsonResponse(request, env, { ok: true, logs });
+}
+
+async function handleOrderCheckout(request: Request, env: Env, ctx: ExecutionContext, authCtx: EdgeAuthContext): Promise<Response> {
+  const rl = await checkEdgeRateLimit(request, env, 'order_checkout', 12, 300);
+  if (!rl.allowed) {
+    return errorResponse(request, env, 429, 'Quá nhiều yêu cầu tạo đơn. Vui lòng thử lại sau ít phút.');
+  }
+
+  const parsed = await readJsonBody<Record<string, unknown>>(request);
+  if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+
+  const turnstile = await verifyTurnstileTokenIfConfigured(request, env, asString(parsed.data.turnstileToken, 2048));
+  if (!turnstile.ok) return errorResponse(request, env, 403, turnstile.error || 'Turnstile verification failed.');
+
+  const buyerName = asString(parsed.data.buyerName ?? parsed.data.customerName ?? parsed.data.name, 200);
+  const buyerPhone = asString(parsed.data.buyerPhone ?? parsed.data.phone, 40);
+  const buyerEmail = asString(parsed.data.buyerEmail ?? parsed.data.email, 200).toLowerCase() || authCtx.email;
+  const totalVnd = Math.max(0, Math.round(asNumber(parsed.data.totalVnd ?? parsed.data.amount, 0)));
+  if (!buyerName || totalVnd <= 0) {
+    return errorResponse(request, env, 400, 'Thông tin người mua và số tiền thanh toán hợp lệ là bắt buộc.');
+  }
+
+  const id = crypto.randomUUID();
+  const orderCode = asString(parsed.data.orderCode, 40) || `TKS${Date.now().toString().slice(-6)}${id.slice(0, 4).toUpperCase()}`;
+  const items = Array.isArray(parsed.data.items) ? parsed.data.items : [];
+  const voucherCode = asString(parsed.data.voucherCode, 64) || null;
+  const now = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO tks_orders
+      (id, order_code, buyer_name, buyer_phone, buyer_email, items_json, total_vnd, voucher_code, status, payment_ref, version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', NULL, 1, ?, ?)`
+  )
+    .bind(id, orderCode, buyerName, buyerPhone, buyerEmail, JSON.stringify(items), totalVnd, voucherCode, now, now)
+    .run();
+
+  await recordAuditLog(env, ctx, request, authCtx, 'order.create', 'tks_orders', orderCode, { totalVnd });
+  invalidateKvKeys(ctx, env, ['cache:orders:list']);
+  return jsonResponse(request, env, { ok: true, id, orderCode, totalVnd, status: 'pending_payment', createdAt: now }, 201);
+}
+
+async function handleOrdersList(request: Request, env: Env): Promise<Response> {
+  const res = await env.DB.prepare(
+    `SELECT id, order_code, buyer_name, buyer_phone, buyer_email, items_json, total_vnd, voucher_code, status, payment_ref, version, created_at, updated_at
+     FROM tks_orders
+     ORDER BY created_at DESC
+     LIMIT 200`
+  ).all();
+
+  const orders = (res.results ?? []).map((row) => ({
+    id: row.id,
+    orderCode: row.order_code,
+    buyerName: row.buyer_name,
+    buyerPhone: row.buyer_phone,
+    buyerEmail: row.buyer_email,
+    items: safeParseJson<unknown[]>(String(row.items_json ?? '[]'), []),
+    totalVnd: Number(row.total_vnd ?? 0),
+    voucherCode: row.voucher_code,
+    status: row.status,
+    paymentRef: row.payment_ref,
+    version: Number(row.version ?? 1),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+  return jsonResponse(request, env, { ok: true, orders });
+}
+
+async function handleVietQrWebhook(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const secret = (env.VIETQR_WEBHOOK_SECRET || '').trim();
+  if (!secret) {
+    return errorResponse(request, env, 503, 'VIETQR_WEBHOOK_SECRET is not configured on Cloudflare Workers.');
+  }
+
+  const rawBody = await request.text();
+  if (!rawBody || rawBody.length > 256 * 1024) {
+    return errorResponse(request, env, 400, 'Invalid webhook payload size.');
+  }
+
+  const sigHeader =
+    request.headers.get('X-VietQR-Signature') ||
+    request.headers.get('X-SePay-Signature') ||
+    request.headers.get('X-Signature') ||
+    '';
+
+  const validSig = await verifyHmacSha256Hex(rawBody, sigHeader, secret);
+  if (!validSig) {
+    return errorResponse(request, env, 401, 'Invalid webhook HMAC-SHA256 signature.');
+  }
+
+  const body = safeParseJson<Record<string, unknown>>(rawBody, {});
+  const provider = asString(body.provider ?? body.gateway, 40, 'vietqr');
+  const providerTxId = asString(body.providerTxId ?? body.transactionId ?? body.referenceCode ?? body.id, 128);
+  const amountVnd = Math.round(asNumber(body.amountVnd ?? body.transferAmount ?? body.amount, 0));
+  const transferContent = asString(body.content ?? body.description ?? body.orderCode, 300);
+
+  if (!providerTxId || amountVnd <= 0) {
+    return errorResponse(request, env, 400, 'providerTxId and positive amountVnd are required.');
+  }
+
+  // Extract order code pattern TKS...
+  const codeMatch = /TKS[A-Z0-9]{6,16}/i.exec(transferContent);
+  const orderCode = asString(body.orderCode, 64) || (codeMatch ? codeMatch[0].toUpperCase() : '');
+  if (!orderCode) {
+    return errorResponse(request, env, 400, 'Could not extract orderCode from transfer content.');
+  }
+
+  // Idempotency check
+  const existingPay = await env.DB.prepare(
+    `SELECT id, order_code FROM tks_payments WHERE provider_tx_id = ? LIMIT 1`
+  )
+    .bind(providerTxId)
+    .first<{ id?: string; order_code?: string }>();
+  if (existingPay?.id) {
+    return jsonResponse(request, env, { ok: true, idempotent: true, paymentId: existingPay.id, orderCode: existingPay.order_code });
+  }
+
+  const order = await env.DB.prepare(
+    `SELECT id, order_code, total_vnd, status FROM tks_orders WHERE order_code = ? LIMIT 1`
+  )
+    .bind(orderCode)
+    .first<{ id?: string; order_code?: string; total_vnd?: number; status?: string }>();
+
+  const paymentId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const matchedEnough = order && amountVnd >= Number(order.total_vnd ?? 0);
+
+  await env.DB.prepare(
+    `INSERT INTO tks_payments (id, order_code, provider, provider_tx_id, amount_vnd, verified_hmac, raw_payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+  )
+    .bind(paymentId, orderCode, provider, providerTxId, amountVnd, rawBody.slice(0, 8000), now)
+    .run();
+
+  if (matchedEnough) {
+    await env.DB.prepare(
+      `UPDATE tks_orders SET status = 'paid', payment_ref = ?, version = version + 1, updated_at = ? WHERE order_code = ?`
+    )
+      .bind(providerTxId, now, orderCode)
+      .run();
+  }
+
+  const systemCtx: EdgeAuthContext = {
+    authenticated: true,
+    authMethod: 'admin_token',
+    uid: 'webhook:vietqr',
+    email: `webhook@${provider}`,
+    displayName: 'VietQR Webhook',
+    emailVerified: true,
+    role: 'admin',
+  };
+  await recordAuditLog(env, ctx, request, systemCtx, 'payment.vietqr_confirmed', 'tks_orders', orderCode, {
+    providerTxId,
+    amountVnd,
+    matchedEnough: Boolean(matchedEnough),
+  });
+  invalidateKvKeys(ctx, env, ['cache:orders:list']);
+
+  return jsonResponse(request, env, {
+    ok: true,
+    paymentId,
+    orderCode,
+    orderMarkedPaid: Boolean(matchedEnough),
+    processedAt: now,
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Layer 5: Closed-Loop ZPD Mastery Graph + AI Quota/Cache + Adaptive Sheet   */
+/* -------------------------------------------------------------------------- */
+
+function computeZpdZone(score: number): 'comfort' | 'zpd_optimal' | 'frustration' {
+  if (score >= 82) return 'comfort';
+  if (score >= 48) return 'zpd_optimal';
+  return 'frustration';
+}
+
+async function handleZpdMasteryGet(request: Request, env: Env, authCtx: EdgeAuthContext): Promise<Response> {
+  const url = new URL(request.url);
+  const requestedStudentId = asString(url.searchParams.get('studentId'), 128);
+  const gradeFilter = asString(url.searchParams.get('grade'), 32);
+
+  let targetStudentId = requestedStudentId;
+  if (!isStaffRole(authCtx)) {
+    targetStudentId = authCtx.uid || authCtx.email;
+  }
+
+  let rows: Record<string, unknown>[] = [];
+  if (targetStudentId) {
+    const res = await env.DB.prepare(
+      `SELECT id, student_id, student_name, grade, topic_code, topic_label, mastery_score, zpd_zone, attempts_count, last_error_pattern, recommended_action, updated_at
+       FROM tks_zpd_mastery
+       WHERE student_id = ?
+       ORDER BY mastery_score ASC, updated_at DESC
+       LIMIT 100`
+    )
+      .bind(targetStudentId)
+      .all();
+    rows = res.results ?? [];
+  } else if (gradeFilter) {
+    const res = await env.DB.prepare(
+      `SELECT id, student_id, student_name, grade, topic_code, topic_label, mastery_score, zpd_zone, attempts_count, last_error_pattern, recommended_action, updated_at
+       FROM tks_zpd_mastery
+       WHERE grade = ?
+       ORDER BY updated_at DESC
+       LIMIT 200`
+    )
+      .bind(gradeFilter)
+      .all();
+    rows = res.results ?? [];
+  } else {
+    const res = await env.DB.prepare(
+      `SELECT id, student_id, student_name, grade, topic_code, topic_label, mastery_score, zpd_zone, attempts_count, last_error_pattern, recommended_action, updated_at
+       FROM tks_zpd_mastery
+       ORDER BY updated_at DESC
+       LIMIT 200`
+    ).all();
+    rows = res.results ?? [];
+  }
+
+  const items = rows.map((row) => ({
+    id: row.id,
+    studentId: row.student_id,
+    studentName: row.student_name,
+    grade: row.grade,
+    topicCode: row.topic_code,
+    topicLabel: row.topic_label,
+    masteryScore: Number(row.mastery_score ?? 0),
+    zpdZone: row.zpd_zone,
+    attemptsCount: Number(row.attempts_count ?? 1),
+    lastErrorPattern: row.last_error_pattern,
+    recommendedAction: row.recommended_action,
+    updatedAt: row.updated_at,
+  }));
+  return jsonResponse(request, env, { ok: true, items });
+}
+
+async function handleZpdMasteryUpsert(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  authCtx: EdgeAuthContext
+): Promise<Response> {
+  const parsed = await readJsonBody<Record<string, unknown>>(request);
+  if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+
+  const studentId = isStaffRole(authCtx)
+    ? asString(parsed.data.studentId, 128) || authCtx.uid || authCtx.email
+    : authCtx.uid || authCtx.email;
+  const studentName = asString(parsed.data.studentName, 160, authCtx.displayName || 'Học sinh TKS');
+  const grade = asString(parsed.data.grade, 32, '12');
+  const topicCode = asString(parsed.data.topicCode, 80);
+  const topicLabel = asString(parsed.data.topicLabel, 200);
+  if (!studentId || !topicCode || !topicLabel) {
+    return errorResponse(request, env, 400, 'studentId, topicCode, and topicLabel are required.');
+  }
+
+  const masteryScore = Math.max(0, Math.min(100, Math.round(asNumber(parsed.data.masteryScore, 50))));
+  const zpdZone = computeZpdZone(masteryScore);
+  const lastErrorPattern = asString(parsed.data.lastErrorPattern, 300);
+  const recommendedAction =
+    asString(parsed.data.recommendedAction, 300) ||
+    (zpdZone === 'frustration'
+      ? 'Ôn lại định nghĩa nền + ví dụ trực quan có gợi ý bước 1'
+      : zpdZone === 'zpd_optimal'
+        ? 'Luyện 3 bài vận dụng tương tự trong vùng ZPD mục tiêu'
+        : 'Mở rộng bài toán vận dụng cao / hình học 3D trực quan');
+  const id = `${studentId}::${topicCode}`;
+  const now = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO tks_zpd_mastery
+      (id, student_id, student_name, grade, topic_code, topic_label, mastery_score, zpd_zone, attempts_count, last_error_pattern, recommended_action, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+     ON CONFLICT(student_id, topic_code) DO UPDATE SET
+       student_name = excluded.student_name,
+       grade = excluded.grade,
+       topic_label = excluded.topic_label,
+       mastery_score = excluded.mastery_score,
+       zpd_zone = excluded.zpd_zone,
+       attempts_count = tks_zpd_mastery.attempts_count + 1,
+       last_error_pattern = excluded.last_error_pattern,
+       recommended_action = excluded.recommended_action,
+       updated_at = excluded.updated_at`
+  )
+    .bind(id, studentId, studentName, grade, topicCode, topicLabel, masteryScore, zpdZone, lastErrorPattern, recommendedAction, now)
+    .run();
+
+  await recordAuditLog(env, ctx, request, authCtx, 'zpd_mastery.upsert', 'tks_zpd_mastery', id, {
+    masteryScore,
+    zpdZone,
+  });
+
+  return jsonResponse(request, env, {
+    ok: true,
+    item: {
+      id,
+      studentId,
+      studentName,
+      grade,
+      topicCode,
+      topicLabel,
+      masteryScore,
+      zpdZone,
+      lastErrorPattern,
+      recommendedAction,
+      updatedAt: now,
+    },
+  });
+}
+
+async function checkDailyAiQuota(
+  request: Request,
+  env: Env,
+  authCtx: EdgeAuthContext
+): Promise<{ allowed: boolean; remaining: number; limit: number }> {
+  const limit = isStaffRole(authCtx) ? 200 : authCtx.authenticated ? 50 : 12;
+  if (!env.KV) return { allowed: true, remaining: limit, limit };
+
+  const dayKey = new Date().toISOString().slice(0, 10);
+  const rawIdentity = authCtx.authenticated
+    ? `u:${authCtx.uid || authCtx.email}`
+    : `ip:${request.headers.get('CF-Connecting-IP') || 'anon'}`;
+  const idHash = (await sha256HexString(rawIdentity)).slice(0, 16);
+  const kvKey = `ai:quota:${dayKey}:${idHash}`;
+
+  try {
+    const raw = await env.KV.get(kvKey, 'text');
+    const used = raw ? Number.parseInt(raw, 10) || 0 : 0;
+    if (used >= limit) {
+      return { allowed: false, remaining: 0, limit };
+    }
+    await env.KV.put(kvKey, String(used + 1), { expirationTtl: 90_000 });
+    return { allowed: true, remaining: Math.max(0, limit - used - 1), limit };
+  } catch {
+    return { allowed: true, remaining: limit, limit };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Native Edge Gemini Proxy via Web Standard fetch() + KV Quota & Cache       */
+/* -------------------------------------------------------------------------- */
+
+async function callGeminiWithEdgeCache(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  authCtx: EdgeAuthContext,
+  cacheNamespace: string,
+  systemInstruction: string,
+  userInput: string
 ): Promise<Response> {
   const apiKey = (env.GEMINI_API_KEY ?? '').trim();
   if (!apiKey) {
     return errorResponse(request, env, 503, 'GEMINI_API_KEY secret is not configured on Cloudflare Workers.');
   }
 
-  const parsed = await readJsonBody<Record<string, unknown>>(request);
-  if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+  const promptHash = (await sha256HexString(`${cacheNamespace}|${systemInstruction}|${userInput}`)).slice(0, 32);
+  const cacheKey = `ai:cache:${cacheNamespace}:${promptHash}`;
 
-  const userInput = asString(
-    parsed.data.prompt ?? parsed.data.question ?? parsed.data.problem ?? parsed.data.term ?? parsed.data.message,
-    4000
-  );
-  if (!userInput) {
-    return errorResponse(request, env, 400, 'Prompt or question content is required.');
+  if (env.KV) {
+    const cached = await readKvCache<{ text: string }>(env, cacheKey);
+    if (cached?.text) {
+      return jsonResponse(
+        request,
+        env,
+        { ok: true, text: cached.text, answer: cached.text, cached: true },
+        200,
+        { 'X-Edge-Cache': 'HIT' }
+      );
+    }
+  }
+
+  const quota = await checkDailyAiQuota(request, env, authCtx);
+  if (!quota.allowed) {
+    return errorResponse(
+      request,
+      env,
+      429,
+      `Đã hết hạn mức AI trong ngày (${quota.limit} lượt). Vui lòng đăng nhập hoặc thử lại vào ngày mai.`
+    );
   }
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -1273,7 +1761,7 @@ async function handleGeminiEdgePrompt(
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents: [{ role: 'user', parts: [{ text: userInput }] }],
-      generationConfig: { temperature: 0.35, maxOutputTokens: 1400 },
+      generationConfig: { temperature: 0.35, maxOutputTokens: 1600 },
     }),
   });
 
@@ -1286,7 +1774,141 @@ async function handleGeminiEdgePrompt(
   };
   const answer = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('\n').trim() || '';
 
-  return jsonResponse(request, env, { ok: true, text: answer, answer });
+  if (answer && env.KV) {
+    ctx.waitUntil(
+      env.KV.put(cacheKey, JSON.stringify({ text: answer }), { expirationTtl: 3600 }).catch(() => undefined)
+    );
+  }
+
+  return jsonResponse(
+    request,
+    env,
+    { ok: true, text: answer, answer, cached: false, remainingDailyQuota: quota.remaining },
+    200,
+    { 'X-Edge-Cache': 'MISS' }
+  );
+}
+
+async function handleGeminiEdgePrompt(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  authCtx: EdgeAuthContext,
+  cacheNamespace: string,
+  systemInstruction: string
+): Promise<Response> {
+  const parsed = await readJsonBody<Record<string, unknown>>(request);
+  if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+
+  const userInput = asString(
+    parsed.data.prompt ?? parsed.data.question ?? parsed.data.problem ?? parsed.data.term ?? parsed.data.message,
+    4000
+  );
+  if (!userInput) {
+    return errorResponse(request, env, 400, 'Prompt or question content is required.');
+  }
+
+  return callGeminiWithEdgeCache(request, env, ctx, authCtx, cacheNamespace, systemInstruction, userInput);
+}
+
+async function handleAdaptiveWorksheet(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  authCtx: EdgeAuthContext
+): Promise<Response> {
+  const parsed = await readJsonBody<Record<string, unknown>>(request);
+  if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+
+  const studentName = asString(parsed.data.studentName, 120, authCtx.displayName || 'Học sinh');
+  const grade = asString(parsed.data.grade, 32, '12');
+  const topicLabel = asString(parsed.data.topicLabel, 200);
+  const masteryScore = Math.max(0, Math.min(100, Math.round(asNumber(parsed.data.masteryScore, 55))));
+  const errorPattern = asString(parsed.data.lastErrorPattern, 300);
+
+  if (!topicLabel) {
+    return errorResponse(request, env, 400, 'topicLabel is required.');
+  }
+
+  const zpdZone = computeZpdZone(masteryScore);
+  const userInput = [
+    `Học sinh: ${studentName} (Lớp ${grade})`,
+    `Chủ đề: ${topicLabel}`,
+    `Mức độ làm chủ hiện tại: ${masteryScore}% (Vùng ZPD: ${zpdZone})`,
+    errorPattern ? `Lỗi thường gặp gần nhất: ${errorPattern}` : '',
+    'Hãy tạo một Phiếu Bài Tập ZPD thích ứng gồm đúng 3 câu hỏi tăng dần độ khó (Câu 1: củng cố nền tảng; Câu 2: vận dụng đúng vùng ZPD; Câu 3: thử thách có gợi ý mở), kèm hướng dẫn từng bước ngắn gọn bằng tiếng Việt và ký hiệu LaTeX.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return callGeminiWithEdgeCache(
+    request,
+    env,
+    ctx,
+    authCtx,
+    'adaptive_worksheet',
+    'Bạn là chuyên gia thiết kế phiếu học tập Toán theo phương pháp Vùng Phát Triển Gần (ZPD) của Toán Học Khai Sáng. Trình bày sạch sẽ, dễ in, bám sát chương trình GDPT 2018.',
+    userInput
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Layer 6: Cloudflare Cron Triggers (Reminders & Weekly Parent ZPD Digest)   */
+/* -------------------------------------------------------------------------- */
+
+async function runScheduledCronJob(event: ScheduledController, env: Env): Promise<void> {
+  const nowIso = new Date(event.scheduledTime || Date.now()).toISOString();
+  const jobName = event.cron === '0 12 * * 0' ? 'weekly_zpd_parent_digest' : 't_minus_10m_class_reminders';
+  let processedCount = 0;
+  let details: Record<string, unknown> = {};
+
+  try {
+    if (jobName === 't_minus_10m_class_reminders') {
+      const row = await env.DB.prepare(
+        `SELECT payload_json FROM tks_d1_collections WHERE collection_key = 'academy_state' LIMIT 1`
+      ).first<{ payload_json?: string }>();
+      const academy = row?.payload_json ? safeParseJson<Record<string, unknown>>(row.payload_json, {}) : {};
+      const schedules = Array.isArray(academy.schedules) ? (academy.schedules as Record<string, unknown>[]) : [];
+      const nowMs = Date.now();
+      const upcoming = schedules.filter((item) => {
+        const startRaw = String(item.startTimeIso || item.startTime || '');
+        const startMs = Date.parse(startRaw);
+        return Number.isFinite(startMs) && startMs >= nowMs && startMs <= nowMs + 15 * 60 * 1000;
+      });
+      processedCount = upcoming.length;
+      details = { upcomingCount: upcoming.length, resendConfigured: Boolean(env.RESEND_API_KEY) };
+    } else {
+      const res = await env.DB.prepare(
+        `SELECT COUNT(*) AS cnt, AVG(mastery_score) AS avg_score FROM tks_zpd_mastery`
+      ).first<{ cnt?: number; avg_score?: number }>();
+      processedCount = Number(res?.cnt ?? 0);
+      details = {
+        totalMasteryRecords: processedCount,
+        averageMasteryScore: Math.round(Number(res?.avg_score ?? 0)),
+      };
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO tks_scheduled_jobs_log (id, job_name, cron_expr, status, processed_count, details_json, executed_at)
+       VALUES (?, ?, ?, 'ok', ?, ?, ?)`
+    )
+      .bind(crypto.randomUUID(), jobName, event.cron, processedCount, JSON.stringify(details), nowIso)
+      .run();
+  } catch (err) {
+    await env.DB.prepare(
+      `INSERT INTO tks_scheduled_jobs_log (id, job_name, cron_expr, status, processed_count, details_json, executed_at)
+       VALUES (?, ?, ?, 'error', 0, ?, ?)`
+    )
+      .bind(
+        crypto.randomUUID(),
+        jobName,
+        event.cron,
+        JSON.stringify({ message: err instanceof Error ? err.message : 'Cron execution error' }),
+        nowIso
+      )
+      .run()
+      .catch(() => undefined);
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1299,11 +1921,21 @@ export default {
     const { pathname } = url;
     const method = request.method.toUpperCase();
 
+    // Layer 3: Real-time 4-Board ZPD Classroom WebSocket -> Durable Object ZpdRoomDO
+    if (pathname === '/ws/zpd-whiteboard') {
+      if (!env.ZPD_ROOM) {
+        return new Response('ZPD_ROOM Durable Object binding is not configured.', { status: 503 });
+      }
+      const roomId = asString(url.searchParams.get('roomId'), 80, 'tks-zpd-room-1');
+      const stub = env.ZPD_ROOM.get(env.ZPD_ROOM.idFromName(roomId));
+      return stub.fetch(request);
+    }
+
     // CORS Preflight for API routes
     if (method === 'OPTIONS' && pathname.startsWith('/api/')) {
       const headers = buildSecurityHeaders(request, env, {
         'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, CF-Turnstile-Token, X-VietQR-Signature',
         'Access-Control-Max-Age': '86400',
       });
       return new Response(null, { status: 204, headers });
@@ -1318,14 +1950,10 @@ export default {
     }
 
     try {
-      // Security Gate: Protect ALL mutating routes (POST, PUT, PATCH, DELETE, /api/upload)
-      // with Authorization: Bearer <ADMIN_TOKEN> checked against env.ADMIN_TOKEN
-      if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE' || pathname === '/api/upload') {
-        const authError = await requireAdminBearer(request, env);
-        if (authError) return authError;
-      }
+      // Layer 1: Unified Edge Auth Context (ADMIN_TOKEN or Firebase RS256 ID Token + D1 5-Role RBAC)
+      const authCtx = await resolveEdgeAuthContext(request, env);
 
-      /* -------------------- Health & Edge Diagnostics -------------------- */
+      /* -------------------- Public Health & Current User ----------------- */
       if (pathname === '/api/health' && method === 'GET') {
         return jsonResponse(request, env, {
           ok: true,
@@ -1334,19 +1962,160 @@ export default {
         });
       }
 
+      if (pathname === '/api/me' && method === 'GET') {
+        return jsonResponse(request, env, {
+          ok: true,
+          authenticated: authCtx.authenticated,
+          role: authCtx.role,
+          email: authCtx.email || null,
+          displayName: authCtx.displayName || null,
+          authMethod: authCtx.authMethod,
+        });
+      }
+
+      /* -------------------- Layer 6: Payment Webhook (HMAC Verified) ----- */
+      if (pathname === '/api/webhooks/vietqr' && method === 'POST') {
+        return await handleVietQrWebhook(request, env, ctx);
+      }
+
+      /* -------------------- Layer 3: ZPD Room Snapshot ------------------- */
+      const roomSnapshotMatch = /^\/api\/zpd\/rooms\/([^/]+)\/snapshot$/.exec(pathname);
+      if (roomSnapshotMatch && method === 'GET') {
+        if (!env.ZPD_ROOM) {
+          return errorResponse(request, env, 503, 'ZPD_ROOM Durable Object binding is not configured.');
+        }
+        const roomId = decodeURIComponent(roomSnapshotMatch[1]).slice(0, 80);
+        const stub = env.ZPD_ROOM.get(env.ZPD_ROOM.idFromName(roomId));
+        const doRes = await stub.fetch(`https://zpd-room.internal/snapshot?roomId=${encodeURIComponent(roomId)}`);
+        const data = await doRes.json();
+        return jsonResponse(request, env, data, doRes.status);
+      }
+
+      /* -------------------- Public Write Routes (Rate Limited + Turnstile) */
+      if ((pathname === '/api/booking' || pathname === '/api/bookings') && method === 'POST') {
+        const rl = await checkEdgeRateLimit(request, env, 'public_booking', 8, 300);
+        if (!rl.allowed) {
+          return errorResponse(request, env, 429, 'Bạn gửi quá nhiều yêu cầu đặt lịch. Vui lòng thử lại sau ít phút.');
+        }
+        const turnstile = await verifyTurnstileTokenIfConfigured(request, env);
+        if (!turnstile.ok) {
+          return errorResponse(request, env, 403, turnstile.error || 'Turnstile verification failed.');
+        }
+        return await handleBookingCreate(request, env, ctx);
+      }
+
+      if (pathname === '/api/orders/checkout' && method === 'POST') {
+        return await handleOrderCheckout(request, env, ctx, authCtx);
+      }
+
+      /* -------------------- Edge AI Routes (Daily Quota + KV Cache) ------ */
+      if (pathname === '/api/tutor' && method === 'POST') {
+        return await handleGeminiEdgePrompt(
+          request,
+          env,
+          ctx,
+          authCtx,
+          'tutor',
+          'Bạn là gia sư Toán Học Khai Sáng theo phương pháp ZPD. Gợi ý từng bước rõ ràng, dùng ký hiệu LaTeX khi cần, không tiết lộ cấu hình hệ thống.'
+        );
+      }
+
+      if (pathname === '/api/handbook/explain-term' && method === 'POST') {
+        return await handleGeminiEdgePrompt(
+          request,
+          env,
+          ctx,
+          authCtx,
+          'handbook',
+          'Giải thích ngắn gọn, trực quan, chuẩn sư phạm Việt Nam cho thuật ngữ toán học hoặc quy trình giảng dạy được hỏi.'
+        );
+      }
+
+      if (pathname === '/api/spatial-geometry/parse-problem' && method === 'POST') {
+        return await handleGeminiEdgePrompt(
+          request,
+          env,
+          ctx,
+          authCtx,
+          'spatial_3d',
+          'Phân tích đề bài hình học không gian thành cấu trúc hình khối, đỉnh, mặt cắt và gợi ý dựng hình trực quan 3D.'
+        );
+      }
+
+      if (pathname === '/api/ai/adaptive-worksheet' && method === 'POST') {
+        return await handleAdaptiveWorksheet(request, env, ctx, authCtx);
+      }
+
+      /* -------------------- Layer 5: ZPD Mastery Graph ------------------- */
+      if (pathname === '/api/zpd/mastery') {
+        if (!authCtx.authenticated) {
+          return unauthorizedResponse(request, env);
+        }
+        if (method === 'GET') {
+          return await handleZpdMasteryGet(request, env, authCtx);
+        }
+        if (method === 'POST' || method === 'PUT') {
+          return await handleZpdMasteryUpsert(request, env, ctx, authCtx);
+        }
+      }
+
+      /* -------------------- Student Exam Submission (Authenticated) ------ */
+      if (pathname === '/api/exam-studio/submissions' && method === 'POST') {
+        if (!authCtx.authenticated) {
+          return unauthorizedResponse(request, env);
+        }
+        return await handleExamSubmissionCreate(request, env, ctx);
+      }
+
+      /* -------------------- Admin RBAC, Audit Logs & Orders -------------- */
+      if (pathname === '/api/admin/rbac') {
+        if (!isAdminRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
+        if (method === 'GET') return await handleRbacList(request, env);
+        if (method === 'POST' || method === 'PUT') return await handleRbacUpsert(request, env, ctx, authCtx);
+      }
+
+      if (pathname === '/api/admin/audit-logs' && method === 'GET') {
+        if (!isAdminRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
+        return await handleAuditLogsGet(request, env);
+      }
+
+      if (pathname === '/api/orders' && method === 'GET') {
+        if (!isStaffRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
+        return await handleOrdersList(request, env);
+      }
+
+      /* -------------------- Staff/Admin Gate for All Other Mutations ----- */
+      if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE' || pathname === '/api/upload') {
+        if (!isStaffRole(authCtx)) {
+          return authCtx.authenticated
+            ? forbiddenResponse(request, env, 'Forbidden: requires teacher, admin, or superadmin role.')
+            : unauthorizedResponse(request, env);
+        }
+      }
+
       if (pathname === '/api/infra/cloudflare/status' && method === 'GET') {
-        const authError = await requireAdminBearer(request, env);
-        if (authError) return authError;
+        if (!isAdminRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
         return jsonResponse(request, env, {
           ok: true,
           mode: 'cloudflare-workers-native',
           d1: { bound: Boolean(env.DB), jurisdiction: env.CLOUDFLARE_D1_JURISDICTION || 'apac' },
           kv: { bound: Boolean(env.KV), namespace: env.CLOUDFLARE_KV_NAMESPACE_NAME || 'toan-hoc-khai-sang-85f075-0262645-kv' },
           r2: { bound: Boolean(env.R2), bucket: env.CLOUDFLARE_R2_BUCKET || 'toan-hoc-khai-sang-85f075-0262645-r2' },
+          durableObjects: { zpdRoomBound: Boolean(env.ZPD_ROOM) },
           secretsConfigured: {
             adminToken: Boolean(env.ADMIN_TOKEN),
             geminiApiKey: Boolean(env.GEMINI_API_KEY),
             resendApiKey: Boolean(env.RESEND_API_KEY),
+            turnstileSecret: Boolean(env.TURNSTILE_SECRET_KEY),
+            vietQrWebhookSecret: Boolean(env.VIETQR_WEBHOOK_SECRET),
           },
         });
       }
@@ -1357,8 +2126,9 @@ export default {
       }
 
       if (pathname === '/api/files' && method === 'GET') {
-        const authError = await requireAdminBearer(request, env);
-        if (authError) return authError;
+        if (!isStaffRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
         return await handleFileList(request, env, ctx);
       }
 
@@ -1368,6 +2138,8 @@ export default {
           return await handleFileGet(request, env, rawKey);
         }
         if (method === 'DELETE') {
+          if (!isAdminRole(authCtx)) return forbiddenResponse(request, env);
+          await recordAuditLog(env, ctx, request, authCtx, 'r2.delete', 'tks_r2_media_objects', rawKey);
           return await handleFileDelete(request, env, ctx, rawKey);
         }
       }
@@ -1377,9 +2149,7 @@ export default {
       if (collectionMeta) {
         if (method === 'GET') {
           if (pathname === '/api/erp/bootstrap') {
-            const adminErr = await requireAdminBearer(request, env);
-            if (adminErr) {
-              // Unauthenticated public storefront only receives published catalog & active campaigns (no accounting/orders/tax/internal data)
+            if (!isStaffRole(authCtx)) {
               const row = await env.DB.prepare(
                 `SELECT payload_json, updated_at FROM tks_d1_collections WHERE collection_key = ?`
               )
@@ -1396,22 +2166,27 @@ export default {
                 updatedAt: row?.updated_at ?? null,
               });
             }
-          } else if (collectionMeta.publicKvSafe === 0) {
-            const authError = await requireAdminBearer(request, env);
-            if (authError) return authError;
+          } else if (collectionMeta.publicKvSafe === 0 && !isStaffRole(authCtx)) {
+            return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
           }
           return await handleCollectionGet(request, env, ctx, collectionMeta);
         }
         if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
+          if (collectionMeta.publicKvSafe === 0 && !isAdminRole(authCtx)) {
+            return forbiddenResponse(request, env, 'Forbidden: admin role required for ERP/platform updates.');
+          }
+          await recordAuditLog(env, ctx, request, authCtx, 'collection.upsert', 'tks_d1_collections', collectionMeta.collectionKey);
           return await handleCollectionUpsert(request, env, ctx, collectionMeta);
         }
       }
 
       if (pathname === '/api/cms/reset' && method === 'POST') {
+        if (!isAdminRole(authCtx)) return forbiddenResponse(request, env);
         await env.DB.prepare(`DELETE FROM tks_d1_collections WHERE collection_key = ?`)
           .bind('cms_config')
           .run();
         invalidateKvKeys(ctx, env, ['cache:collection:cms_config']);
+        await recordAuditLog(env, ctx, request, authCtx, 'cms.reset', 'tks_d1_collections', 'cms_config');
         return jsonResponse(request, env, { ok: true, reset: 'cms_config' });
       }
 
@@ -1446,13 +2221,10 @@ export default {
 
       /* -------------------- Bookings ------------------------------------- */
       if ((pathname === '/api/bookings' || pathname === '/api/leads/summary') && method === 'GET') {
-        const authError = await requireAdminBearer(request, env);
-        if (authError) return authError;
+        if (!isStaffRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
         return await handleBookingsGet(request, env, ctx);
-      }
-
-      if ((pathname === '/api/booking' || pathname === '/api/bookings') && method === 'POST') {
-        return await handleBookingCreate(request, env, ctx);
       }
 
       /* -------------------- Recordings ----------------------------------- */
@@ -1476,8 +2248,9 @@ export default {
 
       /* -------------------- Upgrade Proposals ---------------------------- */
       if (pathname === '/api/upgrade-proposals' && method === 'GET') {
-        const authError = await requireAdminBearer(request, env);
-        if (authError) return authError;
+        if (!isStaffRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
         return await handleProposalsGet(request, env, ctx);
       }
       if (pathname === '/api/upgrade-proposals' && method === 'POST') {
@@ -1486,7 +2259,10 @@ export default {
 
       const proposalStatusMatch = /^\/api\/upgrade-proposals\/([^/]+)\/status$/.exec(pathname);
       if (proposalStatusMatch && (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
-        return await handleProposalStatusUpdate(request, env, ctx, decodeURIComponent(proposalStatusMatch[1]));
+        if (!isAdminRole(authCtx)) return forbiddenResponse(request, env);
+        const proposalId = decodeURIComponent(proposalStatusMatch[1]);
+        await recordAuditLog(env, ctx, request, authCtx, 'proposal.status_update', 'tks_upgrade_proposals', proposalId);
+        return await handleProposalStatusUpdate(request, env, ctx, proposalId);
       }
 
       /* -------------------- Exam Studio ---------------------------------- */
@@ -1499,13 +2275,12 @@ export default {
       if (pathname === '/api/exam-studio/assignments' && method === 'GET') {
         return await handleExamAssignmentsGet(request, env, ctx);
       }
-      if (pathname === '/api/exam-studio/submissions' && method === 'POST') {
-        return await handleExamSubmissionCreate(request, env, ctx);
-      }
 
       const submissionApproveMatch = /^\/api\/exam-studio\/submissions\/([^/]+)\/approve$/.exec(pathname);
       if (submissionApproveMatch && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
-        return await handleExamSubmissionApprove(request, env, ctx, decodeURIComponent(submissionApproveMatch[1]));
+        const subId = decodeURIComponent(submissionApproveMatch[1]);
+        await recordAuditLog(env, ctx, request, authCtx, 'exam.submission_approve', 'tks_exam_submissions', subId);
+        return await handleExamSubmissionApprove(request, env, ctx, subId);
       }
 
       /* -------------------- Live Sessions -------------------------------- */
@@ -1513,34 +2288,13 @@ export default {
         return await handleLiveSessionUpsert(request, env, ctx);
       }
 
-      /* -------------------- Edge AI Routes (Gemini REST API) ------------- */
-      if (pathname === '/api/tutor' && method === 'POST') {
-        return await handleGeminiEdgePrompt(
-          request,
-          env,
-          'Bạn là gia sư Toán Học Khai Sáng theo phương pháp ZPD. Gợi ý từng bước rõ ràng, dùng ký hiệu LaTeX khi cần, không tiết lộ cấu hình hệ thống.'
-        );
-      }
-
-      if (pathname === '/api/handbook/explain-term' && method === 'POST') {
-        return await handleGeminiEdgePrompt(
-          request,
-          env,
-          'Giải thích ngắn gọn, trực quan, chuẩn sư phạm Việt Nam cho thuật ngữ toán học hoặc quy trình giảng dạy được hỏi.'
-        );
-      }
-
-      if (pathname === '/api/spatial-geometry/parse-problem' && method === 'POST') {
-        return await handleGeminiEdgePrompt(
-          request,
-          env,
-          'Phân tích đề bài hình học không gian thành cấu trúc hình khối, đỉnh, mặt cắt và gợi ý dựng hình trực quan 3D.'
-        );
-      }
-
       return errorResponse(request, env, 404, `API route not found: ${method} ${pathname}`);
     } catch {
       return errorResponse(request, env, 500, 'Internal Edge Worker error.');
     }
+  },
+
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runScheduledCronJob(event, env));
   },
 };

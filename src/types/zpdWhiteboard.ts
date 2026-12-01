@@ -971,6 +971,17 @@ export type ClientWsEvent =
       };
     }
   | {
+      type: 'geometry3d:sync';
+      payload: {
+        presetId?: string;
+        azimuth?: number;
+        elevation?: number;
+        sliceRatio?: number;
+        showLabels?: boolean;
+        updatedBy?: string;
+      };
+    }
+  | {
       type: 'ws:ping';
       payload: {
         sentAtMs: number;
@@ -1137,6 +1148,22 @@ export type ServerWsEvent =
         sentAtMs: number;
         serverTimeMs: number;
         connectedPeers: number;
+      };
+    }
+  | {
+      type: 'geometry3d:synced';
+      payload: {
+        version: number;
+        geometry3d: {
+          presetId?: string;
+          azimuth?: number;
+          elevation?: number;
+          sliceRatio?: number;
+          showLabels?: boolean;
+          updatedBy?: string;
+          updatedAt?: string;
+        };
+        updatedAt: string;
       };
     }
   | {

@@ -62,6 +62,7 @@ import {
   writeJsonFileAtomic,
   type AuthenticatedRequest,
 } from './server/securityGuard.ts';
+import { registerFullstackRoutes } from './server/fullstackRoutes.ts';
 import { INITIAL_ZPD_BOARDS, INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
@@ -853,6 +854,9 @@ app.use('/api', (req, res, next) => {
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'toan-hoc-khai-sang' });
 });
+
+// 1B. Fullstack Layers 1-6 Parity Routes (RBAC, Audit Logs, Orders, VietQR Webhook, ZPD Mastery, Adaptive Worksheet)
+registerFullstackRoutes(app);
 
 // 2. CMS Content API (Hero, Courses, FAQs, Articles, SEO, Promotion)
 app.get('/api/cms', (_req: Request, res: Response) => {
@@ -12960,6 +12964,24 @@ async function startServer() {
               });
             }
           }, durationSec * 1000 + 250);
+          break;
+        }
+
+        case 'geometry3d:sync': {
+          const nowIso = new Date().toISOString();
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'geometry3d:synced',
+            payload: {
+              version: room.state.version,
+              geometry3d: {
+                ...msg.payload,
+                updatedAt: nowIso,
+              },
+              updatedAt: nowIso,
+            },
+          });
           break;
         }
       }

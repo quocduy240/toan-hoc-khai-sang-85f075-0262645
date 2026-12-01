@@ -270,6 +270,7 @@ export function applyServerWsEvent(
 }
 
 export type IncomingWebRtcSignal = Extract<ServerWsEvent, { type: 'webrtc:signal' }>['payload'];
+export type IncomingGeometry3dSync = Extract<ServerWsEvent, { type: 'geometry3d:synced' }>['payload'];
 
 export interface ZpdRealtimeCallbacks {
   onStatus: (status: RealtimeConnectionStatus) => void;
@@ -278,6 +279,7 @@ export interface ZpdRealtimeCallbacks {
   onSignal?: (signal: IncomingWebRtcSignal) => void;
   onCalcMirror?: (event: CalcMirrorKeystroke) => void;
   onPrincipalWhisper?: (msg: PrincipalWhisperMessage) => void;
+  onGeometry3dSync?: (event: IncomingGeometry3dSync) => void;
   onLatency?: (rttMs: number) => void;
   onError: (msg: string) => void;
 }
@@ -461,6 +463,8 @@ export class ZpdRealtimeClient {
             this.callbacks.onCalcMirror?.(parsed.payload);
           } else if (parsed.type === 'principal:whisper_received') {
             this.callbacks.onPrincipalWhisper?.(parsed.payload);
+          } else if (parsed.type === 'geometry3d:synced') {
+            this.callbacks.onGeometry3dSync?.(parsed.payload);
           } else if (parsed.type === 'error') {
             this.callbacks.onError(parsed.payload.message);
           }

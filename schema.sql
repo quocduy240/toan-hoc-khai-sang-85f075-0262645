@@ -199,3 +199,111 @@ CREATE TABLE IF NOT EXISTS tks_migration_runs (
 
 CREATE INDEX IF NOT EXISTS idx_tks_migration_runs_time
   ON tks_migration_runs (created_at DESC);
+
+-- =============================================================================
+-- FULLSTACK UPGRADE LAYERS 1–6: RBAC, AUDIT, ORDERS/PAYMENTS, ZPD MASTERY, CRON
+-- =============================================================================
+
+-- 11. Unified 5-Role RBAC Directory (superadmin | admin | teacher | student | parent)
+CREATE TABLE IF NOT EXISTS tks_users_rbac (
+  uid TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'student',
+  status TEXT NOT NULL DEFAULT 'active',
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tks_users_rbac_role
+  ON tks_users_rbac (role, status);
+
+-- 12. Immutable Security & Business Audit Trail
+CREATE TABLE IF NOT EXISTS tks_audit_logs (
+  id TEXT PRIMARY KEY,
+  actor_email TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_table TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  diff_json TEXT NOT NULL DEFAULT '{}',
+  ip_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tks_audit_logs_time
+  ON tks_audit_logs (created_at DESC);
+
+-- 13. Normalized Storefront Orders & Automated VietQR Payment Ledger
+CREATE TABLE IF NOT EXISTS tks_orders (
+  id TEXT PRIMARY KEY,
+  order_code TEXT NOT NULL UNIQUE,
+  buyer_name TEXT NOT NULL,
+  buyer_email TEXT NOT NULL DEFAULT '',
+  buyer_phone TEXT NOT NULL DEFAULT '',
+  items_json TEXT NOT NULL DEFAULT '[]',
+  subtotal_vnd INTEGER NOT NULL DEFAULT 0,
+  discount_vnd INTEGER NOT NULL DEFAULT 0,
+  total_vnd INTEGER NOT NULL DEFAULT 0,
+  payment_method TEXT NOT NULL DEFAULT 'vietqr',
+  payment_status TEXT NOT NULL DEFAULT 'pending',
+  affiliate_code TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1,
+  paid_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tks_orders_status
+  ON tks_orders (payment_status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS tks_payments (
+  id TEXT PRIMARY KEY,
+  order_code TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT 'vietqr',
+  external_tx_id TEXT NOT NULL UNIQUE,
+  amount_vnd INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'confirmed',
+  raw_payload_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tks_payments_order
+  ON tks_payments (order_code, created_at DESC);
+
+-- 14. Closed-Loop ZPD Student Knowledge Mastery Graph
+CREATE TABLE IF NOT EXISTS tks_zpd_mastery (
+  id TEXT PRIMARY KEY,
+  student_email TEXT NOT NULL,
+  student_name TEXT NOT NULL DEFAULT '',
+  grade TEXT NOT NULL DEFAULT '',
+  topic_key TEXT NOT NULL,
+  topic_label TEXT NOT NULL,
+  mastery_score INTEGER NOT NULL DEFAULT 0,
+  zpd_zone TEXT NOT NULL DEFAULT 'zpd',
+  attempts_count INTEGER NOT NULL DEFAULT 1,
+  last_source TEXT NOT NULL DEFAULT 'assessment',
+  last_note TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tks_zpd_mastery_student_topic
+  ON tks_zpd_mastery (student_email, topic_key);
+
+-- 15. Automated Cloudflare Cron Job Execution History
+CREATE TABLE IF NOT EXISTS tks_scheduled_jobs_log (
+  id TEXT PRIMARY KEY,
+  cron_expr TEXT NOT NULL,
+  job_name TEXT NOT NULL,
+  processed_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ok',
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  executed_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tks_scheduled_jobs_time
+  ON tks_scheduled_jobs_log (executed_at DESC);
+

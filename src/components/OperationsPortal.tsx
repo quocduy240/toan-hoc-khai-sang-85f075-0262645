@@ -27,6 +27,7 @@ import {
   Globe,
   Check,
   UserCheck,
+  Target,
 } from 'lucide-react';
 import { auth, signInWithGoogle, signOutGoogle } from '../firebase';
 import type { CmsCourse, Lang } from '../types/app';
@@ -73,9 +74,11 @@ import {
   type SlaToastItem,
   type SlaToastSeverity,
 } from './SlaAlertToaster';
+import { ZpdMasteryRadarPanel } from './ZpdMasteryRadarPanel';
 
 type PortalTab =
   | 'roadmaps'
+  | 'zpd_mastery'
   | 'enrollments'
   | 'proposals'
   | 'sla'
@@ -1636,6 +1639,12 @@ export function OperationsPortal({
       label: lang === 'vi' ? 'Lộ trình 2 chiều' : '2-Way Roadmaps',
       count: roadmaps.length,
       icon: GitBranch,
+    },
+    {
+      id: 'zpd_mastery',
+      num: '01B',
+      label: lang === 'vi' ? 'Hồ sơ ZPD & Phiếu AI' : 'ZPD Mastery & AI',
+      icon: Target,
     },
     {
       id: 'enrollments',
@@ -3524,6 +3533,15 @@ export function OperationsPortal({
                 </div>
               </div>
             </section>
+          )}
+
+          {activeTab === 'zpd_mastery' && (
+            <ZpdMasteryRadarPanel
+              lang={lang}
+              defaultStudentName={profile.displayName}
+              defaultStudentId={profile.uid}
+              canEditAnyStudent={isRealAdmin || effectiveRole === 'teacher'}
+            />
           )}
         </main>
       </div>
