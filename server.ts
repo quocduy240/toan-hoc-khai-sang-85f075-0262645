@@ -11269,10 +11269,16 @@ app.post('/api/live-suite/exam/approve', requireVerifiedStaff, (req: Request, re
 });
 
 async function startServer() {
+  const httpServer = http.createServer(app);
+  const hmrDisabled = process.env.DISABLE_HMR === 'true';
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -11289,7 +11295,6 @@ async function startServer() {
     });
   }
 
-  const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
 
   httpServer.on('upgrade', (request, socket, head) => {
@@ -11298,9 +11303,13 @@ async function startServer() {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
       });
-    } else {
-      socket.destroy();
+      return;
     }
+    const wsProtocol = String(request.headers['sec-websocket-protocol'] || '');
+    if (!IS_PROD && !hmrDisabled && wsProtocol.includes('vite-hmr')) {
+      return;
+    }
+    socket.destroy();
   });
 
   wss.on('connection', (ws: WebSocket, request: http.IncomingMessage) => {
