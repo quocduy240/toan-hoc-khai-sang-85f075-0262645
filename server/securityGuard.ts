@@ -103,6 +103,11 @@ export function isSafeCloudflareWhipUrl(rawUrl: string): {
   }
 }
 
+export function isSafeCloudflareSfuSessionId(rawSessionId: string): boolean {
+  const trimmed = String(rawSessionId || '').trim();
+  return /^[a-zA-Z0-9_-]{8,128}$/.test(trimmed);
+}
+
 export function maskPhoneNumber(raw: string | undefined | null): string {
   const str = String(raw || '').trim();
   if (!str) return '';
@@ -167,14 +172,36 @@ export function sanitizeLlmOutputText(raw: string): string {
   return raw
     // Strip Markdown external image exfiltration (![alt](https://...))
     .replace(/!\[([^\]]*)\]\(\s*(?:https?:|data:|javascript:)[^)]+\)/gi, '[ảnh ngoài đã bị chặn vì bảo mật]')
+    // Strip raw HTML <img> tags with external/data URLs to prevent silent exfiltration
+    .replace(/<\s*img\b[^>]*>/gi, '[ảnh ngoài đã bị chặn vì bảo mật]')
     // Neutralize javascript: or data: links in Markdown
     .replace(/\[([^\]]+)\]\(\s*(?:javascript:|data:)[^)]+\)/gi, '$1')
-    // Strip raw <script> or <iframe> tags if model accidentally emits them
+    // Strip raw <script>, <iframe>, <object>, <embed> tags if model accidentally emits them
     .replace(/<\s*(script|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+    .replace(/<\s*(script|iframe|object|embed)\b[^>]*\/?>/gi, '')
     // Redact accidental API key / Bearer token patterns
     .replace(/\bAIza[0-9A-Za-z\-_]{25,}\b/g, '[REDACTED_KEY]')
     .replace(/\bBearer\s+[A-Za-z0-9\-_.~+/]+=*\b/gi, 'Bearer [REDACTED]')
     .trim();
+}
+
+export function sanitizeDeepLlmStrings<T>(value: T, depth = 0): T {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    return sanitizeLlmOutputText(value) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeDeepLlmStrings(item, depth + 1)) as unknown as T;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      out[k] = sanitizeDeepLlmStrings(v, depth + 1);
+    }
+    return out as T;
+  }
+  return value;
 }
 
 // =============================================================================
@@ -402,6 +429,20 @@ export function requireVerifiedStaff(req: Request, res: Response, next: NextFunc
       ok: false,
       error: 'Chức năng này chỉ dành cho Giáo viên hoặc Quản trị viên được phân quyền.',
       code: 'STAFF_FORBIDDEN',
+    });
+    return;
+  }
+  next();
+}
+
+export function requireVerifiedUser(req: Request, res: Response, next: NextFunction): void {
+  const user = (req as AuthenticatedRequest).authUser;
+  if (!user || !user.emailVerified) {
+    securityMetrics.unauthorizedBlocks += 1;
+    res.status(401).json({
+      ok: false,
+      error: 'Vui lòng đăng nhập tài khoản Google đã xác thực để thực hiện thao tác này.',
+      code: 'AUTH_REQUIRED',
     });
     return;
   }

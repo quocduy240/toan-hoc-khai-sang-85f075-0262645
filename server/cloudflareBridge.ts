@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  isSafeCloudflareSfuSessionId,
   sanitizeR2ObjectKey,
   securityMetrics,
   writeJsonFileAtomic,
@@ -358,6 +359,15 @@ export async function proxyCloudflareSfuTracks(
   sessionId: string,
   payload: Record<string, unknown>
 ): Promise<{ ok: boolean; status: number; data: unknown }> {
+  if (!isSafeCloudflareSfuSessionId(sessionId)) {
+    return {
+      ok: false,
+      status: 400,
+      data: {
+        error: 'Mã phiên Cloudflare SFU không hợp lệ.',
+      },
+    };
+  }
   const appId = (process.env.CLOUDFLARE_CALLS_APP_ID || '').trim();
   const appSecret = (process.env.CLOUDFLARE_CALLS_APP_SECRET || '').trim();
   if (!appId || !appSecret) {
@@ -379,6 +389,7 @@ export async function proxyCloudflareSfuTracks(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
     }
   );
   const data = await resp.json().catch(() => ({}));

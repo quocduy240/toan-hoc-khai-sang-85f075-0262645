@@ -27,10 +27,10 @@ function isSameOriginApiUrl(input: RequestInfo | URL): boolean {
     );
   }
   if (typeof Request !== 'undefined' && input instanceof Request) {
+    if (typeof window === 'undefined') return false;
     try {
-      const parsed = new URL(input.url, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+      const parsed = new URL(input.url, window.location.origin);
       return (
-        typeof window !== 'undefined' &&
         parsed.origin === window.location.origin &&
         parsed.pathname.startsWith('/api/')
       );

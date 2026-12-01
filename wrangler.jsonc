@@ -1,0 +1,69 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "toankhaisang-edge",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Serve Vite production bundle from ./dist with SPA fallback so React Router sub-routes never 404 on refresh
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+
+  // Smart Placement runs edge compute close to D1 in APAC for low latency in Vietnam
+  "placement": {
+    "mode": "smart"
+  },
+
+  "observability": {
+    "enabled": true
+  },
+
+  // Public non-secret configuration only (NEVER place API keys or ADMIN_TOKEN here)
+  "vars": {
+    "APP_URL": "https://toankhaisang.app",
+    "CLOUDFLARE_D1_JURISDICTION": "apac",
+    "CLOUDFLARE_KV_NAMESPACE_NAME": "toankhaisang-edge-kv",
+    "CLOUDFLARE_R2_BUCKET": "toankhaisang-media",
+    "CLOUDFLARE_R2_PUBLIC_BASE_URL": "https://media.toankhaisang.app",
+    "CLOUDFLARE_EDGE_CACHE_TTL": "300"
+  },
+
+  // Cloudflare D1 Edge SQLite Database
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "toankhaisang-edge-db",
+      "database_id": "REPLACE_WITH_WRANGLER_D1_DATABASE_ID",
+      "migrations_dir": "cloudflare"
+    }
+  ],
+
+  // Cloudflare Workers KV Hot-Cache Namespace
+  "kv_namespaces": [
+    {
+      "binding": "KV",
+      "id": "REPLACE_WITH_WRANGLER_KV_NAMESPACE_ID"
+    }
+  ],
+
+  // Cloudflare R2 Object Storage Bucket
+  "r2_buckets": [
+    {
+      "binding": "R2",
+      "bucket_name": "toankhaisang-media"
+    }
+  ]
+
+  // Configure Secrets securely via Cloudflare Dashboard or CLI (NEVER commit real secrets):
+  //   npx wrangler secret put ADMIN_TOKEN
+  //   npx wrangler secret put GEMINI_API_KEY
+  //   npx wrangler secret put RESEND_API_KEY
+  //   npx wrangler secret put CLOUDFLARE_API_TOKEN
+  //   npx wrangler secret put CLOUDFLARE_CALLS_APP_ID
+  //   npx wrangler secret put CLOUDFLARE_CALLS_APP_SECRET
+  //   npx wrangler secret put CLOUDFLARE_TURN_TOKEN_ID
+  //   npx wrangler secret put CLOUDFLARE_TURN_API_TOKEN
+}
