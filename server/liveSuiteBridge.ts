@@ -17,6 +17,11 @@ import {
   wrapUntrustedForLlm,
   writeJsonFileAtomic,
 } from './securityGuard.ts';
+import { loadLocalAiGovernancePolicy } from './aiPolicyStore.ts';
+import {
+  orchestrateShortClipsGenerate,
+  orchestrateZaloDigestGenerate,
+} from '../src/core/services/classroomIntelligenceOrchestrator.ts';
 
 export interface PublicLiveSessionState {
   sessionId: string;
@@ -474,26 +479,25 @@ export async function generateAiShortClips(input: {
   subjectTopic: string;
   teacherName: string;
   timelineNotes: string;
-}): Promise<AiShortClipItem[]> {
+}): Promise<{
+  clips: AiShortClipItem[];
+  engine: 'deterministic_core' | 'ai_enhanced';
+  latencyMs: number;
+  deterministicVerified: true;
+  fallbackNotice?: string;
+}> {
   const store = loadLiveSuiteStore();
   const cfg = loadCloudflareRoutingConfig();
   const r2Base = cfg.r2PublicBaseUrl.replace(/\/+$/, '');
   const nowIso = new Date().toISOString();
 
+  const policy = loadLocalAiGovernancePolicy();
   const ai = getGeminiClient();
-  let generated: Array<{
-    hookTitle: string;
-    startSec: number;
-    endSec: number;
-    mathLatexHighlight: string;
-    verticalSubtitles: string[];
-    socialCaption: string;
-    hashtags: string[];
-    estimatedRetentionPct: number;
-  }> = [];
-
-  if (ai) {
-    try {
+  const orch = await orchestrateShortClipsGenerate(
+    input,
+    { policy, serverAiKeyConfigured: Boolean(ai) },
+    async (baseline) => {
+      if (!ai) throw new Error('GEMINI_API_KEY chưa được cấu hình.');
       const prompt = [
         'Hãy đề xuất đúng 3 đoạn clip ngắn (mỗi đoạn dài 45–60 giây) hấp dẫn nhất cho học sinh và phụ huynh Việt Nam dựa trên dữ liệu buổi học bên dưới:',
         wrapUntrustedForLlm('recordingTitle', input.recordingTitle, 180),
@@ -548,72 +552,25 @@ export async function generateAiShortClips(input: {
           },
         },
       });
-      const parsed = JSON.parse(response.text || '{}') as { clips?: typeof generated };
-      if (Array.isArray(parsed.clips) && parsed.clips.length > 0) {
-        generated = parsed.clips.slice(0, 3).map((c) => ({
+      const parsed = JSON.parse(response.text || '{}') as { clips?: typeof baseline };
+      if (!Array.isArray(parsed.clips) || parsed.clips.length === 0) {
+        return { data: baseline, modelUsed: 'gemini-4-hydrogen' };
+      }
+      return {
+        data: parsed.clips.slice(0, 3).map((c) => ({
           ...c,
           hookTitle: sanitizeLlmOutputText(String(c.hookTitle || '')).slice(0, 200),
           socialCaption: sanitizeLlmOutputText(String(c.socialCaption || '')).slice(0, 400),
           verticalSubtitles: Array.isArray(c.verticalSubtitles)
             ? c.verticalSubtitles.slice(0, 5).map((s) => sanitizeLlmOutputText(String(s || '')).slice(0, 180))
             : [],
-        }));
-      }
-    } catch {
-      // Fall back to deterministic domain clips below
+        })),
+        modelUsed: 'gemini-4-hydrogen',
+      };
     }
-  }
+  );
 
-  if (generated.length === 0) {
-    const topic = input.subjectTopic || input.recordingTitle;
-    generated = [
-      {
-        hookTitle: `3 giây nhìn ra bản chất "${topic}" mà không cần học vẹt công thức!`,
-        startSec: 180,
-        endSec: 235,
-        mathLatexHighlight: 'y = ax^2 + bx + c = a\\left(x + \\frac{b}{2a}\\right)^2 - \\frac{\\Delta}{4a}',
-        verticalSubtitles: [
-          '00:00 — Đừng vội thay số! Hãy nhìn cấu trúc đối xứng của biểu thức.',
-          '00:18 — Tách hằng đẳng thức 1 dòng: lộ ngay cực trị & điều kiện dấu bằng.',
-          '00:38 — Học sinh tự làm được ngay ở Nấc ZPD-2 mà không cần thầy nhắc.',
-        ],
-        socialCaption: `Đoạn cắt 55 giây từ buổi dạy thực tế của ${input.teacherName} về "${topic}". Nhận suất Đánh giá năng lực ZPD miễn phí tại toankhaisang.app!`,
-        hashtags: ['#ToanHocKhaiSang', '#TuDuyZPD', '#Shorts', '#ToanTHCS', '#ToanTHPT'],
-        estimatedRetentionPct: 89,
-      },
-      {
-        hookTitle: 'Lỗi mất 0.5 điểm oan trong phòng thi & Cách soi bằng Casio fx-580VN X',
-        startSec: 690,
-        endSec: 742,
-        mathLatexHighlight: '\\Delta = b^2 - 4ac \\ge 0 \\iff x_{1,2} = \\frac{-b \\pm \\sqrt{\\Delta}}{2a}',
-        verticalSubtitles: [
-          '00:00 — 7/10 học sinh mất điểm câu này vì quên đặt điều kiện trước khi bình phương!',
-          '00:20 — Bấm nhanh chế độ EQN / TABLE trên Casio fx-580VN X để kiểm chứng ngược.',
-          '00:40 — Chốt quy tắc 2 bước tự kiểm lỗi trong 10 giây trước khi nộp bài.',
-        ],
-        socialCaption: `Mẹo phòng thi cực thực chiến cho học sinh ôn thi lớp 10 & THPT từ ${input.teacherName}. Lưu lại ngay để không mất điểm oan!`,
-        hashtags: ['#Casio580VNX', '#MeoPhongThi', '#ToanHocKhaiSang', '#TikTokHocTap'],
-        estimatedRetentionPct: 92,
-      },
-      {
-        hookTitle: 'Góc Phụ huynh: Vì sao Thầy để con suy nghĩ im lặng 45 giây mới gợi mở?',
-        startSec: 1140,
-        endSec: 1190,
-        mathLatexHighlight: '\\text{Vùng Hiện Tại} \\longrightarrow \\textbf{ZPD} \\longrightarrow \\text{Tự Chủ}',
-        verticalSubtitles: [
-          '00:00 — Khoảnh khắc con khựng lại không phải con yếu, mà là não đang nối dây tư duy.',
-          '00:19 — Thầy chỉ mở Gợi ý Nấc 1 để con tự bật ra bước giải quyết định.',
-          '00:37 — Sự tự tin bền vững đến từ việc con tự vượt qua rào cản đó.',
-        ],
-        socialCaption:
-          'Triết lý Vùng Phát Triển Gần (ZPD) trong từng phút giảng tại Toán Học Khai Sáng — Giúp con tự chủ tư duy thay vì chép lời giải mẫu.',
-        hashtags: ['#PhuHuynhThongThai', '#VungPhatTrienGan', '#ToanHocKhaiSang', '#Reels'],
-        estimatedRetentionPct: 87,
-      },
-    ];
-  }
-
-  const newItems: AiShortClipItem[] = generated.map((g, idx) => {
+  const newItems: AiShortClipItem[] = orch.data.map((g, idx) => {
     const startSec = Math.max(0, Math.round(g.startSec));
     const endSec = Math.max(startSec + 20, Math.round(g.endSec));
     const key = `clips/${input.recordingId}-short-${idx + 1}-${Date.now().toString(36)}.mp4`;
@@ -640,7 +597,13 @@ export async function generateAiShortClips(input: {
 
   store.shortClips = [...newItems, ...store.shortClips].slice(0, 60);
   saveLiveSuiteStore(store);
-  return newItems;
+  return {
+    clips: newItems,
+    engine: orch.meta.engine,
+    latencyMs: orch.meta.latencyMs,
+    deterministicVerified: orch.meta.deterministicVerified,
+    fallbackNotice: orch.meta.fallbackNotice,
+  };
 }
 
 // =============================================================================
@@ -658,6 +621,10 @@ export async function generateAndQueueZaloParentDigest(input: {
 }): Promise<{
   digest: ZaloParentDigestRecord;
   r2VideoPresign: ReturnType<typeof createCloudflareR2PresignedPutUrl>;
+  engine: 'deterministic_core' | 'ai_enhanced';
+  latencyMs: number;
+  deterministicVerified: true;
+  fallbackNotice?: string;
 }> {
   const store = loadLiveSuiteStore();
   const cfg = loadCloudflareRoutingConfig();
@@ -673,13 +640,20 @@ export async function generateAndQueueZaloParentDigest(input: {
   const r2VideoUrl = r2VideoPresign.publicUrl || `${r2Base}/${videoKey}`;
   const r2WorksheetPdfUrl = `${r2Base}/${pdfKey}`;
 
-  let coreTakeaways: string[] = [];
-  let commonPitfalls: string[] = [];
-  let nextZpdAction = '';
-
+  const policy = loadLocalAiGovernancePolicy();
   const ai = getGeminiClient();
-  if (ai) {
-    try {
+  const orch = await orchestrateZaloDigestGenerate(
+    {
+      classTitle: input.classTitle,
+      teacherName: input.teacherName,
+      studentName: input.studentName || 'Học sinh TKS',
+      lessonSummaryNotes: input.lessonSummaryNotes,
+      r2VideoUrl,
+      r2WorksheetPdfUrl,
+    },
+    { policy, serverAiKeyConfigured: Boolean(ai) },
+    async (baseline) => {
+      if (!ai) throw new Error('GEMINI_API_KEY chưa được cấu hình.');
       const prompt = [
         'Hãy tạo báo cáo ngắn gửi phụ huynh từ dữ liệu buổi học bên dưới:',
         wrapUntrustedForLlm('classTitle', input.classTitle, 160),
@@ -716,50 +690,38 @@ export async function generateAndQueueZaloParentDigest(input: {
         commonPitfalls?: string[];
         nextZpdAction?: string;
       };
-      if (Array.isArray(parsed.coreTakeaways) && parsed.coreTakeaways.length > 0) {
-        coreTakeaways = parsed.coreTakeaways.slice(0, 5).map((s) => sanitizeLlmOutputText(String(s || '')).slice(0, 240));
-      }
-      if (Array.isArray(parsed.commonPitfalls) && parsed.commonPitfalls.length > 0) {
-        commonPitfalls = parsed.commonPitfalls.slice(0, 3).map((s) => sanitizeLlmOutputText(String(s || '')).slice(0, 240));
-      }
-      if (typeof parsed.nextZpdAction === 'string' && parsed.nextZpdAction.trim()) {
-        nextZpdAction = sanitizeLlmOutputText(parsed.nextZpdAction).slice(0, 320);
-      }
-    } catch {
-      // Fallback below
+      const coreTakeaways =
+        Array.isArray(parsed.coreTakeaways) && parsed.coreTakeaways.length > 0
+          ? parsed.coreTakeaways.slice(0, 5).map((s) => sanitizeLlmOutputText(String(s || '')).slice(0, 240))
+          : baseline.coreTakeaways;
+      const commonPitfalls =
+        Array.isArray(parsed.commonPitfalls) && parsed.commonPitfalls.length > 0
+          ? parsed.commonPitfalls.slice(0, 3).map((s) => sanitizeLlmOutputText(String(s || '')).slice(0, 240))
+          : baseline.commonPitfalls;
+      const nextZpdAction =
+        typeof parsed.nextZpdAction === 'string' && parsed.nextZpdAction.trim()
+          ? sanitizeLlmOutputText(parsed.nextZpdAction).slice(0, 320)
+          : baseline.nextZpdAction;
+
+      const zaloMessageText = [
+        `[TOÁN HỌC KHAI SÁNG · BÁO CÁO ZALO 3 TẦNG]`,
+        `Kính gửi Quý Phụ huynh em ${input.studentName},`,
+        `• Buổi học: ${input.classTitle} (${input.teacherName})`,
+        `• Trọng tâm đã nắm vững:`,
+        ...coreTakeaways.map((t, i) => `  ${i + 1}. ${t}`),
+        `• Lưu ý tránh mất điểm:`,
+        ...commonPitfalls.map((p) => `  - ${p}`),
+        `• Lộ trình ZPD 15 phút tại nhà: ${nextZpdAction}`,
+        `• Video xem lại tốc độ cao (Cloudflare R2 · 0đ lưu lượng): ${r2VideoUrl}`,
+        `• Phiếu bài tập PDF: ${r2WorksheetPdfUrl}`,
+      ].join('\n');
+
+      return {
+        data: { coreTakeaways, commonPitfalls, nextZpdAction, zaloMessageText },
+        modelUsed: 'gemini-4-hydrogen',
+      };
     }
-  }
-
-  if (coreTakeaways.length === 0) {
-    coreTakeaways = [
-      `Nắm vững bản chất cốt lõi chuyên đề "${input.classTitle}" qua phương pháp dẫn dắt từng nấc ZPD.`,
-      'Thực hành vẽ mô phỏng đồ thị và tự kiểm chứng đáp án bằng máy tính chuẩn Bộ GD&ĐT.',
-      'Hoàn thành phần câu hỏi thảo luận trên Bảng Chung của lớp và nhận phản hồi trực tiếp từ Thầy.',
-    ];
-  }
-  if (commonPitfalls.length === 0) {
-    commonPitfalls = [
-      'Cẩn thận lỗi chuyển vế đổi dấu ở bước biến đổi trung gian khi làm nhanh.',
-      'Luôn kiểm tra lại chế độ DEG/RAD và điều kiện xác định trước khi kết luận.',
-    ];
-  }
-  if (!nextZpdAction) {
-    nextZpdAction =
-      'Con làm 3 bài tự luyện mức ZPD-2 trên phiếu PDF Cloudflare R2 (khoảng 15 phút) và xem lại đoạn Highlight 5 phút đầu video.';
-  }
-
-  const zaloMessageText = [
-    `[TOÁN HỌC KHAI SÁNG · BÁO CÁO ZALO 3 TẦNG]`,
-    `Kính gửi Quý Phụ huynh em ${input.studentName},`,
-    `• Buổi học: ${input.classTitle} (${input.teacherName})`,
-    `• Trọng tâm đã nắm vững:`,
-    ...coreTakeaways.map((t, i) => `  ${i + 1}. ${t}`),
-    `• Lưu ý tránh mất điểm:`,
-    ...commonPitfalls.map((p) => `  - ${p}`),
-    `• Lộ trình ZPD 15 phút tại nhà: ${nextZpdAction}`,
-    `• Video xem lại tốc độ cao (Cloudflare R2 · 0đ lưu lượng): ${r2VideoUrl}`,
-    `• Phiếu bài tập PDF: ${r2WorksheetPdfUrl}`,
-  ].join('\n');
+  );
 
   const digest: ZaloParentDigestRecord = {
     id: `zalo-${crypto.randomUUID().slice(0, 8)}`,
@@ -771,10 +733,10 @@ export async function generateAndQueueZaloParentDigest(input: {
     parentEmail: input.parentEmail || '',
     r2VideoUrl,
     r2WorksheetPdfUrl,
-    coreTakeaways,
-    commonPitfalls,
-    nextZpdAction,
-    zaloMessageText,
+    coreTakeaways: orch.data.coreTakeaways,
+    commonPitfalls: orch.data.commonPitfalls,
+    nextZpdAction: orch.data.nextZpdAction,
+    zaloMessageText: orch.data.zaloMessageText,
     autoDispatchMinutesAfterClass: 10,
     status: input.sendImmediately ? 'sent_zalo' : 'scheduled_10m',
     createdAt: nowIso,
@@ -784,7 +746,14 @@ export async function generateAndQueueZaloParentDigest(input: {
   store.zaloDigests = [digest, ...store.zaloDigests].slice(0, 80);
   saveLiveSuiteStore(store);
 
-  return { digest, r2VideoPresign };
+  return {
+    digest,
+    r2VideoPresign,
+    engine: orch.meta.engine,
+    latencyMs: orch.meta.latencyMs,
+    deterministicVerified: orch.meta.deterministicVerified,
+    fallbackNotice: orch.meta.fallbackNotice,
+  };
 }
 
 // =============================================================================

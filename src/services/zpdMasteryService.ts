@@ -73,7 +73,7 @@ export async function upsertZpdMasteryRecord(
 
 export async function generateAdaptiveZpdWorksheet(
   input: AdaptiveWorksheetRequest
-): Promise<{ text: string; cached: boolean }> {
+): Promise<{ text: string; cached: boolean; engine?: 'deterministic_core' | 'ai_enhanced'; latencyMs?: number }> {
   const res = await fetch('/api/ai/adaptive-worksheet', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -84,6 +84,8 @@ export async function generateAdaptiveZpdWorksheet(
     text?: string;
     answer?: string;
     cached?: boolean;
+    engine?: 'deterministic_core' | 'ai_enhanced';
+    latencyMs?: number;
     error?: string;
   };
   if (!res.ok) {
@@ -92,5 +94,7 @@ export async function generateAdaptiveZpdWorksheet(
   return {
     text: data.text || data.answer || '',
     cached: Boolean(data.cached),
+    engine: data.engine,
+    latencyMs: data.latencyMs,
   };
 }

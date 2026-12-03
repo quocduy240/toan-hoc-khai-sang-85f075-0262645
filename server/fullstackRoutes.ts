@@ -22,6 +22,16 @@ import {
   type CloudflareMediaSettings,
   type SimulcastPlatform,
 } from '../src/worker/cloudflareMedia.ts';
+import {
+  AI_GOVERNANCE_COLLECTION_KEY,
+  AI_MODULE_DESCRIPTORS,
+  countEnabledAiModules,
+} from '../src/core/policy/aiGovernancePolicy.ts';
+import {
+  orchestrateAdaptiveWorksheet,
+  runDeterministicSelfTestSuite,
+} from '../src/core/services/classroomIntelligenceOrchestrator.ts';
+import { loadLocalAiGovernancePolicy, saveLocalAiGovernancePolicy } from './aiPolicyStore.ts';
 
 export interface LocalRbacUser {
   uid: string;
@@ -276,6 +286,44 @@ export function registerFullstackRoutes(app: Express): void {
     res.json({ ok: true, logs: store.auditLogs.slice(0, limit) });
   });
 
+  app.get('/api/admin/ai-policy', requireVerifiedAdmin, (_req: Request, res: Response) => {
+    const policy = loadLocalAiGovernancePolicy();
+    const serverAiKeyConfigured = Boolean((process.env.GEMINI_API_KEY || '').trim());
+    res.json({
+      ok: true,
+      policy,
+      modules: AI_MODULE_DESCRIPTORS,
+      serverAiKeyConfigured,
+      activeAiModulesCount: countEnabledAiModules(policy),
+      defaultMode: 'deterministic_only',
+    });
+  });
+
+  app.put('/api/admin/ai-policy', requireVerifiedAdmin, (req: Request, res: Response) => {
+    const authReq = req as AuthenticatedRequest;
+    const actor = authReq.authUser?.email || authReq.authUser?.name || 'admin';
+    const saved = saveLocalAiGovernancePolicy(req.body || {}, actor);
+    const serverAiKeyConfigured = Boolean((process.env.GEMINI_API_KEY || '').trim());
+    appendAudit(store, authReq, 'ai_policy.update', 'tks_d1_collections', AI_GOVERNANCE_COLLECTION_KEY, {
+      mode: saved.mode,
+      modules: saved.modules,
+      fallbackToDeterministicOnAiError: saved.fallbackToDeterministicOnAiError,
+    });
+    saveStore(store);
+    res.json({
+      ok: true,
+      policy: saved,
+      modules: AI_MODULE_DESCRIPTORS,
+      serverAiKeyConfigured,
+      activeAiModulesCount: countEnabledAiModules(saved),
+    });
+  });
+
+  app.post('/api/admin/ai-policy/self-test', requireVerifiedAdmin, (_req: Request, res: Response) => {
+    const report = runDeterministicSelfTestSuite();
+    res.json({ ok: true, report });
+  });
+
   app.get('/api/admin/cron-logs', requireVerifiedAdmin, (_req: Request, res: Response) => {
     res.json({
       ok: true,
@@ -490,7 +538,7 @@ export function registerFullstackRoutes(app: Express): void {
     res.json({ ok: true, item: record });
   });
 
-  // 6. Layer 5 — Adaptive ZPD Worksheet Generator (with in-memory cache in local dev)
+  // 6. Layer 5 — Deterministic-First Adaptive ZPD Worksheet Generator (Optional AI gated by Backend Policy)
   app.post('/api/ai/adaptive-worksheet', async (req: Request, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const studentName = cleanStr(body.studentName, 120, 'Học sinh');
@@ -505,52 +553,67 @@ export function registerFullstackRoutes(app: Express): void {
     }
 
     const zpdZone = computeZpdZone(masteryScore);
-    const prompt = [
-      `Học sinh: ${studentName} (Lớp ${grade})`,
-      `Chủ đề: ${topicLabel}`,
-      `Mức độ làm chủ hiện tại: ${masteryScore}% (Vùng ZPD: ${zpdZone})`,
-      errorPattern ? `Lỗi thường gặp gần nhất: ${errorPattern}` : '',
-      'Hãy tạo một Phiếu Bài Tập ZPD thích ứng gồm đúng 3 câu hỏi tăng dần độ khó (Câu 1: củng cố nền tảng; Câu 2: vận dụng đúng vùng ZPD; Câu 3: thử thách có gợi ý mở), kèm hướng dẫn từng bước ngắn gọn bằng tiếng Việt và ký hiệu LaTeX.',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const cacheKey = crypto.createHash('sha256').update(prompt).digest('hex').slice(0, 24);
-    const cached = aiCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      res.json({ ok: true, text: cached.text, answer: cached.text, cached: true });
-      return;
-    }
-
+    const policy = loadLocalAiGovernancePolicy();
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey) {
-      res.status(503).json({
-        ok: false,
-        error: 'GEMINI_API_KEY chưa được cấu hình trên máy chủ.',
-      });
+    const serverAiKeyConfigured = Boolean(apiKey);
+
+    const orch = await orchestrateAdaptiveWorksheet(
+      { studentName, grade, topicLabel, masteryScore, lastErrorPattern: errorPattern },
+      { policy, serverAiKeyConfigured },
+      async (baseline) => {
+        const prompt = [
+          `Học sinh: ${studentName} (Lớp ${grade})`,
+          `Chủ đề: ${topicLabel}`,
+          `Mức độ làm chủ hiện tại: ${masteryScore}% (Vùng ZPD: ${zpdZone})`,
+          errorPattern ? `Lỗi thường gặp gần nhất: ${errorPattern}` : '',
+          'Hãy tạo một Phiếu Bài Tập ZPD thích ứng gồm đúng 3 câu hỏi tăng dần độ khó (Câu 1: củng cố nền tảng; Câu 2: vận dụng đúng vùng ZPD; Câu 3: thử thách có gợi ý mở), kèm hướng dẫn từng bước ngắn gọn bằng tiếng Việt và ký hiệu LaTeX.',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const cacheKey = crypto.createHash('sha256').update(prompt).digest('hex').slice(0, 24);
+        const cached = aiCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          return { data: { ...baseline, text: cached.text }, modelUsed: 'gemini-4-hydrogen' };
+        }
+
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            systemInstruction:
+              'Bạn là chuyên gia thiết kế phiếu học tập Toán theo phương pháp Vùng Phát Triển Gần (ZPD) của Toán Học Khai Sáng. Trình bày sạch sẽ, dễ in, bám sát chương trình GDPT 2018.',
+            maxOutputTokens: 1600,
+          },
+        });
+        const text = (response.text || '').trim();
+        if (!text) throw new Error('Mô hình AI không trả về nội dung.');
+        aiCache.set(cacheKey, { text, expiresAt: Date.now() + 3600_000 });
+        return { data: { ...baseline, text }, modelUsed: 'gemini-4-hydrogen' };
+      }
+    );
+
+    if (!orch.ok) {
+      res.status(503).json({ ok: false, error: orch.error || 'Không thể tạo phiếu bài tập ZPD.' });
       return;
     }
 
-    try {
-      const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'Bạn là chuyên gia thiết kế phiếu học tập Toán theo phương pháp Vùng Phát Triển Gần (ZPD) của Toán Học Khai Sáng. Trình bày sạch sẽ, dễ in, bám sát chương trình GDPT 2018.',
-          temperature: 0.35,
-          maxOutputTokens: 1600,
-        },
-      });
-      const text = (response.text || '').trim();
-      if (text) {
-        aiCache.set(cacheKey, { text, expiresAt: Date.now() + 3600_000 });
-      }
-      res.json({ ok: true, text, answer: text, cached: false });
-    } catch {
-      res.status(502).json({ ok: false, error: 'Không thể kết nối dịch vụ AI lúc này.' });
-    }
+    res.json({
+      ok: true,
+      text: orch.data.text,
+      answer: orch.data.text,
+      zpdZone: orch.data.zpdZone,
+      cached: false,
+      engine: orch.meta.engine,
+      latencyMs: orch.meta.latencyMs,
+      deterministicVerified: orch.meta.deterministicVerified,
+      modelUsed: orch.meta.modelUsed || 'deterministic-zpd-worksheet-v1',
+      fallbackNotice: orch.meta.fallbackNotice,
+    });
   });
 
   // 7. Cloudflare Realtime SFU + Stream Live Simulcast + Auto-VOD Settings & Outputs

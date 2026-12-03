@@ -12,6 +12,8 @@ import {
   X,
   Compass,
   ClipboardCheck,
+  Cpu,
+  Sparkles,
 } from 'lucide-react';
 import type { DiagnosticPlan, Lang, TutorMessage, TutorMode } from '../types/app';
 import { MathVisualSimulator } from './MathVisualSimulator';
@@ -137,6 +139,11 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
   ]);
   const [isSending, setIsSending] = useState(false);
   const [tutorError, setTutorError] = useState<string | null>(null);
+  const [lastEngineMeta, setLastEngineMeta] = useState<{
+    engine: 'deterministic_core' | 'ai_enhanced';
+    latencyMs?: number;
+    fallbackNotice?: string;
+  } | null>(null);
 
   // Right Control Deck: AI Automated Study Roadmap state
   const [diagGrade, setDiagGrade] = useState<string>(lang === 'vi' ? 'Lớp 8' : 'Grade 8');
@@ -251,14 +258,28 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
         }),
       });
 
-      const data = (await res.json()) as { reply?: string; error?: string };
+      const data = (await res.json()) as {
+        reply?: string;
+        error?: string;
+        engine?: 'deterministic_core' | 'ai_enhanced';
+        latencyMs?: number;
+        fallbackNotice?: string;
+      };
       if (!res.ok || !data.reply) {
         throw new Error(
           data.error ||
             (lang === 'vi'
-              ? 'Không thể nhận phản hồi từ Gia sư AI.'
-              : 'Could not receive a response from the AI Tutor.')
+              ? 'Không thể nhận phản hồi từ Gia sư Toán.'
+              : 'Could not receive a response from the Math Tutor.')
         );
+      }
+
+      if (data.engine) {
+        setLastEngineMeta({
+          engine: data.engine,
+          latencyMs: data.latencyMs,
+          fallbackNotice: data.fallbackNotice,
+        });
       }
 
       setMessages((prev) => [
@@ -607,6 +628,31 @@ export function MathTutorWorkspace({ lang, onApplyRecommendedPackage }: MathTuto
                     </div>
                   )}
                 </div>
+
+                {/* Engine Provenance Bar */}
+                {lastEngineMeta && (
+                  <div className="px-4 sm:px-5 py-1.5 border-t border-white/10 bg-[#0B1A2D] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      {lastEngineMeta.engine === 'ai_enhanced' ? (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                          <span>{lang === 'vi' ? 'Nguồn: AI tăng cường (Backend bật)' : 'Engine: Optional AI Enhanced'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Cpu className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                          <span>{lang === 'vi' ? 'Nguồn: Động cơ Toán thuần 100%' : 'Engine: 100% Deterministic Core'}</span>
+                        </>
+                      )}
+                    </span>
+                    <span className="tabular-nums text-slate-400">
+                      {typeof lastEngineMeta.latencyMs === 'number'
+                        ? `${lastEngineMeta.latencyMs.toFixed(2)} ms`
+                        : ''}
+                      {lastEngineMeta.fallbackNotice ? ` · ${lastEngineMeta.fallbackNotice}` : ''}
+                    </span>
+                  </div>
+                )}
 
                 {/* Quick Problem Starters */}
                 <div className="px-4 sm:px-5 py-2.5 border-t border-white/10 bg-[#0D1E34]">

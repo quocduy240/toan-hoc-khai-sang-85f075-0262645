@@ -63,6 +63,13 @@ import {
   type AuthenticatedRequest,
 } from './server/securityGuard.ts';
 import { registerFullstackRoutes } from './server/fullstackRoutes.ts';
+import { loadLocalAiGovernancePolicy } from './server/aiPolicyStore.ts';
+import type { SpatialAngleVisual, SpatialSolidKind } from './src/core/domain/spatialGeometryParser.ts';
+import {
+  orchestrateHandbookExplain,
+  orchestrateSpatialGeometryParse,
+  orchestrateTutor,
+} from './src/core/services/classroomIntelligenceOrchestrator.ts';
 import { INITIAL_ZPD_BOARDS, INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
@@ -1049,24 +1056,15 @@ app.get('/api/leads/summary', (_req: Request, res: Response) => {
   res.json(getAnonymizedLeadSummary());
 });
 
-// 4. 24/7 Socratic AI Math Tutor (Server-side Gemini 4 Hydrogen)
+// 4. 24/7 Deterministic-First Socratic Math Tutor (Optional AI gated by Backend Policy)
 app.post('/api/tutor', async (req: Request, res: Response) => {
-  const ai = getAiClient();
-  if (!ai) {
-    res.status(503).json({
-      error:
-        'Dịch vụ Gia sư AI cần khóa GEMINI_API_KEY trong phần Settings > Secrets để hoạt động trực tiếp.',
-    });
-    return;
-  }
-
   const body = req.body as Record<string, unknown>;
   const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
   const mode = body?.mode === 'verify' || body?.mode === 'concept' ? body.mode : 'socratic';
   const grade = cleanText(body?.grade, 30) || 'Lớp 8';
   const lang = body?.lang === 'en' ? 'en' : 'vi';
   const hintStepRaw = Number(body?.hintStep);
-  const hintStep = hintStepRaw === 2 || hintStepRaw === 3 ? hintStepRaw : 1;
+  const hintStep: 1 | 2 | 3 = hintStepRaw === 2 || hintStepRaw === 3 ? hintStepRaw : 1;
 
   // Optional multimodal photo of math problem (strict MIME & size validation)
   const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -1086,122 +1084,140 @@ app.post('/api/tutor', async (req: Request, res: Response) => {
     validatedImage = { mimeType, data: base64Data };
   }
 
-  if (rawMessages.length === 0 || rawMessages.length > 20) {
-    res.status(400).json({ error: 'Vui lòng nhập đề bài hoặc câu hỏi Toán học hợp lệ.' });
-    return;
-  }
+  const singlePrompt = cleanText(
+    body?.prompt ?? body?.question ?? body?.problem ?? body?.message,
+    2400
+  );
 
-  const sanitizedHistory = rawMessages
-    .map((m) => {
-      const item = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
-      const role = item.role === 'model' ? 'model' : 'user';
-      const text = cleanText(item.text, 1800);
-      return { role, text };
-    })
-    .filter((m) => m.text.length > 0);
+  const sanitizedHistory: Array<{ role: 'user' | 'model'; text: string }> =
+    rawMessages.length > 0
+      ? rawMessages
+          .slice(0, 20)
+          .map((m) => {
+            const item = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+            const role: 'user' | 'model' = item.role === 'model' ? 'model' : 'user';
+            const text = cleanText(item.text, 1800);
+            return { role, text };
+          })
+          .filter((m) => m.text.length > 0)
+      : singlePrompt
+        ? [{ role: 'user', text: singlePrompt }]
+        : [];
 
   if (sanitizedHistory.length === 0 && !validatedImage) {
     res.status(400).json({ error: 'Nội dung câu hỏi hoặc ảnh đề bài không được để trống.' });
     return;
   }
 
-  const hintStepDirectiveVi =
-    hintStep === 1
-      ? 'NẤC GỢI Ý 1/3 (Phân tích giả thiết & mục tiêu): Chỉ đọc lại chính xác dữ kiện cốt lõi (từ chữ hoặc ảnh đề bài), chỉ ra điều kiện ràng buộc quan trọng và đặt 1 câu hỏi mở để học sinh tự khởi đầu. TUYỆT ĐỐI chưa giải tiếp hay tiết lộ kết quả.'
-      : hintStep === 2
-      ? 'NẤC GỢI Ý 2/3 (Chiến lược & Đường phụ): Nêu rõ phương pháp/định lý hoặc đường phụ then chốt cần dùng và biến đổi mở đầu 1 bước trung gian, sau đó mời học sinh tự hoàn tất phép tính/chứng minh cuối.'
-      : 'NẤC GỢI Ý 3/3 (Kiểm chứng & Chốt lời giải chuẩn): Trình bày mạch lạc từng bước chứng minh/biến đổi hoàn chỉnh, kiểm tra lại điều kiện nghiệm và rút ra 1 bài học tư duy tổng quát để lần sau gặp dạng tương tự học sinh tự làm được.';
+  const policy = loadLocalAiGovernancePolicy();
+  const ai = getAiClient();
 
-  const hintStepDirectiveEn =
-    hintStep === 1
-      ? 'SCAFFOLDING STEP 1/3 (Extract Givens & Goal): Identify key facts from text/image, point out critical domain constraints, and ask 1 probing opening question. Do NOT reveal the solution.'
-      : hintStep === 2
-      ? 'SCAFFOLDING STEP 2/3 (Strategy & Auxiliary Step): Explain the core theorem or auxiliary construction and show one intermediate setup step, prompting the student to finish.'
-      : 'SCAFFOLDING STEP 3/3 (Verify & Final Proof): Present a clean step-by-step verification, check edge conditions, and summarize one transferable problem-solving insight.';
+  const orch = await orchestrateTutor(
+    {
+      messages: sanitizedHistory,
+      mode,
+      grade,
+      lang,
+      hintStep,
+      hasImage: Boolean(validatedImage),
+    },
+    { policy, serverAiKeyConfigured: Boolean(ai) },
+    async (baseline) => {
+      if (!ai) throw new Error('Chưa cấu hình GEMINI_API_KEY trên máy chủ.');
+      const hintStepDirectiveVi =
+        hintStep === 1
+          ? 'NẤC GỢI Ý 1/3 (Phân tích giả thiết & mục tiêu): Chỉ đọc lại chính xác dữ kiện cốt lõi (từ chữ hoặc ảnh đề bài), chỉ ra điều kiện ràng buộc quan trọng và đặt 1 câu hỏi mở để học sinh tự khởi đầu. TUYỆT ĐỐI chưa giải tiếp hay tiết lộ kết quả.'
+          : hintStep === 2
+            ? 'NẤC GỢI Ý 2/3 (Chiến lược & Đường phụ): Nêu rõ phương pháp/định lý hoặc đường phụ then chốt cần dùng và biến đổi mở đầu 1 bước trung gian, sau đó mời học sinh tự hoàn tất phép tính/chứng minh cuối.'
+            : 'NẤC GỢI Ý 3/3 (Kiểm chứng & Chốt lời giải chuẩn): Trình bày mạch lạc từng bước chứng minh/biến đổi hoàn chỉnh, kiểm tra lại điều kiện nghiệm và rút ra 1 bài học tư duy tổng quát để lần sau gặp dạng tương tự học sinh tự làm được.';
 
-  const modeDirective =
-    mode === 'socratic'
-      ? lang === 'vi'
-        ? `Chế độ GỢI MỞ SOCRATIC — ${hintStepDirectiveVi}`
-        : `SOCRATIC MODE — ${hintStepDirectiveEn}`
-      : mode === 'verify'
-      ? lang === 'vi'
-        ? 'Chế độ PHÂN TÍCH LỖI SAI: Kiểm tra kỹ từng dòng biến đổi học sinh đưa ra (kể cả trong ảnh bài làm nếu có), khen ngợi phần làm đúng, chỉ rõ dòng bắt đầu sai cùng nguyên nhân bản chất, rồi hướng dẫn cách tự sửa.'
-        : 'ERROR ANALYSIS MODE: Inspect each line of student work (including uploaded photo if attached), validate correct steps, pinpoint the exact logical flaw, and guide self-correction.'
-      : lang === 'vi'
-      ? 'Chế độ KHAI SÁNG BẢN CHẤT: Giải thích trực quan ý nghĩa sâu xa của định lý/công thức, đưa 1 ví dụ ngắn gần gũi đời thực và 1 bài tập nhỏ để tự kiểm tra.'
-      : 'CONCEPT CLARITY MODE: Explain the intuitive meaning behind the theorem or formula, give one concrete example, and end with one quick self-check exercise.';
+      const hintStepDirectiveEn =
+        hintStep === 1
+          ? 'SCAFFOLDING STEP 1/3 (Extract Givens & Goal): Identify key facts from text/image, point out critical domain constraints, and ask 1 probing opening question. Do NOT reveal the solution.'
+          : hintStep === 2
+            ? 'SCAFFOLDING STEP 2/3 (Strategy & Auxiliary Step): Explain the core theorem or auxiliary construction and show one intermediate setup step, prompting the student to finish.'
+            : 'SCAFFOLDING STEP 3/3 (Verify & Final Proof): Present a clean step-by-step verification, check edge conditions, and summarize one transferable problem-solving insight.';
 
-  const systemInstruction =
-    lang === 'vi'
-      ? `Bạn là Gia sư Toán học 24/7 của trung tâm "Toán Học Khai Sáng" (TKS · ${OFFICIAL_DOMAIN}), đồng hành cùng học sinh ${grade}.
+      const modeDirective =
+        mode === 'socratic'
+          ? lang === 'vi'
+            ? `Chế độ GỢI MỞ SOCRATIC — ${hintStepDirectiveVi}`
+            : `SOCRATIC MODE — ${hintStepDirectiveEn}`
+          : mode === 'verify'
+            ? lang === 'vi'
+              ? 'Chế độ PHÂN TÍCH LỖI SAI: Kiểm tra kỹ từng dòng biến đổi học sinh đưa ra (kể cả trong ảnh bài làm nếu có), khen ngợi phần làm đúng, chỉ rõ dòng bắt đầu sai cùng nguyên nhân bản chất, rồi hướng dẫn cách tự sửa.'
+              : 'ERROR ANALYSIS MODE: Inspect each line of student work (including uploaded photo if attached), validate correct steps, pinpoint the exact logical flaw, and guide self-correction.'
+            : lang === 'vi'
+              ? 'Chế độ KHAI SÁNG BẢN CHẤT: Giải thích trực quan ý nghĩa sâu xa của định lý/công thức, đưa 1 ví dụ ngắn gần gũi đời thực và 1 bài tập nhỏ để tự kiểm tra.'
+              : 'CONCEPT CLARITY MODE: Explain the intuitive meaning behind the theorem or formula, give one concrete example, and end with one quick self-check exercise.';
+
+      const systemInstruction =
+        lang === 'vi'
+          ? `Bạn là Gia sư Toán học 24/7 của trung tâm "Toán Học Khai Sáng" (TKS · ${OFFICIAL_DOMAIN}), đồng hành cùng học sinh ${grade}.
 Slogan: "${OFFICIAL_SLOGAN}". Triết lý dạy học TKS: "${OFFICIAL_PHILOSOPHY}".
 ${modeDirective}
-Quy tắc sư phạm & ZPD (Lev Vygotsky):
-- Nếu tin nhắn có chứa khối [TKS_ZPD_CLASSROOM_JSON_STATE], hãy đọc kỹ trạng thái các bảng lớp học (Lớp 5–11), học sinh đang bế tắc (stuck), tham số đồ thị tương tác và nhóm Cầu nối Tri thức Xuyên cấp để trả lời trúng đích theo đúng lý thuyết Vùng Phát Triển Gần (giàn giáo 3 nấc, liên kết kiến thức giữa các lớp).
-- Nếu học sinh đính kèm ảnh đề bài hoặc ảnh bài làm, hãy đọc chính xác đề trong ảnh trước khi hướng dẫn.
-- Ngôn ngữ tiếng Việt chuẩn mực, ấm áp, khuyến khích tư duy độc lập.
-- Viết công thức rõ ràng bằng ký hiệu toán học dễ đọc (ví dụ: x², √x, Δ = b² - 4ac, ∠ABC, =>), KHÔNG dùng cú pháp LaTeX có dấu $$ rối mắt.
-- Ngắn gọn, chia mục 1, 2, 3 rành mạch (tối đa khoảng 200–260 từ mỗi lượt để đọc tốt trên điện thoại).`
-      : `You are the 24/7 Mathematics Tutor for "Toán Học Khai Sáng" (TKS · ${OFFICIAL_DOMAIN}) supporting a ${grade} student.
-Slogan: "${OFFICIAL_SLOGAN}" (Sharing Knowledge, Sending Love). Teaching Philosophy: "${OFFICIAL_PHILOSOPHY}" (Enlightening the child — the joy of the teacher).
+Ngắn gọn, chia mục 1, 2, 3 rành mạch, viết ký hiệu toán học dễ đọc.`
+          : `You are the 24/7 Mathematics Tutor for "Toán Học Khai Sáng" (TKS · ${OFFICIAL_DOMAIN}) supporting a ${grade} student.
 ${modeDirective}
-Formatting & ZPD rules:
-- If [TKS_ZPD_CLASSROOM_JSON_STATE] is attached, inspect the live multi-grade boards, stuck students, graph parameters, and cross-grade bridge state to provide Vygotsky ZPD scaffolding.
-- If an image of a math problem is attached, read it carefully before guiding.
-- Warm, concise, structured numbered steps (180–240 words max).
-- Use clean Unicode math notation (x², √x, Δ = b² - 4ac, ∠ABC, =>) instead of raw LaTeX dollar signs.`;
+Warm, concise, structured numbered steps.`;
 
-  try {
-    const contents = sanitizedHistory.map((m, idx) => {
-      const isLastUser = idx === sanitizedHistory.length - 1 && m.role === 'user';
-      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-      if (isLastUser && validatedImage) {
-        parts.push({ inlineData: validatedImage });
-      }
-      parts.push({ text: m.text });
-      return {
-        role: m.role,
-        parts,
-      };
-    });
-
-    if (validatedImage && (contents.length === 0 || contents[contents.length - 1].role !== 'user')) {
-      contents.push({
-        role: 'user',
-        parts: [
-          { inlineData: validatedImage },
-          { text: lang === 'vi' ? 'Hãy đọc đề bài trong ảnh này và hướng dẫn em theo nấc gợi ý hiện tại.' : 'Read the math problem in this image and guide me at the current hint step.' },
-        ],
+      const contents = sanitizedHistory.map((m, idx) => {
+        const isLastUser = idx === sanitizedHistory.length - 1 && m.role === 'user';
+        const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+        if (isLastUser && validatedImage) {
+          parts.push({ inlineData: validatedImage });
+        }
+        parts.push({ text: m.text });
+        return { role: m.role, parts };
       });
+
+      if (validatedImage && (contents.length === 0 || contents[contents.length - 1].role !== 'user')) {
+        contents.push({
+          role: 'user',
+          parts: [
+            { inlineData: validatedImage },
+            { text: lang === 'vi' ? 'Hãy đọc đề bài trong ảnh này và hướng dẫn em theo nấc gợi ý hiện tại.' : 'Read the math problem in this image and guide me at the current hint step.' },
+          ],
+        });
+      }
+
+      const response = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents,
+          config: {
+            systemInstruction: `${systemInstruction}\n\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+            maxOutputTokens: 1200,
+          },
+        })
+      );
+
+      const reply = sanitizeLlmOutputText(response.text?.trim() || '');
+      if (!reply) throw new Error('Gia sư AI không trả về nội dung.');
+      return { data: { ...baseline, reply }, modelUsed: 'gemini-4-hydrogen' };
     }
+  );
 
-    const response = await callGeminiWithRetry(() =>
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction: `${systemInstruction}\n\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
-          maxOutputTokens: 1200,
-        },
-      })
-    );
-
-    const reply = sanitizeLlmOutputText(response.text?.trim() || '');
-    if (!reply) {
-      res.status(502).json({ error: 'Gia sư AI chưa thể tạo phản hồi. Vui lòng thử lại.' });
-      return;
-    }
-
-    res.json({ reply, mode, grade, hintStep });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Lỗi kết nối dịch vụ AI.';
-    console.error('Gemini tutor error:', message);
-    res.status(502).json({
-      error:
-        'Không thể kết nối tới Gia sư AI lúc này. Vui lòng kiểm tra GEMINI_API_KEY trong Settings > Secrets hoặc thử lại sau giây lát.',
-    });
+  if (!orch.ok) {
+    res.status(503).json({ error: orch.error || 'Dịch vụ Gia sư AI tạm gián đoạn.' });
+    return;
   }
+
+  res.json({
+    ok: true,
+    reply: orch.data.reply,
+    text: orch.data.reply,
+    answer: orch.data.reply,
+    mode,
+    grade,
+    hintStep,
+    topicLabel: orch.data.topicLabel,
+    engine: orch.meta.engine,
+    latencyMs: orch.meta.latencyMs,
+    deterministicVerified: orch.meta.deterministicVerified,
+    modelUsed: orch.meta.modelUsed || 'deterministic-math-tutor-v1',
+    fallbackNotice: orch.meta.fallbackNotice,
+  });
 });
 
 // 5. AI Web Automation: Personalized 4-Week Study Roadmap Generator
@@ -5547,12 +5563,13 @@ Kiến trúc hiện tại của Toán Học Khai Sáng (toankhaisang.app):
 app.post('/api/handbook/explain-term', async (req: Request, res: Response) => {
   const body = (req.body || {}) as {
     phrase?: string;
+    term?: string;
     chapterTitle?: string;
     surface?: string;
     userRole?: string;
     extraQuestion?: string;
   };
-  const phrase = cleanText(body.phrase, 240);
+  const phrase = cleanText(body.phrase || body.term, 240);
   const chapterTitle = cleanText(body.chapterTitle, 180) || 'Cẩm nang Toán Học Khai Sáng';
   const surface = body.surface === 'backend' ? 'backend' : 'frontend';
   const userRole = cleanText(body.userRole, 40) || 'Người dùng';
@@ -5563,99 +5580,91 @@ app.post('/api/handbook/explain-term', async (req: Request, res: Response) => {
     return;
   }
 
+  const policy = loadLocalAiGovernancePolicy();
   const ai = getAiClient();
-  if (!ai) {
-    res.status(503).json({
-      error:
-        'Chưa cấu hình GEMINI_API_KEY trên máy chủ. Vui lòng kiểm tra khóa trong Settings > Secrets.',
-    });
+
+  const orch = await orchestrateHandbookExplain(
+    { phrase, chapterTitle, surface, userRole, extraQuestion },
+    { policy, serverAiKeyConfigured: Boolean(ai) },
+    async (baseline) => {
+      if (!ai) throw new Error('Chưa cấu hình GEMINI_API_KEY trên máy chủ.');
+      const prompt = [
+        `Ngữ cảnh đang đọc: [${surface === 'backend' ? 'Cẩm nang Backend phân cấp' : 'Cẩm nang Frontend trực quan'}]`,
+        wrapUntrustedForLlm('chapterTitle', chapterTitle, 180),
+        wrapUntrustedForLlm('userRole', userRole, 40),
+        wrapUntrustedForLlm('phrase', phrase, 240),
+        extraQuestion ? wrapUntrustedForLlm('extraQuestion', extraQuestion, 400) : '',
+        `Hãy giải thích cụm từ này theo tư duy Vùng Phát Triển Gần (ZPD) gồm đúng 3 nấc bằng tiếng Việt tự nhiên, ấm áp, trực quan và liên hệ đa chiều với các phân hệ thực tế của Toán Học Khai Sáng.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction: `Bạn là cố vấn sư phạm & chuyên gia vận hành hệ thống của Toán Học Khai Sáng (toankhaisang.app). Luôn trả lời bằng tiếng Việt trong sáng, chính xác sư phạm, ngắn gọn vừa đủ (mỗi nấc 2-4 câu sắc nét), gắn chặt ngữ cảnh nền tảng Toán Học Khai Sáng.\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+          maxOutputTokens: 1000,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              level1Simple: { type: Type.STRING },
+              level2ZpdDeep: { type: Type.STRING },
+              level3MasteryTips: { type: Type.STRING },
+              practicalExample: { type: Type.STRING },
+              relatedConcepts: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: ['level1Simple', 'level2ZpdDeep', 'level3MasteryTips', 'practicalExample', 'relatedConcepts'],
+          },
+        },
+      });
+
+      const parsed = sanitizeDeepLlmStrings(
+        JSON.parse((response.text ?? '{}').trim()) as {
+          level1Simple?: string;
+          level2ZpdDeep?: string;
+          level3MasteryTips?: string;
+          practicalExample?: string;
+          relatedConcepts?: string[];
+        }
+      );
+
+      return {
+        data: {
+          phrase,
+          chapterTitle,
+          level1Simple: parsed.level1Simple || baseline.level1Simple,
+          level2ZpdDeep: parsed.level2ZpdDeep || baseline.level2ZpdDeep,
+          level3MasteryTips: parsed.level3MasteryTips || baseline.level3MasteryTips,
+          practicalExample: parsed.practicalExample || baseline.practicalExample,
+          relatedConcepts:
+            Array.isArray(parsed.relatedConcepts) && parsed.relatedConcepts.length > 0
+              ? parsed.relatedConcepts.slice(0, 5)
+              : baseline.relatedConcepts,
+          modelUsed: 'gemini-4-hydrogen',
+        },
+        modelUsed: 'gemini-4-hydrogen',
+      };
+    }
+  );
+
+  if (!orch.ok) {
+    res.status(503).json({ error: orch.error || 'Không thể giải thích thuật ngữ lúc này.' });
     return;
   }
 
-  try {
-    const prompt = [
-      `Ngữ cảnh đang đọc: [${surface === 'backend' ? 'Cẩm nang Backend phân cấp' : 'Cẩm nang Frontend trực quan'}]`,
-      wrapUntrustedForLlm('chapterTitle', chapterTitle, 180),
-      wrapUntrustedForLlm('userRole', userRole, 40),
-      wrapUntrustedForLlm('phrase', phrase, 240),
-      extraQuestion ? wrapUntrustedForLlm('extraQuestion', extraQuestion, 400) : '',
-      `Hãy giải thích cụm từ này theo tư duy Vùng Phát Triển Gần (ZPD) gồm đúng 3 nấc bằng tiếng Việt tự nhiên, ấm áp, trực quan và liên hệ đa chiều với các phân hệ thực tế của Toán Học Khai Sáng.`,
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        systemInstruction: `Bạn là cố vấn sư phạm & chuyên gia vận hành hệ thống của Toán Học Khai Sáng (toankhaisang.app). Luôn trả lời bằng tiếng Việt trong sáng, chính xác sư phạm, ngắn gọn vừa đủ (mỗi nấc 2-4 câu sắc nét), gắn chặt ngữ cảnh nền tảng Toán Học Khai Sáng.\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
-        maxOutputTokens: 1000,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            level1Simple: {
-              type: Type.STRING,
-              description: 'Nấc 1 (Vùng Độc Lập): giải thích siêu dễ hiểu trong 15-30 giây.',
-            },
-            level2ZpdDeep: {
-              type: Type.STRING,
-              description: 'Nấc 2 (Vùng Phát Triển Gần ZPD): bản chất vì sao thiết kế như vậy và liên hệ đa chiều với các tính năng khác.',
-            },
-            level3MasteryTips: {
-              type: Type.STRING,
-              description: 'Nấc 3 (Vùng Làm Chủ): mẹo chuyên gia hoặc tình huống xử lý nâng cao.',
-            },
-            practicalExample: {
-              type: Type.STRING,
-              description: 'Một ví dụ tình huống thực tế cụ thể trong lớp học hoặc vận hành trung tâm.',
-            },
-            relatedConcepts: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: '3 đến 4 khái niệm hoặc tính năng liên quan mật thiết.',
-            },
-          },
-          required: [
-            'level1Simple',
-            'level2ZpdDeep',
-            'level3MasteryTips',
-            'practicalExample',
-            'relatedConcepts',
-          ],
-        },
-      },
-    });
-
-    const parsed = sanitizeDeepLlmStrings(
-      JSON.parse((response.text ?? '{}').trim()) as {
-        level1Simple?: string;
-        level2ZpdDeep?: string;
-        level3MasteryTips?: string;
-        practicalExample?: string;
-        relatedConcepts?: string[];
-      }
-    );
-
-    res.json({
-      phrase,
-      chapterTitle,
-      level1Simple: parsed.level1Simple || '',
-      level2ZpdDeep: parsed.level2ZpdDeep || '',
-      level3MasteryTips: parsed.level3MasteryTips || '',
-      practicalExample: parsed.practicalExample || '',
-      relatedConcepts: Array.isArray(parsed.relatedConcepts)
-        ? parsed.relatedConcepts.slice(0, 5)
-        : [],
-      modelUsed: 'gemini-4-hydrogen',
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Lỗi kết nối AI giải thích cụm từ.';
-    res.status(502).json({ error: `Không thể gọi Gemini giải thích lúc này: ${msg}` });
-  }
+  res.json({
+    ok: true,
+    ...orch.data,
+    engine: orch.meta.engine,
+    latencyMs: orch.meta.latencyMs,
+    deterministicVerified: orch.meta.deterministicVerified,
+    fallbackNotice: orch.meta.fallbackNotice,
+  });
 });
 
-const ALLOWED_SPATIAL_SOLID_KINDS = new Set([
+const ALLOWED_SPATIAL_SOLID_KINDS = new Set<SpatialSolidKind>([
   'pyramid_square',
   'pyramid_perp',
   'tetrahedron',
@@ -5667,154 +5676,126 @@ const ALLOWED_SPATIAL_SOLID_KINDS = new Set([
 ]);
 
 app.post('/api/spatial-geometry/parse-problem', async (req: Request, res: Response) => {
-  const body = (req.body || {}) as { problemText?: string };
-  const problemText = cleanText(body.problemText, 1200);
+  const body = (req.body || {}) as { problemText?: string; problem?: string };
+  const problemText = cleanText(body.problemText || body.problem, 1200);
   if (problemText.length < 6) {
     res.status(400).json({ error: 'Vui lòng nhập nội dung đề bài hình học không gian (tối thiểu 6 ký tự).' });
     return;
   }
 
-  const buildHeuristicFallback = () => {
-    const lower = problemText.toLowerCase();
-    let solidKind = 'pyramid_perp';
-    if (/lăng trụ|prism|abc\.a'b'c'/.test(lower)) solidKind = 'prism_tri';
-    else if (/lập phương|hình hộp|abcd\.a'b'c'd'/.test(lower)) solidKind = 'cube';
-    else if (/hình nón|nón tròn xoay/.test(lower)) solidKind = 'cone';
-    else if (/hình trụ|trụ tròn xoay/.test(lower)) solidKind = 'cylinder';
-    else if (/mặt cầu|hình cầu/.test(lower)) solidKind = 'sphere';
-    else if (/sa\s*(⊥|vuông góc|vuong goc)/.test(lower)) solidKind = 'pyramid_perp';
-    else if (/chóp tứ giác đều|chóp đều/.test(lower)) solidKind = 'pyramid_square';
-    else if (/tứ diện|s\.abc(?![d\w])/.test(lower)) solidKind = 'tetrahedron';
-    else if (/s\.abcd/.test(lower)) solidKind = 'pyramid_perp';
-
-    const sectionEnabled = /thiết diện|giao tuyến|mặt phẳng\s*\([mnpijk]/i.test(problemText);
-    const angleVisual = /nhị diện|góc giữa hai mặt phẳng|mặt bên/i.test(problemText)
-      ? 'dihedral'
-      : /góc giữa.*đáy|góc giữa.*mặt phẳng/i.test(problemText)
-        ? 'line_base'
-        : 'dihedral';
-
-    return {
-      title: 'Mô hình 3D phân tích từ đề bài',
-      summaryVi: 'Đã tự động dựng khối không gian tương ứng theo giả thiết chính của đề bài.',
-      solidKind,
-      baseSize: 3.6,
-      height: 3.8,
-      angleVisual,
-      sectionEnabled,
-      hintsZpd: [
-        'Tầng 1 (Quan sát): Xoay mô hình 3D để phân biệt nét liền/nét đứt và nhận diện chân đường cao.',
-        'Tầng 2 (Dựng yếu tố phụ): Từ chân đường cao, kẻ vuông góc tới giao tuyến hoặc nối tạo tam giác vuông đặc trưng.',
-        'Tầng 3 (Khai sáng): Bật mặt cắt thiết diện / góc và áp dụng hệ thức lượng tính toán chính xác.',
-      ],
-      keyFormulaLatex: 'V = \\frac{1}{3} S_{\\text{đáy}} \\cdot h',
-      source: 'analytical-parser',
-    };
-  };
-
+  const policy = loadLocalAiGovernancePolicy();
   const ai = getAiClient();
-  if (!ai) {
-    res.json(buildHeuristicFallback());
+
+  const orch = await orchestrateSpatialGeometryParse(
+    problemText,
+    { policy, serverAiKeyConfigured: Boolean(ai) },
+    async (baseline) => {
+      if (!ai) throw new Error('Chưa cấu hình GEMINI_API_KEY trên máy chủ.');
+      const prompt = [
+        wrapUntrustedForLlm('spatialGeometryProblem', problemText, 1200),
+        'Hãy phân tích đề bài hình học không gian trên thành cấu hình JSON để dựng trực quan trong mô phỏng 3D.',
+        'solidKind chỉ chọn 1 trong: pyramid_square, pyramid_perp, tetrahedron, prism_tri, cube, cone, cylinder, sphere.',
+        'angleVisual chỉ chọn 1 trong: none, line_base, dihedral.',
+        'baseSize và height là số thực trong đoạn [1.8, 5.2].',
+        'hintsZpd gồm đúng 3 gợi ý ngắn theo 3 tầng ZPD (Tầng 1: quan sát; Tầng 2: dựng hình phụ; Tầng 3: tính toán/chứng minh).',
+      ].join('\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction: `Bạn là giáo viên chuyên Toán Hình học Không gian THPT của Toán Học Khai Sáng. Chỉ trả về JSON hợp lệ, ngắn gọn, chính xác sư phạm.\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
+          maxOutputTokens: 750,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              summaryVi: { type: Type.STRING },
+              solidKind: { type: Type.STRING },
+              baseSize: { type: Type.NUMBER },
+              height: { type: Type.NUMBER },
+              angleVisual: { type: Type.STRING },
+              sectionEnabled: { type: Type.BOOLEAN },
+              hintsZpd: { type: Type.ARRAY, items: { type: Type.STRING } },
+              keyFormulaLatex: { type: Type.STRING },
+            },
+            required: [
+              'title',
+              'summaryVi',
+              'solidKind',
+              'baseSize',
+              'height',
+              'angleVisual',
+              'sectionEnabled',
+              'hintsZpd',
+              'keyFormulaLatex',
+            ],
+          },
+        },
+      });
+
+      const raw = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+      const solidKind =
+        typeof raw.solidKind === 'string' && ALLOWED_SPATIAL_SOLID_KINDS.has(raw.solidKind as SpatialSolidKind)
+          ? (raw.solidKind as SpatialSolidKind)
+          : baseline.solidKind;
+      const angleVisual: SpatialAngleVisual =
+        raw.angleVisual === 'none' || raw.angleVisual === 'line_base' || raw.angleVisual === 'dihedral'
+          ? raw.angleVisual
+          : baseline.angleVisual;
+      const rawHints = Array.isArray(raw.hintsZpd)
+        ? raw.hintsZpd
+            .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+            .slice(0, 3)
+            .map((h) => sanitizeLlmOutputText(h).slice(0, 260))
+        : [];
+
+      return {
+        data: {
+          ...baseline,
+          title: sanitizeLlmOutputText(typeof raw.title === 'string' ? raw.title : baseline.title).slice(0, 120),
+          summaryVi: sanitizeLlmOutputText(
+            typeof raw.summaryVi === 'string' ? raw.summaryVi : baseline.summaryVi
+          ).slice(0, 280),
+          solidKind,
+          baseSize:
+            typeof raw.baseSize === 'number' && Number.isFinite(raw.baseSize)
+              ? Math.max(1.8, Math.min(5.2, raw.baseSize))
+              : baseline.baseSize,
+          height:
+            typeof raw.height === 'number' && Number.isFinite(raw.height)
+              ? Math.max(1.8, Math.min(5.2, raw.height))
+              : baseline.height,
+          angleVisual,
+          sectionEnabled: typeof raw.sectionEnabled === 'boolean' ? raw.sectionEnabled : baseline.sectionEnabled,
+          hintsZpd: [
+            rawHints[0] || baseline.hintsZpd[0],
+            rawHints[1] || baseline.hintsZpd[1],
+            rawHints[2] || baseline.hintsZpd[2],
+          ],
+          keyFormulaLatex: sanitizeLlmOutputText(
+            typeof raw.keyFormulaLatex === 'string' ? raw.keyFormulaLatex : baseline.keyFormulaLatex
+          ).slice(0, 180),
+        },
+        modelUsed: 'gemini-4-hydrogen',
+      };
+    }
+  );
+
+  if (!orch.ok) {
+    res.status(503).json({ error: orch.error || 'Không thể phân tích đề bài hình học 3D lúc này.' });
     return;
   }
 
-  try {
-    const prompt = [
-      wrapUntrustedForLlm('spatialGeometryProblem', problemText, 1200),
-      'Hãy phân tích đề bài hình học không gian trên thành cấu hình JSON để dựng trực quan trong mô phỏng 3D.',
-      'solidKind chỉ chọn 1 trong: pyramid_square, pyramid_perp, tetrahedron, prism_tri, cube, cone, cylinder, sphere.',
-      'angleVisual chỉ chọn 1 trong: none, line_base, dihedral.',
-      'baseSize và height là số thực trong đoạn [1.8, 5.2].',
-      'hintsZpd gồm đúng 3 gợi ý ngắn theo 3 tầng ZPD (Tầng 1: quan sát; Tầng 2: dựng hình phụ; Tầng 3: tính toán/chứng minh).',
-    ].join('\n');
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        systemInstruction: `Bạn là giáo viên chuyên Toán Hình học Không gian THPT của Toán Học Khai Sáng. Chỉ trả về JSON hợp lệ, ngắn gọn, chính xác sư phạm.\n${AI_PROMPT_SECURITY_GUARDRAIL}`,
-        maxOutputTokens: 750,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            summaryVi: { type: Type.STRING },
-            solidKind: { type: Type.STRING },
-            baseSize: { type: Type.NUMBER },
-            height: { type: Type.NUMBER },
-            angleVisual: { type: Type.STRING },
-            sectionEnabled: { type: Type.BOOLEAN },
-            hintsZpd: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            keyFormulaLatex: { type: Type.STRING },
-          },
-          required: [
-            'title',
-            'summaryVi',
-            'solidKind',
-            'baseSize',
-            'height',
-            'angleVisual',
-            'sectionEnabled',
-            'hintsZpd',
-            'keyFormulaLatex',
-          ],
-        },
-      },
-    });
-
-    const raw = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
-    const fallback = buildHeuristicFallback();
-    const solidKind =
-      typeof raw.solidKind === 'string' && ALLOWED_SPATIAL_SOLID_KINDS.has(raw.solidKind)
-        ? raw.solidKind
-        : fallback.solidKind;
-    const angleVisual =
-      raw.angleVisual === 'none' || raw.angleVisual === 'line_base' || raw.angleVisual === 'dihedral'
-        ? raw.angleVisual
-        : fallback.angleVisual;
-    const baseSize =
-      typeof raw.baseSize === 'number' && Number.isFinite(raw.baseSize)
-        ? Math.max(1.8, Math.min(5.2, raw.baseSize))
-        : fallback.baseSize;
-    const height =
-      typeof raw.height === 'number' && Number.isFinite(raw.height)
-        ? Math.max(1.8, Math.min(5.2, raw.height))
-        : fallback.height;
-    const rawHints = Array.isArray(raw.hintsZpd)
-      ? raw.hintsZpd
-          .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
-          .slice(0, 3)
-          .map((h) => sanitizeLlmOutputText(h).slice(0, 260))
-      : [];
-    const hintsZpd: [string, string, string] = [
-      rawHints[0] || fallback.hintsZpd[0],
-      rawHints[1] || fallback.hintsZpd[1],
-      rawHints[2] || fallback.hintsZpd[2],
-    ];
-
-    res.json({
-      title: sanitizeLlmOutputText(typeof raw.title === 'string' ? raw.title : fallback.title).slice(0, 120),
-      summaryVi: sanitizeLlmOutputText(
-        typeof raw.summaryVi === 'string' ? raw.summaryVi : fallback.summaryVi
-      ).slice(0, 280),
-      solidKind,
-      baseSize,
-      height,
-      angleVisual,
-      sectionEnabled: typeof raw.sectionEnabled === 'boolean' ? raw.sectionEnabled : fallback.sectionEnabled,
-      hintsZpd,
-      keyFormulaLatex: sanitizeLlmOutputText(
-        typeof raw.keyFormulaLatex === 'string' ? raw.keyFormulaLatex : fallback.keyFormulaLatex
-      ).slice(0, 180),
-      source: 'gemini-4-hydrogen',
-    });
-  } catch {
-    res.json(buildHeuristicFallback());
-  }
+  res.json({
+    ...orch.data,
+    source: orch.meta.engine === 'ai_enhanced' ? 'gemini-4-hydrogen' : 'analytical-parser',
+    engine: orch.meta.engine,
+    latencyMs: orch.meta.latencyMs,
+    deterministicVerified: orch.meta.deterministicVerified,
+    fallbackNotice: orch.meta.fallbackNotice,
+  });
 });
 
 app.post('/api/calculator/diagnose-keylog', async (req: Request, res: Response) => {
@@ -11236,14 +11217,14 @@ app.post('/api/live-suite/watch/leads', (req: Request, res: Response) => {
 
 app.post('/api/live-suite/clips/generate', requireVerifiedStaff, async (req: Request, res: Response) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const clips = await generateAiShortClips({
+  const result = await generateAiShortClips({
     recordingId: cleanText(String(body.recordingId || `rec-${Date.now()}`), 64),
     recordingTitle: cleanText(String(body.recordingTitle || 'Buổi học Toán Khai Sáng ZPD'), 160),
     subjectTopic: cleanText(String(body.subjectTopic || 'Hàm số & Đồ thị ZPD'), 160),
     teacherName: cleanText(String(body.teacherName || 'ThS. Nguyễn Minh Khôi'), 80),
     timelineNotes: cleanText(String(body.timelineNotes || ''), 1200),
   });
-  res.json({ ok: true, clips });
+  res.json({ ok: true, ...result });
 });
 
 app.post('/api/live-suite/zalo-digest/generate', requireVerifiedStaff, async (req: Request, res: Response) => {

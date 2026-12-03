@@ -160,8 +160,14 @@ export function AiShortClipAndZaloDigestPanel({
       const json = await res.json();
       if (res.ok && Array.isArray(json.clips)) {
         setClips((prev) => [...json.clips, ...prev]);
+        const engineLabel =
+          json.engine === 'ai_enhanced'
+            ? 'AI tăng cường'
+            : 'Động cơ Code Thuần';
+        const msTag =
+          typeof json.latencyMs === 'number' ? ` (${json.latencyMs.toFixed(1)} ms)` : '';
         setNotice(
-          `AI đã cắt xong ${json.clips.length} đoạn Video ngắn 9:16 (TikTok / Shorts / Reels) kèm phụ đề công thức & đường dẫn lưu trữ Cloudflare R2!`
+          `${engineLabel}${msTag} đã cắt xong ${json.clips.length} đoạn Video ngắn 9:16 (TikTok / Shorts / Reels) kèm phụ đề công thức & đường dẫn lưu trữ Cloudflare R2!`
         );
       }
     } finally {
@@ -190,10 +196,16 @@ export function AiShortClipAndZaloDigestPanel({
       const json = await res.json();
       if (res.ok && json.digest) {
         setDigests((prev) => [json.digest, ...prev]);
+        const engineLabel =
+          json.engine === 'ai_enhanced'
+            ? 'AI tăng cường'
+            : 'Động cơ Code Thuần';
+        const msTag =
+          typeof json.latencyMs === 'number' ? ` (${json.latencyMs.toFixed(1)} ms)` : '';
         setNotice(
           sendImmediately
-            ? `Đã tạo & ghi nhận gửi Báo cáo Zalo 3 Tầng kèm link Video Cloudflare R2 (0đ băng thông) tới phụ huynh em ${studentName}.`
-            : `Đã xếp lịch tự động gửi Báo cáo Zalo 3 Tầng sau 10 phút kết thúc buổi học cho phụ huynh em ${studentName}.`
+            ? `[${engineLabel}${msTag}] Đã tạo & ghi nhận gửi Báo cáo Zalo 3 Tầng kèm link Video Cloudflare R2 (0đ băng thông) tới phụ huynh em ${studentName}.`
+            : `[${engineLabel}${msTag}] Đã xếp lịch tự động gửi Báo cáo Zalo 3 Tầng sau 10 phút kết thúc buổi học cho phụ huynh em ${studentName}.`
         );
       }
     } finally {

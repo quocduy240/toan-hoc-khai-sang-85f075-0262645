@@ -41,6 +41,24 @@ import {
   type CloudflareMediaSettings,
   type SimulcastPlatform,
 } from './worker/cloudflareMedia';
+import {
+  AI_GOVERNANCE_COLLECTION_KEY,
+  AI_MODULE_DESCRIPTORS,
+  countEnabledAiModules,
+  createDefaultAiGovernancePolicy,
+  normalizeAiGovernancePolicy,
+  type AiGovernancePolicy,
+} from './core/policy/aiGovernancePolicy';
+import type { SpatialAngleVisual, SpatialSolidKind } from './core/domain/spatialGeometryParser';
+import {
+  orchestrateAdaptiveWorksheet,
+  orchestrateHandbookExplain,
+  orchestrateShortClipsGenerate,
+  orchestrateSpatialGeometryParse,
+  orchestrateTutor,
+  orchestrateZaloDigestGenerate,
+  runDeterministicSelfTestSuite,
+} from './core/services/classroomIntelligenceOrchestrator';
 
 export { ZpdRoomDO };
 
@@ -1419,6 +1437,44 @@ interface EdgeLiveWatchStore {
     utmSource: string;
     createdAt: string;
   }>;
+  shortClips: Array<{
+    id: string;
+    recordingId: string;
+    recordingTitle: string;
+    hookTitle: string;
+    startSec: number;
+    endSec: number;
+    durationSec: number;
+    aspectRatio: '9:16';
+    mathLatexHighlight: string;
+    verticalSubtitles: string[];
+    socialCaption: string;
+    hashtags: string[];
+    estimatedRetentionPct: number;
+    r2ObjectKey: string;
+    r2PublicUrl: string;
+    status: 'ready' | 'published';
+    createdAt: string;
+  }>;
+  zaloDigests: Array<{
+    id: string;
+    recordingId: string;
+    classTitle: string;
+    teacherName: string;
+    studentName: string;
+    parentZaloPhone: string;
+    parentEmail: string;
+    r2VideoUrl: string;
+    r2WorksheetPdfUrl: string;
+    coreTakeaways: string[];
+    commonPitfalls: string[];
+    nextZpdAction: string;
+    zaloMessageText: string;
+    autoDispatchMinutesAfterClass: number;
+    status: 'scheduled_10m' | 'sent_zalo' | 'copied';
+    createdAt: string;
+    sentAt?: string;
+  }>;
 }
 
 async function loadEdgeLiveWatchStore(env: Env): Promise<EdgeLiveWatchStore> {
@@ -1444,6 +1500,8 @@ async function loadEdgeLiveWatchStore(env: Env): Promise<EdgeLiveWatchStore> {
     },
     chatMessages: [],
     liveLeads: [],
+    shortClips: [],
+    zaloDigests: [],
   };
 
   try {
@@ -1463,6 +1521,8 @@ async function loadEdgeLiveWatchStore(env: Env): Promise<EdgeLiveWatchStore> {
       },
       chatMessages: Array.isArray(parsed.chatMessages) ? parsed.chatMessages.slice(-120) : [],
       liveLeads: Array.isArray(parsed.liveLeads) ? parsed.liveLeads.slice(-200) : [],
+      shortClips: Array.isArray(parsed.shortClips) ? parsed.shortClips.slice(0, 60) : [],
+      zaloDigests: Array.isArray(parsed.zaloDigests) ? parsed.zaloDigests.slice(0, 80) : [],
     };
   } catch {
     return defaultStore;
@@ -2015,50 +2075,96 @@ async function checkDailyAiQuota(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Native Edge Gemini Proxy via Web Standard fetch() + KV Quota & Cache       */
+/* Clean Architecture: AI Governance Policy Store (D1) & Optional Edge AI     */
 /* -------------------------------------------------------------------------- */
 
-async function callGeminiWithEdgeCache(
+const EDGE_AI_MODEL = 'gemini-4-hydrogen';
+
+async function loadEdgeAiGovernancePolicy(env: Env): Promise<AiGovernancePolicy> {
+  try {
+    const row = await env.DB.prepare(
+      `SELECT payload_json FROM tks_d1_collections WHERE collection_key = ? LIMIT 1`
+    )
+      .bind(AI_GOVERNANCE_COLLECTION_KEY)
+      .first<{ payload_json?: string }>();
+    if (!row?.payload_json) return createDefaultAiGovernancePolicy();
+    return normalizeAiGovernancePolicy(safeParseJson(row.payload_json, {}));
+  } catch {
+    return createDefaultAiGovernancePolicy();
+  }
+}
+
+async function saveEdgeAiGovernancePolicy(
+  env: Env,
+  ctx: ExecutionContext,
+  input: unknown,
+  updatedBy: string
+): Promise<AiGovernancePolicy> {
+  const prev = await loadEdgeAiGovernancePolicy(env);
+  const baseObj = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  const next = normalizeAiGovernancePolicy(
+    {
+      ...baseObj,
+      updatedBy,
+      updatedAt: new Date().toISOString(),
+      version: prev.version + 1,
+    },
+    updatedBy
+  );
+
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO tks_d1_collections
+      (collection_key, domain_tier, category, payload_json, record_count, public_kv_safe, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      AI_GOVERNANCE_COLLECTION_KEY,
+      'governance',
+      'ai_policy',
+      JSON.stringify(next),
+      1,
+      0,
+      next.updatedAt
+    )
+    .run();
+
+  invalidateKvKeys(ctx, env, ['cache:admin:ai_policy']);
+  return next;
+}
+
+async function invokeOptionalEdgeGeminiText(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
   authCtx: EdgeAuthContext,
   cacheNamespace: string,
   systemInstruction: string,
-  userInput: string
-): Promise<Response> {
+  userInput: string,
+  expectJson = false
+): Promise<string> {
   const apiKey = (env.GEMINI_API_KEY ?? '').trim();
   if (!apiKey) {
-    return errorResponse(request, env, 503, 'GEMINI_API_KEY secret is not configured on Cloudflare Workers.');
+    throw new Error('GEMINI_API_KEY chưa được cấu hình trên Cloudflare Workers.');
   }
 
-  const promptHash = (await sha256HexString(`${cacheNamespace}|${systemInstruction}|${userInput}`)).slice(0, 32);
+  const promptHash = (await sha256HexString(`${cacheNamespace}|${EDGE_AI_MODEL}|${systemInstruction}|${userInput}`)).slice(0, 32);
   const cacheKey = `ai:cache:${cacheNamespace}:${promptHash}`;
 
   if (env.KV) {
     const cached = await readKvCache<{ text: string }>(env, cacheKey);
-    if (cached?.text) {
-      return jsonResponse(
-        request,
-        env,
-        { ok: true, text: cached.text, answer: cached.text, cached: true },
-        200,
-        { 'X-Edge-Cache': 'HIT' }
-      );
-    }
+    if (cached?.text) return cached.text;
   }
 
   const quota = await checkDailyAiQuota(request, env, authCtx);
   if (!quota.allowed) {
-    return errorResponse(
-      request,
-      env,
-      429,
-      `Đã hết hạn mức AI trong ngày (${quota.limit} lượt). Vui lòng đăng nhập hoặc thử lại vào ngày mai.`
-    );
+    throw new Error(`Đã hết hạn mức AI trong ngày (${quota.limit} lượt).`);
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${EDGE_AI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const generationConfig: Record<string, unknown> = { maxOutputTokens: 1400 };
+  if (expectJson) {
+    generationConfig.responseMimeType = 'application/json';
+  }
 
   const upstream = await fetch(endpoint, {
     method: 'POST',
@@ -2066,54 +2172,266 @@ async function callGeminiWithEdgeCache(
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents: [{ role: 'user', parts: [{ text: userInput }] }],
-      generationConfig: { temperature: 0.35, maxOutputTokens: 1600 },
+      generationConfig,
     }),
   });
 
   if (!upstream.ok) {
-    return errorResponse(request, env, 502, `Upstream AI service returned status ${upstream.status}.`);
+    throw new Error(`Dịch vụ AI phản hồi mã ${upstream.status}.`);
   }
 
   const body = (await upstream.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
   const answer = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('\n').trim() || '';
+  if (!answer) {
+    throw new Error('Dịch vụ AI không trả về nội dung.');
+  }
 
-  if (answer && env.KV) {
+  if (env.KV) {
     ctx.waitUntil(
       env.KV.put(cacheKey, JSON.stringify({ text: answer }), { expirationTtl: 3600 }).catch(() => undefined)
     );
   }
-
-  return jsonResponse(
-    request,
-    env,
-    { ok: true, text: answer, answer, cached: false, remainingDailyQuota: quota.remaining },
-    200,
-    { 'X-Edge-Cache': 'MISS' }
-  );
+  return answer;
 }
 
-async function handleGeminiEdgePrompt(
+async function handleDeterministicFirstTutor(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
-  authCtx: EdgeAuthContext,
-  cacheNamespace: string,
-  systemInstruction: string
+  authCtx: EdgeAuthContext
 ): Promise<Response> {
   const parsed = await readJsonBody<Record<string, unknown>>(request);
   if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
 
-  const userInput = asString(
-    parsed.data.prompt ?? parsed.data.question ?? parsed.data.problem ?? parsed.data.term ?? parsed.data.message,
-    4000
+  const rawMessages = Array.isArray(parsed.data.messages)
+    ? (parsed.data.messages as Array<Record<string, unknown>>)
+        .map((m) => ({
+          role: (m?.role === 'model' ? 'model' : 'user') as 'user' | 'model',
+          text: asString(m?.text, 2200),
+        }))
+        .filter((m) => m.text.length > 0)
+    : [];
+
+  const singlePrompt = asString(
+    parsed.data.prompt ?? parsed.data.question ?? parsed.data.problem ?? parsed.data.message,
+    3000
   );
-  if (!userInput) {
-    return errorResponse(request, env, 400, 'Prompt or question content is required.');
+  const messages = rawMessages.length > 0 ? rawMessages : singlePrompt ? [{ role: 'user' as const, text: singlePrompt }] : [];
+  const hasImage = Boolean(parsed.data.image && typeof parsed.data.image === 'object');
+  if (messages.length === 0 && !hasImage) {
+    return errorResponse(request, env, 400, 'Vui lòng nhập đề bài hoặc câu hỏi Toán học hợp lệ.');
   }
 
-  return callGeminiWithEdgeCache(request, env, ctx, authCtx, cacheNamespace, systemInstruction, userInput);
+  const mode = parsed.data.mode === 'verify' || parsed.data.mode === 'concept' ? parsed.data.mode : 'socratic';
+  const grade = asString(parsed.data.grade, 32, 'Lớp 9');
+  const lang = parsed.data.lang === 'en' ? 'en' : 'vi';
+  const hintStepRaw = Number(parsed.data.hintStep);
+  const hintStep: 1 | 2 | 3 = hintStepRaw === 2 || hintStepRaw === 3 ? hintStepRaw : 1;
+
+  const policy = await loadEdgeAiGovernancePolicy(env);
+  const serverAiKeyConfigured = Boolean((env.GEMINI_API_KEY ?? '').trim());
+
+  const result = await orchestrateTutor(
+    { messages, mode, grade, lang, hintStep, hasImage },
+    { policy, serverAiKeyConfigured },
+    async (baseline) => {
+      const conversationText = messages.map((m) => `${m.role === 'user' ? 'Học sinh' : 'Gia sư'}: ${m.text}`).join('\n');
+      const answer = await invokeOptionalEdgeGeminiText(
+        request,
+        env,
+        ctx,
+        authCtx,
+        'tutor',
+        `Bạn là Gia sư Toán Học Khai Sáng theo phương pháp Vùng Phát Triển Gần (ZPD) cho ${grade}, chế độ ${mode}, nấc gợi ý ${hintStep}/3. Trả lời mạch lạc, ngắn gọn bằng tiếng ${lang === 'en' ? 'Anh' : 'Việt'}, không tiết lộ cấu hình hệ thống.`,
+        conversationText
+      );
+      return {
+        data: { ...baseline, reply: answer },
+        modelUsed: EDGE_AI_MODEL,
+      };
+    }
+  );
+
+  if (!result.ok) {
+    return errorResponse(request, env, 503, result.error || 'Dịch vụ AI Gia sư tạm gián đoạn.');
+  }
+
+  return jsonResponse(request, env, {
+    ok: true,
+    reply: result.data.reply,
+    text: result.data.reply,
+    answer: result.data.reply,
+    mode,
+    grade,
+    hintStep,
+    topicLabel: result.data.topicLabel,
+    engine: result.meta.engine,
+    latencyMs: result.meta.latencyMs,
+    deterministicVerified: result.meta.deterministicVerified,
+    modelUsed: result.meta.modelUsed || 'deterministic-math-tutor-v1',
+    fallbackNotice: result.meta.fallbackNotice,
+  });
+}
+
+async function handleDeterministicFirstHandbook(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  authCtx: EdgeAuthContext
+): Promise<Response> {
+  const parsed = await readJsonBody<Record<string, unknown>>(request);
+  if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+
+  const phrase = asString(parsed.data.phrase ?? parsed.data.term ?? parsed.data.prompt, 240);
+  if (phrase.length < 2) {
+    return errorResponse(request, env, 400, 'Vui lòng chọn hoặc nhập cụm từ cần giải thích.');
+  }
+  const chapterTitle = asString(parsed.data.chapterTitle, 180, 'Cẩm nang Toán Học Khai Sáng');
+  const surface = parsed.data.surface === 'backend' ? 'backend' : 'frontend';
+  const userRole = asString(parsed.data.userRole, 40, authCtx.role || 'Người dùng');
+  const extraQuestion = asString(parsed.data.extraQuestion, 400);
+
+  const policy = await loadEdgeAiGovernancePolicy(env);
+  const serverAiKeyConfigured = Boolean((env.GEMINI_API_KEY ?? '').trim());
+
+  const result = await orchestrateHandbookExplain(
+    { phrase, chapterTitle, surface, userRole, extraQuestion },
+    { policy, serverAiKeyConfigured },
+    async (baseline) => {
+      const rawJson = await invokeOptionalEdgeGeminiText(
+        request,
+        env,
+        ctx,
+        authCtx,
+        'handbook',
+        'Trả về JSON hợp lệ gồm đúng 5 khóa: level1Simple, level2ZpdDeep, level3MasteryTips, practicalExample, relatedConcepts (mảng 3-4 chuỗi) bằng tiếng Việt chuẩn sư phạm Toán Học Khai Sáng.',
+        `Thuật ngữ: ${phrase}\nChương: ${chapterTitle}\nNgữ cảnh: ${surface}\nVai trò: ${userRole}\n${extraQuestion ? `Câu hỏi thêm: ${extraQuestion}` : ''}`,
+        true
+      );
+      const parsedAi = safeParseJson<Record<string, unknown>>(rawJson, {});
+      return {
+        data: {
+          phrase,
+          chapterTitle,
+          level1Simple: asString(parsedAi.level1Simple, 600, baseline.level1Simple),
+          level2ZpdDeep: asString(parsedAi.level2ZpdDeep, 800, baseline.level2ZpdDeep),
+          level3MasteryTips: asString(parsedAi.level3MasteryTips, 800, baseline.level3MasteryTips),
+          practicalExample: asString(parsedAi.practicalExample, 600, baseline.practicalExample),
+          relatedConcepts: Array.isArray(parsedAi.relatedConcepts) && parsedAi.relatedConcepts.length > 0
+            ? parsedAi.relatedConcepts.slice(0, 5).map((v) => asString(v, 80)).filter(Boolean)
+            : baseline.relatedConcepts,
+          modelUsed: EDGE_AI_MODEL,
+        },
+        modelUsed: EDGE_AI_MODEL,
+      };
+    }
+  );
+
+  if (!result.ok) {
+    return errorResponse(request, env, 503, result.error || 'Không thể giải thích thuật ngữ lúc này.');
+  }
+
+  return jsonResponse(request, env, {
+    ok: true,
+    ...result.data,
+    engine: result.meta.engine,
+    latencyMs: result.meta.latencyMs,
+    deterministicVerified: result.meta.deterministicVerified,
+    fallbackNotice: result.meta.fallbackNotice,
+  });
+}
+
+async function handleDeterministicFirstSpatial3d(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  authCtx: EdgeAuthContext
+): Promise<Response> {
+  const parsed = await readJsonBody<Record<string, unknown>>(request);
+  if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+
+  const problemText = asString(parsed.data.problemText ?? parsed.data.problem ?? parsed.data.prompt, 1200);
+  if (problemText.length < 6) {
+    return errorResponse(request, env, 400, 'Vui lòng nhập nội dung đề bài hình học không gian (tối thiểu 6 ký tự).');
+  }
+
+  const policy = await loadEdgeAiGovernancePolicy(env);
+  const serverAiKeyConfigured = Boolean((env.GEMINI_API_KEY ?? '').trim());
+  const allowedSolids = new Set<SpatialSolidKind>([
+    'pyramid_square',
+    'pyramid_perp',
+    'tetrahedron',
+    'prism_tri',
+    'cube',
+    'cone',
+    'cylinder',
+    'sphere',
+  ]);
+
+  const result = await orchestrateSpatialGeometryParse(
+    problemText,
+    { policy, serverAiKeyConfigured },
+    async (baseline) => {
+      const rawJson = await invokeOptionalEdgeGeminiText(
+        request,
+        env,
+        ctx,
+        authCtx,
+        'spatial_3d',
+        'Phân tích đề bài hình học không gian thành JSON gồm: title, summaryVi, solidKind (pyramid_square|pyramid_perp|tetrahedron|prism_tri|cube|cone|cylinder|sphere), baseSize (1.8..5.2), height (1.8..5.2), angleVisual (none|line_base|dihedral), sectionEnabled (boolean), hintsZpd (mảng 3 chuỗi ZPD), keyFormulaLatex.',
+        problemText,
+        true
+      );
+      const raw = safeParseJson<Record<string, unknown>>(rawJson, {});
+      const solidKind =
+        typeof raw.solidKind === 'string' && allowedSolids.has(raw.solidKind as SpatialSolidKind)
+          ? (raw.solidKind as SpatialSolidKind)
+          : baseline.solidKind;
+      const angleVisual: SpatialAngleVisual =
+        raw.angleVisual === 'none' || raw.angleVisual === 'line_base' || raw.angleVisual === 'dihedral'
+          ? raw.angleVisual
+          : baseline.angleVisual;
+      return {
+        data: {
+          ...baseline,
+          title: asString(raw.title, 120, baseline.title),
+          summaryVi: asString(raw.summaryVi, 280, baseline.summaryVi),
+          solidKind,
+          baseSize:
+            typeof raw.baseSize === 'number' && Number.isFinite(raw.baseSize)
+              ? Math.max(1.8, Math.min(5.2, raw.baseSize))
+              : baseline.baseSize,
+          height:
+            typeof raw.height === 'number' && Number.isFinite(raw.height)
+              ? Math.max(1.8, Math.min(5.2, raw.height))
+              : baseline.height,
+          angleVisual,
+          sectionEnabled: typeof raw.sectionEnabled === 'boolean' ? raw.sectionEnabled : baseline.sectionEnabled,
+          hintsZpd:
+            Array.isArray(raw.hintsZpd) && raw.hintsZpd.length >= 3
+              ? raw.hintsZpd.slice(0, 3).map((h, i) => asString(h, 260, baseline.hintsZpd[i] || ''))
+              : baseline.hintsZpd,
+          keyFormulaLatex: asString(raw.keyFormulaLatex, 180, baseline.keyFormulaLatex),
+        },
+        modelUsed: EDGE_AI_MODEL,
+      };
+    }
+  );
+
+  if (!result.ok) {
+    return errorResponse(request, env, 503, result.error || 'Không thể phân tích đề bài hình học 3D lúc này.');
+  }
+
+  return jsonResponse(request, env, {
+    ...result.data,
+    source: result.meta.engine === 'ai_enhanced' ? EDGE_AI_MODEL : 'analytical-parser',
+    engine: result.meta.engine,
+    latencyMs: result.meta.latencyMs,
+    deterministicVerified: result.meta.deterministicVerified,
+    fallbackNotice: result.meta.fallbackNotice,
+  });
 }
 
 async function handleAdaptiveWorksheet(
@@ -2135,26 +2453,55 @@ async function handleAdaptiveWorksheet(
     return errorResponse(request, env, 400, 'topicLabel is required.');
   }
 
+  const policy = await loadEdgeAiGovernancePolicy(env);
+  const serverAiKeyConfigured = Boolean((env.GEMINI_API_KEY ?? '').trim());
   const zpdZone = computeZpdZone(masteryScore);
-  const userInput = [
-    `Học sinh: ${studentName} (Lớp ${grade})`,
-    `Chủ đề: ${topicLabel}`,
-    `Mức độ làm chủ hiện tại: ${masteryScore}% (Vùng ZPD: ${zpdZone})`,
-    errorPattern ? `Lỗi thường gặp gần nhất: ${errorPattern}` : '',
-    'Hãy tạo một Phiếu Bài Tập ZPD thích ứng gồm đúng 3 câu hỏi tăng dần độ khó (Câu 1: củng cố nền tảng; Câu 2: vận dụng đúng vùng ZPD; Câu 3: thử thách có gợi ý mở), kèm hướng dẫn từng bước ngắn gọn bằng tiếng Việt và ký hiệu LaTeX.',
-  ]
-    .filter(Boolean)
-    .join('\n');
 
-  return callGeminiWithEdgeCache(
-    request,
-    env,
-    ctx,
-    authCtx,
-    'adaptive_worksheet',
-    'Bạn là chuyên gia thiết kế phiếu học tập Toán theo phương pháp Vùng Phát Triển Gần (ZPD) của Toán Học Khai Sáng. Trình bày sạch sẽ, dễ in, bám sát chương trình GDPT 2018.',
-    userInput
+  const result = await orchestrateAdaptiveWorksheet(
+    { studentName, grade, topicLabel, masteryScore, lastErrorPattern: errorPattern },
+    { policy, serverAiKeyConfigured },
+    async (baseline) => {
+      const userInput = [
+        `Học sinh: ${studentName} (Lớp ${grade})`,
+        `Chủ đề: ${topicLabel}`,
+        `Mức độ làm chủ hiện tại: ${masteryScore}% (Vùng ZPD: ${zpdZone})`,
+        errorPattern ? `Lỗi thường gặp gần nhất: ${errorPattern}` : '',
+        'Hãy tạo một Phiếu Bài Tập ZPD thích ứng gồm đúng 3 câu hỏi tăng dần độ khó (Câu 1: củng cố nền tảng; Câu 2: vận dụng đúng vùng ZPD; Câu 3: thử thách có gợi ý mở), kèm hướng dẫn từng bước ngắn gọn bằng tiếng Việt và ký hiệu LaTeX.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const answer = await invokeOptionalEdgeGeminiText(
+        request,
+        env,
+        ctx,
+        authCtx,
+        'adaptive_worksheet',
+        'Bạn là chuyên gia thiết kế phiếu học tập Toán theo phương pháp Vùng Phát Triển Gần (ZPD) của Toán Học Khai Sáng. Trình bày sạch sẽ, dễ in, bám sát chương trình GDPT 2018.',
+        userInput
+      );
+      return {
+        data: { ...baseline, text: answer },
+        modelUsed: EDGE_AI_MODEL,
+      };
+    }
   );
+
+  if (!result.ok) {
+    return errorResponse(request, env, 503, result.error || 'Không thể sinh phiếu bài tập ZPD lúc này.');
+  }
+
+  return jsonResponse(request, env, {
+    ok: true,
+    text: result.data.text,
+    answer: result.data.text,
+    zpdZone: result.data.zpdZone,
+    cached: false,
+    engine: result.meta.engine,
+    latencyMs: result.meta.latencyMs,
+    deterministicVerified: result.meta.deterministicVerified,
+    modelUsed: result.meta.modelUsed || 'deterministic-zpd-worksheet-v1',
+    fallbackNotice: result.meta.fallbackNotice,
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2386,6 +2733,8 @@ export default {
           ok: true,
           activeSession: watchStore.activeSession,
           chatMessages: watchStore.chatMessages,
+          shortClips: watchStore.shortClips,
+          zaloDigests: watchStore.zaloDigests,
           totalLeads: watchStore.liveLeads.length,
         });
       }
@@ -2487,38 +2836,17 @@ export default {
         return await handleOrderCheckout(request, env, ctx, authCtx);
       }
 
-      /* -------------------- Edge AI Routes (Daily Quota + KV Cache) ------ */
+      /* -------------------- Deterministic-First Academic Routes ---------- */
       if (pathname === '/api/tutor' && method === 'POST') {
-        return await handleGeminiEdgePrompt(
-          request,
-          env,
-          ctx,
-          authCtx,
-          'tutor',
-          'Bạn là gia sư Toán Học Khai Sáng theo phương pháp ZPD. Gợi ý từng bước rõ ràng, dùng ký hiệu LaTeX khi cần, không tiết lộ cấu hình hệ thống.'
-        );
+        return await handleDeterministicFirstTutor(request, env, ctx, authCtx);
       }
 
       if (pathname === '/api/handbook/explain-term' && method === 'POST') {
-        return await handleGeminiEdgePrompt(
-          request,
-          env,
-          ctx,
-          authCtx,
-          'handbook',
-          'Giải thích ngắn gọn, trực quan, chuẩn sư phạm Việt Nam cho thuật ngữ toán học hoặc quy trình giảng dạy được hỏi.'
-        );
+        return await handleDeterministicFirstHandbook(request, env, ctx, authCtx);
       }
 
       if (pathname === '/api/spatial-geometry/parse-problem' && method === 'POST') {
-        return await handleGeminiEdgePrompt(
-          request,
-          env,
-          ctx,
-          authCtx,
-          'spatial_3d',
-          'Phân tích đề bài hình học không gian thành cấu trúc hình khối, đỉnh, mặt cắt và gợi ý dựng hình trực quan 3D.'
-        );
+        return await handleDeterministicFirstSpatial3d(request, env, ctx, authCtx);
       }
 
       if (pathname === '/api/ai/adaptive-worksheet' && method === 'POST') {
@@ -2567,6 +2895,50 @@ export default {
           return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
         }
         return await handleCronLogsGet(request, env);
+      }
+
+      if (pathname === '/api/admin/ai-policy') {
+        if (!isAdminRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
+        const serverAiKeyConfigured = Boolean((env.GEMINI_API_KEY ?? '').trim());
+        if (method === 'GET') {
+          const policy = await loadEdgeAiGovernancePolicy(env);
+          return jsonResponse(request, env, {
+            ok: true,
+            policy,
+            modules: AI_MODULE_DESCRIPTORS,
+            serverAiKeyConfigured,
+            activeAiModulesCount: countEnabledAiModules(policy),
+            defaultMode: 'deterministic_only',
+          });
+        }
+        if (method === 'PUT' || method === 'POST') {
+          const parsed = await readJsonBody<Record<string, unknown>>(request);
+          if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+          const actor = authCtx.email || authCtx.displayName || 'admin';
+          const saved = await saveEdgeAiGovernancePolicy(env, ctx, parsed.data, actor);
+          await recordAuditLog(env, ctx, request, authCtx, 'ai_policy.update', 'tks_d1_collections', AI_GOVERNANCE_COLLECTION_KEY, {
+            mode: saved.mode,
+            modules: saved.modules,
+            fallbackToDeterministicOnAiError: saved.fallbackToDeterministicOnAiError,
+          });
+          return jsonResponse(request, env, {
+            ok: true,
+            policy: saved,
+            modules: AI_MODULE_DESCRIPTORS,
+            serverAiKeyConfigured,
+            activeAiModulesCount: countEnabledAiModules(saved),
+          });
+        }
+      }
+
+      if (pathname === '/api/admin/ai-policy/self-test' && method === 'POST') {
+        if (!isAdminRole(authCtx)) {
+          return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+        }
+        const report = runDeterministicSelfTestSuite();
+        return jsonResponse(request, env, { ok: true, report });
       }
 
       if (pathname === '/api/orders' && method === 'GET') {
@@ -2822,6 +3194,171 @@ export default {
         const whipUrl = typeof parsed.data.whipUrl === 'string' ? parsed.data.whipUrl : undefined;
         const whipRes = await proxyEdgeWhipOffer(env, { sdpOffer, whipUrl });
         return jsonResponse(request, env, whipRes, whipRes.status || 200);
+      }
+
+      if (pathname === '/api/live-suite/clips/generate' && method === 'POST') {
+        const parsed = await readJsonBody<Record<string, unknown>>(request);
+        if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+        const recordingId = asString(parsed.data.recordingId, 80, `rec-${Date.now().toString(36)}`);
+        const recordingTitle = asString(parsed.data.recordingTitle, 180, 'Bài giảng Toán Học Khai Sáng');
+        const subjectTopic = asString(parsed.data.subjectTopic, 140, recordingTitle);
+        const teacherName = asString(parsed.data.teacherName, 100, authCtx.displayName || 'ThS. Nguyễn Minh Khôi');
+        const timelineNotes = asString(parsed.data.timelineNotes, 1200);
+
+        const policy = await loadEdgeAiGovernancePolicy(env);
+        const serverAiKeyConfigured = Boolean((env.GEMINI_API_KEY ?? '').trim());
+        const orch = await orchestrateShortClipsGenerate(
+          { recordingId, recordingTitle, subjectTopic, teacherName, timelineNotes },
+          { policy, serverAiKeyConfigured },
+          async (baseline) => {
+            const rawJson = await invokeOptionalEdgeGeminiText(
+              request,
+              env,
+              ctx,
+              authCtx,
+              'live_clips',
+              'Trả về JSON dạng {"clips":[{hookTitle,startSec,endSec,mathLatexHighlight,verticalSubtitles,socialCaption,hashtags,estimatedRetentionPct}]} gồm đúng 3 clip ngắn 9:16 tiếng Việt.',
+              `Tiêu đề: ${recordingTitle}\nChủ đề: ${subjectTopic}\nGiáo viên: ${teacherName}\nGhi chú mốc thời gian: ${timelineNotes}`,
+              true
+            );
+            const obj = safeParseJson<{ clips?: typeof baseline }>(rawJson, {});
+            if (Array.isArray(obj.clips) && obj.clips.length > 0) {
+              return { data: obj.clips.slice(0, 3), modelUsed: EDGE_AI_MODEL };
+            }
+            return { data: baseline, modelUsed: EDGE_AI_MODEL };
+          }
+        );
+
+        if (!orch.ok) return errorResponse(request, env, 503, orch.error || 'Không thể sinh kịch bản Clip.');
+        const nowIso = new Date().toISOString();
+        const r2Base = (env.CLOUDFLARE_R2_PUBLIC_BASE_URL || 'https://toankhaisang.app/api/files').replace(/\/+$/, '');
+        const clips = orch.data.map((g, idx) => {
+          const startSec = Math.max(0, Math.round(Number(g.startSec) || 180));
+          const endSec = Math.max(startSec + 20, Math.round(Number(g.endSec) || startSec + 50));
+          const key = `clips/${recordingId}-short-${idx + 1}-${Date.now().toString(36)}.mp4`;
+          return {
+            id: `clip-${crypto.randomUUID().slice(0, 8)}`,
+            recordingId,
+            recordingTitle,
+            hookTitle: asString(g.hookTitle, 200, recordingTitle),
+            startSec,
+            endSec,
+            durationSec: endSec - startSec,
+            aspectRatio: '9:16' as const,
+            mathLatexHighlight: asString(g.mathLatexHighlight, 200, '\\text{ZPD}'),
+            verticalSubtitles: Array.isArray(g.verticalSubtitles) ? g.verticalSubtitles.slice(0, 5).map((s) => asString(s, 180)) : [],
+            socialCaption: asString(g.socialCaption, 400),
+            hashtags: Array.isArray(g.hashtags) ? g.hashtags.slice(0, 6).map((h) => asString(h, 40)) : ['#ToanHocKhaiSang'],
+            estimatedRetentionPct: Math.min(99, Math.max(60, Math.round(Number(g.estimatedRetentionPct) || 86))),
+            r2ObjectKey: key,
+            r2PublicUrl: `${r2Base}/${key}`,
+            status: 'ready' as const,
+            createdAt: nowIso,
+          };
+        });
+        const watchStore = await loadEdgeLiveWatchStore(env);
+        watchStore.shortClips = [...clips, ...watchStore.shortClips].slice(0, 60);
+        await saveEdgeLiveWatchStore(env, watchStore);
+        return jsonResponse(request, env, {
+          ok: true,
+          clips,
+          engine: orch.meta.engine,
+          latencyMs: orch.meta.latencyMs,
+          deterministicVerified: orch.meta.deterministicVerified,
+          fallbackNotice: orch.meta.fallbackNotice,
+        });
+      }
+
+      if (pathname === '/api/live-suite/zalo-digest/generate' && method === 'POST') {
+        const parsed = await readJsonBody<Record<string, unknown>>(request);
+        if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+        const recordingId = asString(parsed.data.recordingId, 80, `rec-${Date.now().toString(36)}`);
+        const classTitle = asString(parsed.data.classTitle, 180, 'Lớp Toán ZPD');
+        const teacherName = asString(parsed.data.teacherName, 100, authCtx.displayName || 'ThS. Nguyễn Minh Khôi');
+        const studentName = asString(parsed.data.studentName, 100, 'Học sinh TKS');
+        const parentZaloPhone = asString(parsed.data.parentZaloPhone, 32, '0908 662 419');
+        const parentEmail = asString(parsed.data.parentEmail, 160);
+        const lessonSummaryNotes = asString(parsed.data.lessonSummaryNotes, 1200);
+        const sendImmediately = Boolean(parsed.data.sendImmediately);
+        const r2Base = (env.CLOUDFLARE_R2_PUBLIC_BASE_URL || 'https://toankhaisang.app/api/files').replace(/\/+$/, '');
+        const r2VideoUrl = `${r2Base}/recordings/${recordingId}.mp4`;
+        const r2WorksheetPdfUrl = `${r2Base}/worksheets/${recordingId}-phieu-on-tap.pdf`;
+
+        const policy = await loadEdgeAiGovernancePolicy(env);
+        const serverAiKeyConfigured = Boolean((env.GEMINI_API_KEY ?? '').trim());
+        const orch = await orchestrateZaloDigestGenerate(
+          { classTitle, teacherName, studentName, lessonSummaryNotes, r2VideoUrl, r2WorksheetPdfUrl },
+          { policy, serverAiKeyConfigured },
+          async (baseline) => {
+            const rawJson = await invokeOptionalEdgeGeminiText(
+              request,
+              env,
+              ctx,
+              authCtx,
+              'zalo_digest',
+              'Trả về JSON gồm coreTakeaways (3-4 chuỗi), commonPitfalls (2 chuỗi), nextZpdAction (1 chuỗi) bằng tiếng Việt lịch sự gửi Phụ huynh.',
+              `Lớp: ${classTitle}\nGiáo viên: ${teacherName}\nHọc sinh: ${studentName}\nGhi chú: ${lessonSummaryNotes}`,
+              true
+            );
+            const obj = safeParseJson<Record<string, unknown>>(rawJson, {});
+            const coreTakeaways = Array.isArray(obj.coreTakeaways) && obj.coreTakeaways.length > 0
+              ? obj.coreTakeaways.slice(0, 5).map((s) => asString(s, 220)).filter(Boolean)
+              : baseline.coreTakeaways;
+            const commonPitfalls = Array.isArray(obj.commonPitfalls) && obj.commonPitfalls.length > 0
+              ? obj.commonPitfalls.slice(0, 3).map((s) => asString(s, 220)).filter(Boolean)
+              : baseline.commonPitfalls;
+            const nextZpdAction = asString(obj.nextZpdAction, 300, baseline.nextZpdAction);
+            const zaloMessageText = [
+              `[TOÁN HỌC KHAI SÁNG · BÁO CÁO ZALO 3 TẦNG]`,
+              `Kính gửi Quý Phụ huynh em ${studentName},`,
+              `• Buổi học: ${classTitle} (${teacherName})`,
+              `• Trọng tâm đã nắm vững:`,
+              ...coreTakeaways.map((t, i) => `  ${i + 1}. ${t}`),
+              `• Lưu ý tránh mất điểm:`,
+              ...commonPitfalls.map((p) => `  - ${p}`),
+              `• Lộ trình ZPD 15 phút tại nhà: ${nextZpdAction}`,
+              `• Video xem lại (Cloudflare R2 · 0đ lưu lượng): ${r2VideoUrl}`,
+              `• Phiếu bài tập PDF: ${r2WorksheetPdfUrl}`,
+            ].join('\n');
+            return {
+              data: { coreTakeaways, commonPitfalls, nextZpdAction, zaloMessageText },
+              modelUsed: EDGE_AI_MODEL,
+            };
+          }
+        );
+
+        if (!orch.ok) return errorResponse(request, env, 503, orch.error || 'Không thể sinh bản tin Zalo.');
+        const nowIso = new Date().toISOString();
+        const digest = {
+          id: `zalo-${crypto.randomUUID().slice(0, 8)}`,
+          recordingId,
+          classTitle,
+          teacherName,
+          studentName,
+          parentZaloPhone,
+          parentEmail,
+          r2VideoUrl,
+          r2WorksheetPdfUrl,
+          coreTakeaways: orch.data.coreTakeaways,
+          commonPitfalls: orch.data.commonPitfalls,
+          nextZpdAction: orch.data.nextZpdAction,
+          zaloMessageText: orch.data.zaloMessageText,
+          autoDispatchMinutesAfterClass: 10,
+          status: (sendImmediately ? 'sent_zalo' : 'scheduled_10m') as 'sent_zalo' | 'scheduled_10m',
+          createdAt: nowIso,
+          sentAt: sendImmediately ? nowIso : undefined,
+        };
+        const watchStore = await loadEdgeLiveWatchStore(env);
+        watchStore.zaloDigests = [digest, ...watchStore.zaloDigests].slice(0, 80);
+        await saveEdgeLiveWatchStore(env, watchStore);
+        return jsonResponse(request, env, {
+          ok: true,
+          digest,
+          engine: orch.meta.engine,
+          latencyMs: orch.meta.latencyMs,
+          deterministicVerified: orch.meta.deterministicVerified,
+          fallbackNotice: orch.meta.fallbackNotice,
+        });
       }
 
       if (pathname === '/api/cloudflare/stream/live-input' && method === 'POST') {

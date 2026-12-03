@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   Cloud,
+  Cpu,
   Download,
   Loader2,
   Plus,
@@ -16,9 +17,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { downloadCsvFile } from '../utils/csvExport';
+import { BackendAiPolicyPanel } from './BackendAiPolicyPanel';
 import { useToast } from './ToastProvider';
 
-type EdgeTab = 'rbac' | 'audit' | 'orders' | 'cron';
+type EdgeTab = 'ai_policy' | 'rbac' | 'audit' | 'orders' | 'cron';
 
 interface RbacUserRow {
   uid: string;
@@ -98,7 +100,7 @@ function formatVnd(amount: number): string {
 export function EdgeGovernanceCenter() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [subTab, setSubTab] = useState<EdgeTab>('rbac');
+  const [subTab, setSubTab] = useState<EdgeTab>('ai_policy');
   const [searchTerm, setSearchTerm] = useState('');
 
   // RBAC Form state
@@ -300,6 +302,7 @@ export function EdgeGovernanceCenter() {
             <button
               type="button"
               onClick={() => {
+                void queryClient.invalidateQueries({ queryKey: ['edge-admin-ai-policy'] });
                 void queryClient.invalidateQueries({ queryKey: ['edge-admin-rbac'] });
                 void queryClient.invalidateQueries({ queryKey: ['edge-admin-audit'] });
                 void queryClient.invalidateQueries({ queryKey: ['edge-admin-orders'] });
@@ -316,6 +319,7 @@ export function EdgeGovernanceCenter() {
 
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
           {[
+            { id: 'ai_policy' as EdgeTab, label: 'Chính sách AI & Code Thuần', Icon: Cpu },
             { id: 'rbac' as EdgeTab, label: 'Phân quyền 5 vai trò', Icon: Users },
             { id: 'audit' as EdgeTab, label: 'Nhật ký Kiểm toán', Icon: ScrollText },
             { id: 'orders' as EdgeTab, label: 'Đơn hàng & VietQR', Icon: ShoppingBag },
@@ -337,6 +341,9 @@ export function EdgeGovernanceCenter() {
           ))}
         </div>
       </div>
+
+      {/* TAB 0: DETERMINISTIC-FIRST AI POLICY SWITCHBOARD */}
+      {subTab === 'ai_policy' && <BackendAiPolicyPanel />}
 
       {/* TAB 1: RBAC 5 ROLES */}
       {subTab === 'rbac' && (
