@@ -84,6 +84,56 @@ export interface CmsFaculty {
   philosophyEn: string;
 }
 
+export interface CmsContactInfo {
+  hotline: string;
+  email: string;
+  zaloUrl: string;
+  addressVi: string;
+  addressEn: string;
+  workingHoursVi: string;
+}
+
+export interface CmsFrontendAppearance {
+  primaryColor: string;
+  accentColor: string;
+  surfaceColor: string;
+  headerStyle: 'light' | 'navy';
+  heroStyle: 'editorial' | 'academic_card';
+  logoDataUrl?: string;
+  showPromoBar: boolean;
+  showTutorSection: boolean;
+  showOutcomesSection: boolean;
+  showArticlesSection: boolean;
+  showFaqSection: boolean;
+  footerNoteVi?: string;
+  footerNoteEn?: string;
+}
+
+export const DEFAULT_CMS_CONTACT: CmsContactInfo = {
+  hotline: '0908 123 456',
+  email: 'toankhaisang@gmail.com',
+  zaloUrl: 'https://zalo.me',
+  addressVi: 'Cơ sở Phú Nhuận, TP. Hồ Chí Minh & Lớp học Trực tuyến Toàn quốc',
+  addressEn: 'Phu Nhuan Campus, Ho Chi Minh City & Nationwide Online ZPD Classes',
+  workingHoursVi: '08:00 – 21:00 (Thứ 2 – Chủ nhật)',
+};
+
+export const DEFAULT_CMS_APPEARANCE: CmsFrontendAppearance = {
+  primaryColor: '#0F2D52',
+  accentColor: '#C8102E',
+  surfaceColor: '#F8FAFC',
+  headerStyle: 'light',
+  heroStyle: 'editorial',
+  logoDataUrl: '',
+  showPromoBar: true,
+  showTutorSection: true,
+  showOutcomesSection: true,
+  showArticlesSection: true,
+  showFaqSection: true,
+  footerNoteVi: '',
+  footerNoteEn: '',
+};
+
 export interface CmsData {
   brandName?: string;
   brandShortName?: string;
@@ -98,6 +148,8 @@ export interface CmsData {
   heroHeadlineEn: string;
   heroSubheadVi: string;
   heroSubheadEn: string;
+  contact?: CmsContactInfo;
+  appearance?: CmsFrontendAppearance;
   courses: CmsCourse[];
   faculty?: CmsFaculty[];
   faqs: CmsFaq[];

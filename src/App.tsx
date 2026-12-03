@@ -36,7 +36,15 @@ import {
   getUiText,
   type OutcomeLevel,
 } from './data/content';
-import type { BookingReceipt, CmsArticle, CmsCourse, CmsData, Lang } from './types/app';
+import {
+  DEFAULT_CMS_APPEARANCE,
+  DEFAULT_CMS_CONTACT,
+  type BookingReceipt,
+  type CmsArticle,
+  type CmsCourse,
+  type CmsData,
+  type Lang,
+} from './types/app';
 import { ResilientImage } from './components/ResilientImage';
 import { MathTutorWorkspace } from './components/MathTutorWorkspace';
 import { BookingWidget } from './components/BookingWidget';
@@ -125,6 +133,8 @@ type ActiveView =
 
 function getInitialViewFromHash(): ActiveView {
   if (typeof window === 'undefined') return 'public';
+  const pathname = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) return 'backend';
   const params = new URLSearchParams(window.location.search);
   if (params.get('watch') === 'live') return 'live';
   const hash = window.location.hash.toLowerCase();
@@ -242,11 +252,17 @@ export default function App() {
   function navigateView(nextView: ActiveView) {
     setActiveView(nextView);
     if (typeof window !== 'undefined') {
+      if (nextView === 'backend') {
+        if (window.location.pathname !== '/admin' || window.location.hash) {
+          window.history.pushState(null, '', '/admin');
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
       const targetHash =
         nextView === 'learning'
           ? '#hoc-tap'
-          : nextView === 'backend'
-          ? '#backend'
           : nextView === 'zpd'
           ? '#zpd'
           : nextView === 'zpd-stage'
@@ -255,6 +271,8 @@ export default function App() {
           ? '#schedule'
           : nextView === 'library'
           ? '#library'
+          : nextView === 'exam-studio'
+          ? '#exam-studio'
           : nextView === 'recordings'
           ? '#recordings'
           : nextView === 'handbook'
@@ -264,19 +282,26 @@ export default function App() {
           : nextView === 'operations'
           ? '#operations'
           : '';
+
+      const onAdminPath = window.location.pathname.toLowerCase().startsWith('/admin');
+      const basePath = onAdminPath ? '/' : window.location.pathname;
       if (targetHash) {
-        if (window.location.hash !== targetHash) {
-          window.history.pushState(null, '', targetHash);
+        const nextUrl = `${basePath}${window.location.search}${targetHash}`;
+        if (window.location.pathname + window.location.search + window.location.hash !== nextUrl) {
+          window.history.pushState(null, '', nextUrl);
         }
       } else if (
+        onAdminPath ||
         window.location.hash.startsWith('#hoc-tap') ||
         window.location.hash.startsWith('#learning') ||
         window.location.hash.startsWith('#backend') ||
+        window.location.hash.startsWith('#admin') ||
         window.location.hash.startsWith('#zpd') ||
         window.location.hash.startsWith('#schedule') ||
         window.location.hash.startsWith('#lich-hoc') ||
         window.location.hash.startsWith('#library') ||
         window.location.hash.startsWith('#thu-vien') ||
+        window.location.hash.startsWith('#exam-studio') ||
         window.location.hash.startsWith('#recordings') ||
         window.location.hash.startsWith('#kho-video') ||
         window.location.hash.startsWith('#handbook') ||
@@ -285,7 +310,7 @@ export default function App() {
         window.location.hash.startsWith('#xem-live') ||
         window.location.hash.startsWith('#operations')
       ) {
-        window.history.pushState(null, '', window.location.pathname + window.location.search);
+        window.history.pushState(null, '', `${basePath}${window.location.search}`);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -305,6 +330,14 @@ export default function App() {
       if (deepItem) setLibraryDeepLinkItemId(deepItem);
       setActiveView(next);
     };
+    // Normalize legacy /admin#backend or /#backend cleanly to /admin
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.pathname.toLowerCase() === '/admin' && window.location.hash) ||
+      window.location.hash.toLowerCase().startsWith('#backend')
+    ) {
+      window.history.replaceState(null, '', '/admin');
+    }
     window.addEventListener('hashchange', syncViewFromLocation);
     window.addEventListener('popstate', syncViewFromLocation);
     return () => {
@@ -409,6 +442,16 @@ export default function App() {
       : cms.philosophyEn?.trim() || BRAND_CONFIG.philosophyEn;
   const activeFaculty =
     cms.faculty && cms.faculty.length > 0 ? cms.faculty : FACULTY_PROFILES;
+  const activeContact = { ...DEFAULT_CMS_CONTACT, ...(cms.contact || {}) };
+  const activeAppearance = { ...DEFAULT_CMS_APPEARANCE, ...(cms.appearance || {}) };
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.style.setProperty('--color-navy-900', activeAppearance.primaryColor);
+    root.style.setProperty('--color-crimson-600', activeAppearance.accentColor);
+    root.style.setProperty('--color-surface', activeAppearance.surfaceColor);
+  }, [activeAppearance.primaryColor, activeAppearance.accentColor, activeAppearance.surfaceColor]);
 
   // Sync live On-Page SEO Meta, OpenGraph, Canonical & Schema.org JSON-LD whenever CMS/AI Auto-Pilot updates SEO
   useEffect(() => {
@@ -953,12 +996,20 @@ export default function App() {
     );
   }
 
+  const isNavyHeader = activeAppearance.headerStyle === 'navy';
+
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
+      <div
+        className="min-h-screen text-[#0F2D52] flex flex-col"
+        style={{ backgroundColor: activeAppearance.surfaceColor }}
+      >
       {/* Slim Dismissible Promotional Banner Controlled from Backend ERP (<= 38px) */}
-      {activePromoBanner && !promoBannerDismissed && (
-        <div className="bg-[#0F2D52] text-white border-b border-white/10">
+      {activeAppearance.showPromoBar && activePromoBanner && !promoBannerDismissed && (
+        <div
+          className="text-white border-b border-white/10"
+          style={{ backgroundColor: activeAppearance.primaryColor }}
+        >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-[36px] py-1 flex items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 min-w-0 truncate">
               <Gift className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
@@ -974,7 +1025,8 @@ export default function App() {
                   setStoreInitCode(activePromoBanner.code);
                   setUnifiedStoreOpen(true);
                 }}
-                className="px-2.5 py-0.5 rounded bg-[#C8102E] hover:bg-[#A30D25] text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
+                style={{ backgroundColor: activeAppearance.accentColor }}
+                className="px-2.5 py-0.5 rounded hover:opacity-90 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
               >
                 Mở Cửa hàng TKS
               </button>
@@ -992,53 +1044,81 @@ export default function App() {
       )}
 
       {/* STRICT 3-ZONE TOP BAR CONTRACT */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
+      <header
+        className={`sticky top-0 z-30 backdrop-blur-sm border-b ${
+          isNavyHeader
+            ? 'text-white border-white/15'
+            : 'bg-white/95 border-slate-200'
+        }`}
+        style={isNavyHeader ? { backgroundColor: activeAppearance.primaryColor } : undefined}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single text element wordmark */}
+          {/* Zone 1: Brand wordmark + optional custom Admin Logo */}
           <a
             href="#top"
-            className="font-display text-lg font-bold tracking-tight text-[#0F2D52] whitespace-nowrap shrink-0"
+            className={`font-display text-lg font-bold tracking-tight whitespace-nowrap shrink-0 inline-flex items-center gap-2.5 ${
+              isNavyHeader ? 'text-white' : 'text-[#0F2D52]'
+            }`}
           >
-            {brandName}
+            {activeAppearance.logoDataUrl && (
+              <img
+                src={activeAppearance.logoDataUrl}
+                alt={brandName}
+                className="h-8 w-auto max-w-[110px] object-contain rounded"
+              />
+            )}
+            <span>{brandName}</span>
           </a>
 
           {/* Zone 2: 5 concise single-line text nav links */}
           <nav
             aria-label={lang === 'vi' ? 'Điều hướng chính' : 'Primary navigation'}
-            className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium text-[#1E4B85]"
+            className={`hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium ${
+              isNavyHeader ? 'text-slate-100' : 'text-[#1E4B85]'
+            }`}
           >
             <button
               type="button"
               onClick={() => navigateView('learning')}
-              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`hover:text-[#C8102E] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isNavyHeader ? 'text-white' : 'text-[#0F2D52]'
+              }`}
             >
               {lang === 'vi' ? 'Học tập' : 'Learning'}
             </button>
             <button
               type="button"
               onClick={() => launchZpdClassroom('tks-zpd-room-1', 'teacher')}
-              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`hover:text-[#C8102E] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isNavyHeader ? 'text-white' : 'text-[#0F2D52]'
+              }`}
             >
               {lang === 'vi' ? 'Lớp học ZPD' : 'ZPD Class'}
             </button>
             <button
               type="button"
               onClick={() => navigateView('library')}
-              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`hover:text-[#C8102E] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isNavyHeader ? 'text-white' : 'text-[#0F2D52]'
+              }`}
             >
               {lang === 'vi' ? 'Thư viện' : 'Library'}
             </button>
             <button
               type="button"
               onClick={() => navigateView('recordings')}
-              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`hover:text-[#C8102E] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isNavyHeader ? 'text-white' : 'text-[#0F2D52]'
+              }`}
             >
               {lang === 'vi' ? 'Kho Video' : 'Videos'}
             </button>
             <button
               type="button"
               onClick={() => navigateView('schedule')}
-              className="hover:text-[#C8102E] text-[#0F2D52] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`hover:text-[#C8102E] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isNavyHeader ? 'text-white' : 'text-[#0F2D52]'
+              }`}
             >
               {lang === 'vi' ? 'Lịch học' : 'Schedule'}
             </button>
@@ -1079,7 +1159,11 @@ export default function App() {
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-expanded={mobileMenuOpen}
               aria-label={lang === 'vi' ? 'Mở menu' : 'Toggle menu'}
-              className="md:hidden w-11 h-11 rounded-lg border border-slate-200 flex items-center justify-center text-[#0F2D52] cursor-pointer"
+              className={`md:hidden w-11 h-11 rounded-lg border flex items-center justify-center cursor-pointer ${
+                isNavyHeader
+                  ? 'border-white/25 text-white hover:bg-white/10'
+                  : 'border-slate-200 text-[#0F2D52]'
+              }`}
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -1672,10 +1756,12 @@ export default function App() {
         </section>
 
         {/* SECTION 3: INTERACTIVE 24/7 SMART MATH STUDIO (Photo AI Tutor + 3-Tier Hints + Simulator + 3-Q Test + 4-Wk Roadmap) */}
-        <MathTutorWorkspace
-          lang={lang}
-          onApplyRecommendedPackage={handleApplyDiagnosticOrRoadmap}
-        />
+        {activeAppearance.showTutorSection && (
+          <MathTutorWorkspace
+            lang={lang}
+            onApplyRecommendedPackage={handleApplyDiagnosticOrRoadmap}
+          />
+        )}
 
         {/* SECTION 4: PROGRAMS, TUITION, 2-WEEK GUARANTEE & WEEKLY ZALO PARENT REPORT PREVIEW */}
         <section id="chuong-trinh" className="py-16 lg:py-24 bg-white border-b border-slate-200">
@@ -2028,6 +2114,7 @@ export default function App() {
         </section>
 
         {/* SECTION 5: KẾT QUẢ HỌC TẬP THỰC TẾ — INTERACTIVE OUTCOME STORIES GRID */}
+        {activeAppearance.showOutcomesSection && (
         <section
           id="ket-qua-hoc-tap"
           aria-labelledby="outcomes-heading"
@@ -2367,8 +2454,10 @@ export default function App() {
             )}
           </div>
         </section>
+        )}
 
         {/* SECTION 6: EDITORIAL ARTICLES LIBRARY (LIVE CMS + AI AUTO-PILOT) */}
+        {activeAppearance.showArticlesSection && (
         <section id="bai-viet" className="py-16 lg:py-24 bg-white border-t border-slate-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-10">
@@ -2522,6 +2611,7 @@ export default function App() {
             )}
           </div>
         </section>
+        )}
 
         {/* SECTION 7: INTERACTIVE BOOKING / INQUIRY WIDGET */}
         <BookingWidget
@@ -2535,6 +2625,7 @@ export default function App() {
         />
 
         {/* SECTION 8: FAQ ACCORDION */}
+        {activeAppearance.showFaqSection && (
         <section
           id="hoi-dap"
           className="py-16 lg:py-24 bg-white border-t border-slate-200"
@@ -2656,10 +2747,14 @@ export default function App() {
             )}
           </div>
         </section>
+        )}
       </main>
 
       {/* QUIET EDITORIAL FOOTER */}
-      <footer className="bg-[#0F2D52] text-slate-200 border-t border-white/10 pb-20 sm:pb-14">
+      <footer
+        className="text-slate-200 border-t border-white/10 pb-20 sm:pb-14"
+        style={{ backgroundColor: activeAppearance.primaryColor }}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-10 border-b border-white/10">
             <div className="md:col-span-5 space-y-3">
@@ -2675,7 +2770,20 @@ export default function App() {
                   “{activePhilosophy}”
                 </p>
               </div>
-              <p className="text-sm text-slate-300 leading-relaxed max-w-md">{ui.footer.mission}</p>
+              <p className="text-sm text-slate-300 leading-relaxed max-w-md">
+                {(lang === 'vi' ? activeAppearance.footerNoteVi : activeAppearance.footerNoteEn) ||
+                  ui.footer.mission}
+              </p>
+              <div className="space-y-1 text-xs text-slate-300 pt-1">
+                <p>
+                  {lang === 'vi' ? 'Hotline:' : 'Hotline:'}{' '}
+                  <span className="font-mono text-white font-semibold">{activeContact.hotline}</span>{' '}
+                  · Email:{' '}
+                  <span className="font-mono text-white">{activeContact.email}</span>
+                </p>
+                <p>{lang === 'vi' ? activeContact.addressVi : activeContact.addressEn}</p>
+                <p className="text-slate-400">{activeContact.workingHoursVi}</p>
+              </div>
               <p className="text-xs text-slate-300">
                 {ui.footer.subdomainLabel}{' '}
                 <a
@@ -2733,7 +2841,7 @@ export default function App() {
 
             <div className="md:col-span-3 space-y-3">
               <p className="text-xs font-semibold text-white">
-                {lang === 'vi' ? 'Ngôn ngữ & Tiện ích' : 'Language & Access'}
+                {lang === 'vi' ? 'Ngôn ngữ & Quản trị' : 'Language & Admin'}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -2743,16 +2851,19 @@ export default function App() {
                 >
                   {lang === 'vi' ? 'English' : 'Tiếng Việt'}
                 </button>
+                <a
+                  href="/admin"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateView('backend');
+                  }}
+                  className="px-3 py-1.5 rounded-md bg-white text-[#0F2D52] hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Lock className="w-3 h-3 text-[#C8102E]" aria-hidden="true" />
+                  <span>{lang === 'vi' ? 'Quản trị (/admin)' : 'Admin (/admin)'}</span>
+                </a>
                 {isVerifiedAdmin && (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => navigateView('backend')}
-                      className="px-3 py-1.5 rounded-md bg-white text-[#0F2D52] hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                    >
-                      <Lock className="w-3 h-3 text-[#C8102E]" aria-hidden="true" />
-                      <span>{lang === 'vi' ? 'Backend CMS' : 'Backend CMS'}</span>
-                    </button>
                     <button
                       type="button"
                       onClick={() => setCmsOpen(true)}
@@ -2763,7 +2874,8 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setAutopilotOpen(true)}
-                      className="px-3 py-1.5 rounded-md bg-[#C8102E] hover:bg-[#A30D25] text-xs font-medium text-white transition-colors cursor-pointer"
+                      style={{ backgroundColor: activeAppearance.accentColor }}
+                      className="px-3 py-1.5 rounded-md hover:opacity-90 text-xs font-medium text-white transition-colors cursor-pointer"
                     >
                       {ui.footer.autopilotLink}
                     </button>

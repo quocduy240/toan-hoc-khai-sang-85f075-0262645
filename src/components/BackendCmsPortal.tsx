@@ -11,7 +11,6 @@ import {
   Database,
   CheckCircle2,
   AlertTriangle,
-  Sparkles,
   BookOpen,
   Users,
   FileText,
@@ -44,6 +43,12 @@ import {
   Globe,
   ArrowUpRight,
   Cloud,
+  Palette,
+  RotateCcw,
+  Phone,
+  Mail,
+  MapPin,
+  Upload,
 } from 'lucide-react';
 import { AdminAcademyManager } from './AdminAcademyManager';
 import { AdminPlatformGovernancePanel } from './AdminPlatformGovernancePanel';
@@ -67,7 +72,16 @@ import type {
 } from '../types/erpPosSystem';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
-import type { CmsArticle, CmsCourse, CmsData, CmsFaculty, CmsFaq, Lang } from '../types/app';
+import {
+  DEFAULT_CMS_APPEARANCE,
+  DEFAULT_CMS_CONTACT,
+  type CmsArticle,
+  type CmsCourse,
+  type CmsData,
+  type CmsFaculty,
+  type CmsFaq,
+  type Lang,
+} from '../types/app';
 import type { AuditLogRecord, OpsRole, UserProfileRecord } from '../types/operations';
 import type { YoutubePublishConfig } from '../types/recordings';
 import { createInitialYoutubeConfig } from '../types/recordings';
@@ -141,7 +155,13 @@ export function BackendCmsPortal({
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState<UserProfileRecord | null>(null);
-  const [previewMode, setPreviewMode] = useState(false);
+  const [serverAdminVerified, setServerAdminVerified] = useState<{
+    verified: boolean;
+    isSuperAdmin: boolean;
+    email: string;
+    verifiedAt: string;
+  } | null>(null);
+  const [verifyingServerAuth, setVerifyingServerAuth] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -161,9 +181,13 @@ export function BackendCmsPortal({
   const [erpData, setErpData] = useState<
     (ErpSystemState & { taxReport: ErpTaxReportSummary; unreadNotificationsCount: number }) | null
   >(null);
+  const [erpLoading, setErpLoading] = useState(true);
+  const [erpError, setErpError] = useState<string | null>(null);
   const [erpTaxRegime, setErpTaxRegime] = useState<ErpTaxRegime>('enterprise_vat_cit');
   const [erpTaxPeriod, setErpTaxPeriod] = useState<'all' | 'this_month' | 'this_quarter'>('all');
   const [erpSeeding, setErpSeeding] = useState(false);
+  const [clearingSampleData, setClearingSampleData] = useState(false);
+  const [sidebarConfirmClear, setSidebarConfirmClear] = useState(false);
 
   const [ytConfig, setYtConfig] = useState<YoutubePublishConfig>(createInitialYoutubeConfig);
   const [ytEmailsInput, setYtEmailsInput] = useState<string>(
@@ -173,6 +197,8 @@ export function BackendCmsPortal({
   const [draft, setDraft] = useState<CmsData>(() => ({
     ...FALLBACK_CMS,
     ...cms,
+    contact: { ...DEFAULT_CMS_CONTACT, ...(cms.contact || {}) },
+    appearance: { ...DEFAULT_CMS_APPEARANCE, ...(cms.appearance || {}) },
     faculty: cms.faculty && cms.faculty.length > 0 ? cms.faculty : FALLBACK_CMS.faculty || [],
   }));
   const [saving, setSaving] = useState(false);
@@ -192,24 +218,83 @@ export function BackendCmsPortal({
   const [busyRoleUid, setBusyRoleUid] = useState<string | null>(null);
   const [upgradeProposalCtx, setUpgradeProposalCtx] = useState<string | null>(null);
 
-  const isSuperAdmin = isSuperAdminUser(authUser);
-  const isOfficialAdmin = isBootstrappedAdminUser(authUser) || profile?.role === 'admin';
-  const hasBackendAccess = isSuperAdmin || isOfficialAdmin;
+  const isSuperAdmin =
+    Boolean(serverAdminVerified?.isSuperAdmin) || isSuperAdminUser(authUser);
+  const isOfficialAdmin =
+    Boolean(serverAdminVerified?.verified) ||
+    isBootstrappedAdminUser(authUser) ||
+    profile?.role === 'admin';
+  const hasBackendAccess = Boolean(
+    authUser && authUser.emailVerified && (serverAdminVerified?.verified || isSuperAdmin || isOfficialAdmin)
+  );
+
+  async function verifyAdminWithServer(user: User): Promise<boolean> {
+    setVerifyingServerAuth(true);
+    try {
+      const idToken = await user.getIdToken(true);
+      const res = await fetch('/api/auth/verify-admin', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          verified?: boolean;
+          isSuperAdmin?: boolean;
+          email?: string;
+          verifiedAt?: string;
+        };
+        setServerAdminVerified({
+          verified: Boolean(data.verified),
+          isSuperAdmin: Boolean(data.isSuperAdmin),
+          email: data.email || user.email || '',
+          verifiedAt: data.verifiedAt || new Date().toISOString(),
+        });
+        return true;
+      }
+      setServerAdminVerified(null);
+      return false;
+    } catch {
+      // Fallback to client verified admin check only if server is temporarily unreachable
+      const clientAllowed = Boolean(
+        user.emailVerified && (isSuperAdminUser(user) || isBootstrappedAdminUser(user))
+      );
+      if (clientAllowed) {
+        setServerAdminVerified({
+          verified: true,
+          isSuperAdmin: isSuperAdminUser(user),
+          email: user.email || '',
+          verifiedAt: new Date().toISOString(),
+        });
+      }
+      return clientAllowed;
+    } finally {
+      setVerifyingServerAuth(false);
+    }
+  }
 
   async function refreshErpBootstrap(
     nextRegime: ErpTaxRegime = erpTaxRegime,
     nextPeriod: 'all' | 'this_month' | 'this_quarter' = erpTaxPeriod
   ) {
+    setErpLoading(true);
+    setErpError(null);
     try {
       const res = await fetch(
         `/api/erp/bootstrap?regime=${encodeURIComponent(nextRegime)}&period=${encodeURIComponent(nextPeriod)}`
       );
-      if (res.ok) {
-        const data = await res.json();
-        setErpData(data);
+      if (!res.ok) {
+        throw new Error(`Không thể tải dữ liệu ERP (HTTP ${res.status}).`);
       }
-    } catch {
-      // Keep previous ERP state on transient error
+      const raw = await res.json();
+      const data = raw && typeof raw === 'object' && 'data' in raw && raw.data ? raw.data : raw;
+      if (data && data.taxReport) {
+        setErpData(data);
+      } else {
+        throw new Error('Dữ liệu báo cáo tài chính ERP chưa hợp lệ.');
+      }
+    } catch (err) {
+      setErpError(err instanceof Error ? err.message : 'Không thể kết nối máy chủ ERP.');
+    } finally {
+      setErpLoading(false);
     }
   }
 
@@ -218,27 +303,55 @@ export function BackendCmsPortal({
     setSaveBanner(null);
     try {
       const res = await fetch('/api/system/seed-all', { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.erp) {
-          setErpData(data.erp);
-        } else {
-          await refreshErpBootstrap();
-        }
-        if (data.cms) {
-          setDraft(data.cms);
-          onCmsUpdated(data.cms);
-        }
-        const s = data.summary;
-        setSaveBanner({
-          type: 'ok',
-          text: s
-            ? `Đã nạp toàn bộ Mockdata chuẩn FE + BE: ${s.backendErpAndGovernance.erpCatalogProducts} SP POS, ${s.backendErpAndGovernance.erpPosOrders} đơn 5 cổng VN, ${s.backendErpAndGovernance.erpCashbookEntries} bút toán Sổ Quỹ, ${s.frontend.onlineAssignments} đề thi online (${s.frontend.onlineSubmissions} bài nộp), ${s.classroomAndRoles.activeSessions} phiên lớp & ${s.classroomAndRoles.securityAlerts} cảnh báo bảo mật!`
-            : 'Đã nạp toàn bộ Bộ Dữ Liệu Kiểm Thử Chuẩn cho toàn dự án Frontend & Backend!',
-        });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `Không thể nạp dữ liệu mẫu (HTTP ${res.status}).`);
       }
+      if (data.erp && data.erp.taxReport) {
+        setErpData(data.erp);
+      } else {
+        await refreshErpBootstrap();
+      }
+      const s = data.summary;
+      const okMsg = s
+        ? `Đã nạp đầy đủ Dữ Liệu Mẫu FE + BE (${s.backendErpAndGovernance.erpCatalogProducts} SP POS, ${s.backendErpAndGovernance.erpPosOrders} đơn 5 cổng VN, ${s.frontend.onlineAssignments} đề thi online / Meet, ${s.classroomAndRoles.students} học sinh ZPD). Thông tin & Giao diện Frontend của bạn được giữ nguyên 100%!`
+        : 'Đã nạp toàn bộ Bộ Dữ Liệu Mẫu Chuẩn cho Frontend & Backend (giữ nguyên thông tin & giao diện Frontend)!';
+      setSaveBanner({ type: 'ok', text: okMsg });
+      toast.success(okMsg);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Lỗi khi nạp dữ liệu mẫu.';
+      setSaveBanner({ type: 'err', text: errMsg });
+      toast.error(errMsg);
     } finally {
       setErpSeeding(false);
+    }
+  }
+
+  async function handleClearAllSampleData() {
+    setClearingSampleData(true);
+    setSaveBanner(null);
+    try {
+      const res = await fetch('/api/system/clear-sample-data', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `Không thể xoá dữ liệu mẫu (HTTP ${res.status}).`);
+      }
+      if (data.erp && data.erp.taxReport) {
+        setErpData(data.erp);
+      } else {
+        await refreshErpBootstrap();
+      }
+      setSidebarConfirmClear(false);
+      const okMsg =
+        'Đã xoá toàn bộ dữ liệu mẫu và trả hệ thống về hiện trạng sạch ban đầu. Toàn bộ Thông tin, Thương hiệu & Giao diện Frontend của bạn vẫn được bảo toàn 100%!';
+      setSaveBanner({ type: 'ok', text: okMsg });
+      toast.success(okMsg);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Lỗi khi xoá dữ liệu mẫu.';
+      setSaveBanner({ type: 'err', text: errMsg });
+      toast.error(errMsg);
+    } finally {
+      setClearingSampleData(false);
     }
   }
 
@@ -345,6 +458,8 @@ export function BackendCmsPortal({
     setDraft({
       ...FALLBACK_CMS,
       ...cms,
+      contact: { ...DEFAULT_CMS_CONTACT, ...(cms.contact || {}) },
+      appearance: { ...DEFAULT_CMS_APPEARANCE, ...(cms.appearance || {}) },
       faculty: cms.faculty && cms.faculty.length > 0 ? cms.faculty : FALLBACK_CMS.faculty || [],
     });
   }, [cms]);
@@ -352,17 +467,28 @@ export function BackendCmsPortal({
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
+      setAuthError(null);
       if (user) {
         try {
-          const p = await ensureUserProfile(user);
-          setProfile(p);
+          const [verified] = await Promise.all([
+            verifyAdminWithServer(user),
+            ensureUserProfile(user)
+              .then((p) => setProfile(p))
+              .catch(() => null),
+          ]);
+          if (!verified && !isSuperAdminUser(user) && !isBootstrappedAdminUser(user)) {
+            setAuthError(
+              `Tài khoản Google ${user.email || ''} chưa nằm trong danh sách Quản trị viên được xác thực (${SUPER_ADMIN_EMAIL}, ${OFFICIAL_ADMIN_EMAIL}).`
+            );
+          }
         } catch (err) {
           setAuthError(
-            err instanceof Error ? err.message : 'Không thể xác thực hồ sơ quản trị trên Firestore.'
+            err instanceof Error ? err.message : 'Không thể xác thực tài khoản quản trị qua Google.'
           );
         }
       } else {
         setProfile(null);
+        setServerAdminVerified(null);
       }
       setAuthReady(true);
     });
@@ -395,15 +521,21 @@ export function BackendCmsPortal({
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
-      const p = await ensureUserProfile(user);
-      setProfile(p);
-      const allowed = isSuperAdminUser(user) || isBootstrappedAdminUser(user) || p.role === 'admin';
+      const [verified, p] = await Promise.all([
+        verifyAdminWithServer(user),
+        ensureUserProfile(user).catch(() => null),
+      ]);
+      if (p) setProfile(p);
+      const allowed =
+        verified ||
+        (user.emailVerified &&
+          (isSuperAdminUser(user) || isBootstrappedAdminUser(user) || p?.role === 'admin'));
       if (!allowed) {
         setAuthError(
-          `Tài khoản ${user.email || ''} chưa được cấp quyền Quản trị Backend. Chỉ SuperAdmin (${SUPER_ADMIN_EMAIL}) hoặc Admin (${OFFICIAL_ADMIN_EMAIL}) mới có quyền xuất bản trực tiếp.`
+          `Tài khoản Google ${user.email || ''} chưa được cấp quyền Quản trị tại /admin. Chỉ SuperAdmin (${SUPER_ADMIN_EMAIL}) hoặc Admin (${OFFICIAL_ADMIN_EMAIL}) mới có quyền truy cập.`
         );
       } else {
-        setPreviewMode(false);
+        toast.success(`Xác thực Google Admin thành công (${user.email}).`);
       }
     } catch (err) {
       setAuthError(
@@ -417,7 +549,7 @@ export function BackendCmsPortal({
   async function handleSignOut() {
     await signOut(auth);
     setProfile(null);
-    setPreviewMode(false);
+    setServerAdminVerified(null);
   }
 
   async function handleReloadLatestCms() {
@@ -496,34 +628,45 @@ export function BackendCmsPortal({
         return;
       }
 
-      // 2. If signed in as verified SuperAdmin or Admin, persist permanently to Cloud Firestore + Audit Log
+      if (!cmsRes || !cmsRes.ok) {
+        const errJson = (await cmsRes?.json().catch(() => ({}))) as { error?: string };
+        throw new Error(
+          errJson.error || `Không thể lưu lên máy chủ (HTTP ${cmsRes?.status || 'network'}).`
+        );
+      }
+
+      const savedFromServer = (await cmsRes.json().catch(() => payload)) as CmsData;
+
+      // 2. Also mirror permanently to Cloud Firestore + Audit Log when profile is available
       if (hasBackendAccess && profile) {
         await saveSiteCmsAndAudit({
           actor: profile,
-          cms: payload,
+          cms: savedFromServer,
           summary:
             customSummary ||
-            `Cập nhật nội dung website chính thức ${payload.domain || BRAND_CONFIG.domain} qua TKS Backend CMS`,
+            `Cập nhật thông tin & giao diện Frontend ${savedFromServer.domain || BRAND_CONFIG.domain} qua /admin`,
+        }).catch(() => {
+          // Server atomic JSON persistence already succeeded
         });
-        setDraft(payload);
-        onCmsUpdated(payload);
-        const okText =
-          lang === 'vi'
-            ? 'Đã lưu vĩnh viễn & đồng bộ tức thì ra trang chính thức toankhaisang.app.'
-            : 'Published permanently and synced live to toankhaisang.app.';
-        setSaveBanner({ type: 'ok', text: okText });
-        toast.success(okText);
-      } else {
-        // Local preview mode update
-        setDraft(payload);
-        onCmsUpdated(payload);
-        const previewText =
-          lang === 'vi'
-            ? 'Đã cập nhật trên máy chủ cục bộ. Hãy đăng nhập SuperAdmin/Admin để lưu vĩnh viễn lên Cloud.'
-            : 'Applied to local runtime. Sign in as SuperAdmin/Admin to publish permanently.';
-        setSaveBanner({ type: 'ok', text: previewText });
-        toast.info(previewText);
       }
+
+      setDraft({
+        ...FALLBACK_CMS,
+        ...savedFromServer,
+        contact: { ...DEFAULT_CMS_CONTACT, ...(savedFromServer.contact || {}) },
+        appearance: { ...DEFAULT_CMS_APPEARANCE, ...(savedFromServer.appearance || {}) },
+        faculty:
+          savedFromServer.faculty && savedFromServer.faculty.length > 0
+            ? savedFromServer.faculty
+            : baseCms.faculty || FALLBACK_CMS.faculty || [],
+      });
+      onCmsUpdated(savedFromServer);
+      const okText =
+        lang === 'vi'
+          ? 'Đã lưu vĩnh viễn Thông tin & Giao diện Frontend và đồng bộ tức thì ra trang chủ!'
+          : 'Published permanently and synced live to the frontend.';
+      setSaveBanner({ type: 'ok', text: okText });
+      toast.success(okText);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Không thể lưu cấu hình CMS.';
       setSaveBanner({ type: 'err', text: errMsg });
@@ -531,18 +674,6 @@ export function BackendCmsPortal({
     } finally {
       setSaving(false);
     }
-  }
-
-  async function handleResetMockdataPhase2() {
-    const freshMock: CmsData = {
-      ...FALLBACK_CMS,
-      updatedAt: new Date().toISOString(),
-    };
-    setDraft(freshMock);
-    await handleSaveAll(
-      'Khởi tạo & đồng bộ bộ Mockdata Chính thức TKS (Giai đoạn 2 · toankhaisang.app)',
-      freshMock
-    );
   }
 
   async function handleRoleUpdate(target: UserProfileRecord, nextRole: OpsRole) {
@@ -706,9 +837,9 @@ export function BackendCmsPortal({
   }
 
   // =========================================================================
-  // LOGIN GATE (when not authenticated as SuperAdmin/Admin and not in Preview)
+  // GOOGLE AUTHENTICATION VERIFICATION GATE (/admin)
   // =========================================================================
-  if (!hasBackendAccess && !previewMode) {
+  if (!hasBackendAccess) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-[#0F2D52] flex flex-col">
         <header className="bg-white border-b border-slate-200">
@@ -722,7 +853,7 @@ export function BackendCmsPortal({
               <span>Quay lại toankhaisang.app</span>
             </button>
             <span className="font-mono text-xs text-slate-500">
-              TKS Backend CMS · Giai đoạn 2
+              /admin · Google Authentication Verification
             </span>
           </div>
         </header>
@@ -733,15 +864,14 @@ export function BackendCmsPortal({
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-7 sm:p-9 flex flex-col justify-between space-y-6">
               <div>
                 <p className="font-mono text-xs font-semibold text-[#C8102E]">
-                  CỔNG QUẢN TRỊ BACKEND CMS CHÍNH THỨC · GIAI ĐOẠN 2
+                  CỔNG QUẢN TRỊ CHÍNH THỨC (/admin) · GOOGLE AUTH VERIFICATION
                 </p>
                 <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F2D52] mt-2 leading-tight">
                   Quản trị toàn bộ nền tảng Toán Học Khai Sáng (TKS)
                 </h1>
                 <p className="text-sm text-slate-600 mt-3 leading-relaxed">
-                  Tên miền chính thức <strong className="font-mono text-[#0F2D52]">toankhaisang.app</strong> ·
-                  Slogan: <strong>Trao Trí Thức - Gửi Yêu Thương</strong> · Triết lý:{' '}
-                  <strong>Khai sáng cho trẻ - Hạnh phúc của thầy.</strong>
+                  Đường dẫn quản trị chuẩn <strong className="font-mono text-[#0F2D52]">/admin</strong> yêu cầu xác thực trực tiếp qua{' '}
+                  <strong>Google Authentication</strong> và kiểm tra chữ ký định danh trên máy chủ trước khi mở khóa bảng điều khiển ERP, Học vụ, Phòng thi và tuỳ chỉnh Giao diện Frontend.
                 </p>
               </div>
 
@@ -750,7 +880,7 @@ export function BackendCmsPortal({
                   <Crown className="w-4 h-4 text-[#C8102E] shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
                     <p className="font-semibold text-[#0F2D52]">
-                      SuperAdmin (Toàn quyền Hệ thống & Phân quyền)
+                      SuperAdmin (Toàn quyền Hệ thống, Dữ liệu mẫu &amp; Giao diện Frontend)
                     </p>
                     <p className="font-mono text-slate-600 mt-0.5">{SUPER_ADMIN_EMAIL}</p>
                   </div>
@@ -759,7 +889,7 @@ export function BackendCmsPortal({
                   <ShieldCheck className="w-4 h-4 text-[#0F2D52] shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
                     <p className="font-semibold text-[#0F2D52]">
-                      Admin Chính thức (Toàn quyền biên tập & xuất bản CMS)
+                      Admin Chính thức (Biên tập nội dung, POS, Học vụ &amp; Xuất bản)
                     </p>
                     <p className="font-mono text-slate-600 mt-0.5">{OFFICIAL_ADMIN_EMAIL}</p>
                   </div>
@@ -767,20 +897,26 @@ export function BackendCmsPortal({
               </div>
             </div>
 
-            {/* Right Login Box */}
+            {/* Right Google Verification Box */}
             <div className="lg:col-span-5 bg-[#0F2D52] text-white rounded-xl p-7 sm:p-8 flex flex-col justify-between space-y-6">
               <div className="space-y-3">
                 <div className="w-10 h-10 rounded-lg bg-white/10 flex items-center justify-center">
                   <Lock className="w-5 h-5 text-white" aria-hidden="true" />
                 </div>
                 <h2 className="font-display text-xl font-bold text-white">
-                  Đăng nhập Quản trị Backend
+                  Xác thực Quản trị qua Google
                 </h2>
                 <p className="text-xs text-slate-200 leading-relaxed">
-                  Xác thực qua Google Firebase Auth để mở khóa quyền lưu trực tiếp lên Cloud Firestore
-                  và ghi nhận Nhật ký kiểm toán (Audit Log).
+                  Nhấn đăng nhập bằng tài khoản Google đã được cấp quyền Admin để xác minh token trực tiếp với máy chủ và mở trang quản trị <span className="font-mono text-white">/admin</span>.
                 </p>
               </div>
+
+              {verifyingServerAuth && (
+                <div className="p-3 rounded-lg bg-white/10 border border-white/20 text-xs text-slate-100 flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>Đang xác thực chữ ký Google ID Token với máy chủ...</span>
+                </div>
+              )}
 
               {authError && (
                 <div className="p-3 rounded-lg bg-red-950/60 border border-red-400/40 text-xs text-red-100 flex items-start gap-2">
@@ -792,36 +928,31 @@ export function BackendCmsPortal({
               <div className="space-y-3">
                 <button
                   type="button"
-                  disabled={authLoading || !authReady}
+                  disabled={authLoading || !authReady || verifyingServerAuth}
                   onClick={() => void handleGoogleLogin()}
-                  className="w-full min-h-[46px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="w-full min-h-[48px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
-                  {authLoading ? (
+                  {authLoading || verifyingServerAuth ? (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                   ) : (
                     <LogIn className="w-4 h-4" aria-hidden="true" />
                   )}
-                  <span>Đăng nhập Google (SuperAdmin / Admin)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode(true)}
-                  className="w-full min-h-[42px] px-4 rounded-lg border border-white/25 hover:bg-white/10 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                >
-                  <Database className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Mở CMS Chạy thử Mockdata (Local Preview)</span>
+                  <span>Đăng nhập Google (Admin Verification)</span>
                 </button>
 
                 {authUser && !hasBackendAccess && (
                   <button
                     type="button"
                     onClick={() => void handleSignOut()}
-                    className="w-full text-xs text-slate-300 hover:text-white underline cursor-pointer pt-1"
+                    className="w-full min-h-[40px] px-3 rounded-lg border border-white/25 hover:bg-white/10 text-xs text-slate-200 hover:text-white cursor-pointer transition-colors"
                   >
-                    Đăng xuất tài khoản {authUser.email} để đổi tài khoản quản trị
+                    Đăng xuất {authUser.email} để đổi tài khoản Google Admin
                   </button>
                 )}
+
+                <p className="text-[11px] text-slate-300 text-center pt-1">
+                  Bảo vệ bởi Google Firebase Auth + Kiểm tra X.509 phía máy chủ
+                </p>
               </div>
             </div>
           </div>
@@ -834,7 +965,7 @@ export function BackendCmsPortal({
   // AUTHENTICATED / PREVIEW BACKEND ERP & CMS WORKSPACE (4-PILLAR CONSOLIDATED)
   // =========================================================================
   const CMS_SUB_TABS: Array<{ id: BackendTab; label: string; icon: typeof Layers }> = [
-    { id: 'brand', label: 'Thương hiệu & Hero', icon: Sparkles },
+    { id: 'brand', label: 'Thông tin & Giao diện Frontend', icon: Palette },
     { id: 'courses', label: `Chương trình (${draft.courses.length})`, icon: BookOpen },
     { id: 'faculty', label: `Giảng viên (${facultyList.length})`, icon: Users },
     { id: 'articles', label: `Bài viết (${draft.articles.length})`, icon: FileText },
@@ -1171,16 +1302,53 @@ export function BackendCmsPortal({
             </button>
             <button
               type="button"
-              disabled={erpSeeding}
+              disabled={erpSeeding || clearingSampleData}
               onClick={() => {
                 setMobileMenuOpen(false);
                 void handleResetFullErpSeed();
               }}
-              className="w-full min-h-[38px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0F2D52] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full min-h-[38px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0F2D52] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Database className="w-3.5 h-3.5" />
-              <span>{erpSeeding ? 'Đang nạp...' : 'Nạp Mockdata FE + BE'}</span>
+              <span>{erpSeeding ? 'Đang nạp...' : 'Nạp Dữ Liệu Mẫu FE + BE'}</span>
             </button>
+            {!sidebarConfirmClear ? (
+              <button
+                type="button"
+                disabled={erpSeeding || clearingSampleData}
+                onClick={() => setSidebarConfirmClear(true)}
+                className="w-full min-h-[38px] px-2.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-[#C8102E] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Xoá Dữ Liệu Mẫu</span>
+              </button>
+            ) : (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 space-y-2 text-[11px]">
+                <p className="font-semibold text-rose-900 leading-snug">
+                  Xoá dữ liệu mẫu? (Giữ nguyên 100% Thông tin &amp; Giao diện Frontend)
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSidebarConfirmClear(false)}
+                    className="flex-1 h-7 rounded bg-white border border-slate-300 text-slate-700 font-semibold cursor-pointer"
+                  >
+                    Huỷ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingSampleData}
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void handleClearAllSampleData();
+                    }}
+                    className="flex-1 h-7 rounded bg-[#C8102E] text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {clearingSampleData ? 'Đang xoá...' : 'Xoá ngay'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1382,7 +1550,7 @@ export function BackendCmsPortal({
               ) : (
                 <Save className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span className="hidden xs:inline sm:inline">{hasBackendAccess ? 'Lưu CMS' : 'Lưu'}</span>
+              <span className="hidden sm:inline">Lưu Frontend</span>
             </button>
 
             {authUser ? (
@@ -1553,133 +1721,535 @@ export function BackendCmsPortal({
             </div>
           )}
 
-          {/* TAB 1: BRAND, SLOGAN, PHILOSOPHY & HERO */}
-          {activeTab === 'brand' && (
-            <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-              <div>
-                <h2 className="font-display text-lg font-bold text-[#0F2D52]">
-                  Bản sắc Thương hiệu, Triết lý Dạy học & Phần mở đầu (Hero)
-                </h2>
-                <p className="text-xs text-slate-600 mt-1">
-                  Chỉnh sửa tên thương hiệu, viết tắt (TKS), tên miền, Slogan, Triết lý dạy học và toàn bộ tiêu đề trang chủ.
-                </p>
-              </div>
+          {/* TAB 1: FRONTEND BRAND, CONTACT INFO & VISUAL APPEARANCE (PRESERVED WHEN CLEARING SAMPLE DATA) */}
+          {activeTab === 'brand' && (() => {
+            const activeContact = { ...DEFAULT_CMS_CONTACT, ...(draft.contact || {}) };
+            const activeAppearance = { ...DEFAULT_CMS_APPEARANCE, ...(draft.appearance || {}) };
+            const THEME_PRESETS = [
+              { id: 'tks_classic', name: 'Xanh Navy & Đỏ TKS (Mặc định)', primary: '#0F2D52', accent: '#C8102E', surface: '#F8FAFC' },
+              { id: 'emerald_edu', name: 'Xanh Học Thuật & Lục Bảo', primary: '#0B3B2E', accent: '#D97706', surface: '#F7FAF8' },
+              { id: 'indigo_stem', name: 'Chàm Hiện Đại & Cam Sáng', primary: '#1E1B4B', accent: '#E11D48', surface: '#F8FAFC' },
+              { id: 'slate_pro', name: 'Đá Phiến Tối Giản & Xanh Lam', primary: '#1E293B', accent: '#0284C7', surface: '#F8FAFC' },
+            ];
+            return (
+              <section className="space-y-5">
+                {/* Protection notice */}
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-950">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">
+                        Cấu hình Thông tin &amp; Giao diện Frontend được lưu độc lập khỏi Dữ liệu mẫu
+                      </p>
+                      <p className="text-emerald-800 mt-0.5">
+                        Mọi thay đổi thương hiệu, liên hệ, bảng màu, logo và bố cục trang chủ dưới đây sẽ được giữ nguyên 100% kể cả khi bấm <strong>Xoá Dữ Liệu Mẫu</strong> hoặc <strong>Nạp Dữ Liệu Mẫu</strong>.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveAll()}
+                    className="h-9 px-4 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{saving ? 'Đang lưu...' : 'Lưu & Áp dụng ngay'}</span>
+                  </button>
+                </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Tên thương hiệu</span>
-                  <input
-                    type="text"
-                    value={draft.brandName || BRAND_CONFIG.name}
-                    onChange={(e) => setDraft({ ...draft, brandName: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Tên viết tắt</span>
-                  <input
-                    type="text"
-                    value={draft.brandShortName || BRAND_CONFIG.shortName}
-                    onChange={(e) => setDraft({ ...draft, brandShortName: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
-                  />
-                </label>
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Tên miền chính thức</span>
-                  <input
-                    type="text"
-                    value={draft.domain || BRAND_CONFIG.domain}
-                    onChange={(e) => setDraft({ ...draft, domain: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
-                  />
-                </label>
-              </div>
+                {/* Card 1: Brand & Hero */}
+                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+                      1. Bản sắc Thương hiệu, Triết lý &amp; Nội dung Hero
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Chỉnh sửa tên thương hiệu, viết tắt, tên miền, Slogan, Triết lý dạy học và tiêu đề mở đầu trang chủ.
+                    </p>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Slogan chính thức (Tiếng Việt)</span>
-                  <input
-                    type="text"
-                    value={draft.sloganVi || BRAND_CONFIG.sloganVi}
-                    onChange={(e) => setDraft({ ...draft, sloganVi: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Triết lý dạy học TKS (Tiếng Việt)</span>
-                  <input
-                    type="text"
-                    value={draft.philosophyVi || BRAND_CONFIG.philosophyVi}
-                    onChange={(e) => setDraft({ ...draft, philosophyVi: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Tên thương hiệu</span>
+                      <input
+                        type="text"
+                        value={draft.brandName ?? BRAND_CONFIG.name}
+                        onChange={(e) => setDraft({ ...draft, brandName: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Tên viết tắt</span>
+                      <input
+                        type="text"
+                        value={draft.brandShortName ?? BRAND_CONFIG.shortName}
+                        onChange={(e) => setDraft({ ...draft, brandShortName: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Tên miền chính thức</span>
+                      <input
+                        type="text"
+                        value={draft.domain ?? BRAND_CONFIG.domain}
+                        onChange={(e) => setDraft({ ...draft, domain: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Thanh thông báo trên cùng (VI)</span>
-                  <input
-                    type="text"
-                    value={draft.announcementVi}
-                    onChange={(e) => setDraft({ ...draft, announcementVi: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Thanh thông báo trên cùng (EN)</span>
-                  <input
-                    type="text"
-                    value={draft.announcementEn}
-                    onChange={(e) => setDraft({ ...draft, announcementEn: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Slogan chính thức (Tiếng Việt)</span>
+                      <input
+                        type="text"
+                        value={draft.sloganVi ?? BRAND_CONFIG.sloganVi}
+                        onChange={(e) => setDraft({ ...draft, sloganVi: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Triết lý dạy học TKS (Tiếng Việt)</span>
+                      <input
+                        type="text"
+                        value={draft.philosophyVi ?? BRAND_CONFIG.philosophyVi}
+                        onChange={(e) => setDraft({ ...draft, philosophyVi: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Tiêu đề lớn Hero (VI)</span>
-                  <input
-                    type="text"
-                    value={draft.heroHeadlineVi}
-                    onChange={(e) => setDraft({ ...draft, heroHeadlineVi: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Tiêu đề lớn Hero (EN)</span>
-                  <input
-                    type="text"
-                    value={draft.heroHeadlineEn}
-                    onChange={(e) => setDraft({ ...draft, heroHeadlineEn: e.target.value })}
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Thanh thông báo trên cùng (VI)</span>
+                      <input
+                        type="text"
+                        value={draft.announcementVi}
+                        onChange={(e) => setDraft({ ...draft, announcementVi: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Thanh thông báo trên cùng (EN)</span>
+                      <input
+                        type="text"
+                        value={draft.announcementEn}
+                        onChange={(e) => setDraft({ ...draft, announcementEn: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Đoạn giới thiệu Hero (VI)</span>
-                  <textarea
-                    rows={3}
-                    value={draft.heroSubheadVi}
-                    onChange={(e) => setDraft({ ...draft, heroSubheadVi: e.target.value })}
-                    className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#0F2D52]">Đoạn giới thiệu Hero (EN)</span>
-                  <textarea
-                    rows={3}
-                    value={draft.heroSubheadEn}
-                    onChange={(e) => setDraft({ ...draft, heroSubheadEn: e.target.value })}
-                    className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
-                  />
-                </label>
-              </div>
-            </section>
-          )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Tiêu đề lớn Hero (VI)</span>
+                      <input
+                        type="text"
+                        value={draft.heroHeadlineVi}
+                        onChange={(e) => setDraft({ ...draft, heroHeadlineVi: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Tiêu đề lớn Hero (EN)</span>
+                      <input
+                        type="text"
+                        value={draft.heroHeadlineEn}
+                        onChange={(e) => setDraft({ ...draft, heroHeadlineEn: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Đoạn giới thiệu Hero (VI)</span>
+                      <textarea
+                        rows={3}
+                        value={draft.heroSubheadVi}
+                        onChange={(e) => setDraft({ ...draft, heroSubheadVi: e.target.value })}
+                        className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="block space-y-1.5 text-xs">
+                      <span className="font-semibold text-[#0F2D52]">Đoạn giới thiệu Hero (EN)</span>
+                      <textarea
+                        rows={3}
+                        value={draft.heroSubheadEn}
+                        onChange={(e) => setDraft({ ...draft, heroSubheadEn: e.target.value })}
+                        className="w-full p-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Card 2: Frontend Visual Theme, Logo & Layout Controls */}
+                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#0F2D52] flex items-center gap-2">
+                      <Palette className="w-5 h-5 text-[#C8102E]" />
+                      <span>2. Tuỳ chỉnh Giao diện, Bảng màu, Logo &amp; Khối hiển thị Frontend</span>
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Thay đổi màu chủ đạo, màu nhấn, phong cách thanh điều hướng, logo thương hiệu và bật/tắt từng khu vực trên trang chủ công khai.
+                    </p>
+                  </div>
+
+                  {/* Color Presets */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-[#0F2D52]">Chọn nhanh Bộ màu Giao diện</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {THEME_PRESETS.map((p) => {
+                        const isSelected =
+                          activeAppearance.primaryColor.toLowerCase() === p.primary.toLowerCase() &&
+                          activeAppearance.accentColor.toLowerCase() === p.accent.toLowerCase();
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                appearance: {
+                                  ...activeAppearance,
+                                  primaryColor: p.primary,
+                                  accentColor: p.accent,
+                                  surfaceColor: p.surface,
+                                },
+                              })
+                            }
+                            className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'border-[#0F2D52] bg-slate-50 ring-1 ring-[#0F2D52]'
+                                : 'border-slate-200 hover:border-slate-400 bg-white'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 mb-1.5">
+                              <span className="w-5 h-5 rounded border border-black/10" style={{ backgroundColor: p.primary }} />
+                              <span className="w-5 h-5 rounded border border-black/10" style={{ backgroundColor: p.accent }} />
+                              <span className="w-5 h-5 rounded border border-slate-300" style={{ backgroundColor: p.surface }} />
+                            </div>
+                            <p className="text-[11px] font-semibold text-[#0F2D52] leading-snug">{p.name}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Custom Hex Pickers + Header Style */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52]">Màu chủ đạo (Primary)</span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={activeAppearance.primaryColor}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              appearance: { ...activeAppearance, primaryColor: e.target.value },
+                            })
+                          }
+                          className="w-10 h-10 rounded border border-slate-300 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={activeAppearance.primaryColor}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              appearance: { ...activeAppearance, primaryColor: e.target.value },
+                            })
+                          }
+                          className="flex-1 h-10 px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-[#0F2D52]"
+                        />
+                      </div>
+                    </label>
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52]">Màu nhấn nút CTA (Accent)</span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={activeAppearance.accentColor}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              appearance: { ...activeAppearance, accentColor: e.target.value },
+                            })
+                          }
+                          className="w-10 h-10 rounded border border-slate-300 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={activeAppearance.accentColor}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              appearance: { ...activeAppearance, accentColor: e.target.value },
+                            })
+                          }
+                          className="flex-1 h-10 px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-[#0F2D52]"
+                        />
+                      </div>
+                    </label>
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52]">Màu nền trang (Surface)</span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={activeAppearance.surfaceColor}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              appearance: { ...activeAppearance, surfaceColor: e.target.value },
+                            })
+                          }
+                          className="w-10 h-10 rounded border border-slate-300 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={activeAppearance.surfaceColor}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              appearance: { ...activeAppearance, surfaceColor: e.target.value },
+                            })
+                          }
+                          className="flex-1 h-10 px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-[#0F2D52]"
+                        />
+                      </div>
+                    </label>
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52]">Kiểu Thanh Header</span>
+                      <select
+                        value={activeAppearance.headerStyle}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            appearance: {
+                              ...activeAppearance,
+                              headerStyle: e.target.value === 'navy' ? 'navy' : 'light',
+                            },
+                          })
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52]"
+                      >
+                        <option value="light">Nền Trắng sáng (Thanh lịch)</option>
+                        <option value="navy">Nền Màu Chủ Đạo (Đậm nổi bật)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {/* Logo Upload */}
+                  <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 flex flex-wrap items-center justify-between gap-4 text-xs">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {activeAppearance.logoDataUrl ? (
+                        <img
+                          src={activeAppearance.logoDataUrl}
+                          alt="Logo Frontend"
+                          className="h-11 w-auto max-w-[140px] object-contain rounded border border-slate-200 bg-white p-1"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-lg bg-white border border-dashed border-slate-300 flex items-center justify-center text-slate-400">
+                          <Upload className="w-4 h-4" />
+                        </div>
+                      )}
+                      <div>
+                        <p className="font-bold text-[#0F2D52]">Logo hiển thị trên Header Frontend</p>
+                        <p className="text-[11px] text-slate-500">
+                          Tải ảnh PNG/SVG/JPG (&lt; 250KB) để hiển thị cạnh tên thương hiệu trên trang chủ.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="h-9 px-3 rounded-lg bg-white border border-slate-300 hover:border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Tải Logo lên</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            if (file.size > 250 * 1024) {
+                              toast.warning('Vui lòng chọn ảnh logo nhỏ hơn 250KB.');
+                              return;
+                            }
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === 'string') {
+                                setDraft({
+                                  ...draft,
+                                  appearance: { ...activeAppearance, logoDataUrl: reader.result },
+                                });
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                      </label>
+                      {activeAppearance.logoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              appearance: { ...activeAppearance, logoDataUrl: '' },
+                            })
+                          }
+                          className="h-9 px-3 rounded-lg border border-rose-200 text-[#C8102E] hover:bg-rose-50 font-semibold cursor-pointer"
+                        >
+                          Gỡ Logo
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Section Visibility Toggles */}
+                  <div className="space-y-2 text-xs">
+                    <p className="font-semibold text-[#0F2D52]">Bật / Tắt các khối nội dung trên Trang chủ</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {(
+                        [
+                          ['showPromoBar', 'Thanh Ưu đãi đầu trang'],
+                          ['showTutorSection', 'Khu vực Gia sư Toán tương tác'],
+                          ['showOutcomesSection', 'Khu vực Kết quả học tập học sinh'],
+                          ['showArticlesSection', 'Khu vực Bài viết & Thư viện học thuật'],
+                          ['showFaqSection', 'Khu vực Câu hỏi thường gặp (FAQ)'],
+                        ] as const
+                      ).map(([field, label]) => (
+                        <label
+                          key={field}
+                          className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 bg-white cursor-pointer hover:bg-slate-50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={activeAppearance[field]}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                appearance: { ...activeAppearance, [field]: e.target.checked },
+                              })
+                            }
+                          />
+                          <span className="font-medium text-[#0F2D52]">{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1.5 text-xs">
+                    <span className="font-semibold text-[#0F2D52]">Ghi chú chân trang bổ sung (Footer Note · VI)</span>
+                    <input
+                      type="text"
+                      placeholder="VD: Cơ sở đào tạo Toán tư duy ZPD chuẩn Chương trình GDPT 2018..."
+                      value={activeAppearance.footerNoteVi ?? ''}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          appearance: { ...activeAppearance, footerNoteVi: e.target.value },
+                        })
+                      }
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                    />
+                  </label>
+                </div>
+
+                {/* Card 3: Contact Info */}
+                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 text-xs">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#0F2D52]">
+                      3. Thông tin Liên hệ Hiển thị trên Frontend
+                    </h2>
+                    <p className="text-slate-600 mt-1">
+                      Hiển thị trực tiếp ở chân trang chủ và các khu vực tư vấn tuyển sinh.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52] inline-flex items-center gap-1">
+                        <Phone className="w-3.5 h-3.5 text-[#C8102E]" /> Hotline tư vấn
+                      </span>
+                      <input
+                        type="text"
+                        value={activeContact.hotline}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            contact: { ...activeContact, hotline: e.target.value },
+                          })
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52] inline-flex items-center gap-1">
+                        <Mail className="w-3.5 h-3.5 text-[#C8102E]" /> Email liên hệ
+                      </span>
+                      <input
+                        type="email"
+                        value={activeContact.email}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            contact: { ...activeContact, email: e.target.value },
+                          })
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52]">Giờ làm việc</span>
+                      <input
+                        type="text"
+                        value={activeContact.workingHoursVi}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            contact: { ...activeContact, workingHoursVi: e.target.value },
+                          })
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52] inline-flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-[#C8102E]" /> Địa chỉ cơ sở (VI)
+                      </span>
+                      <input
+                        type="text"
+                        value={activeContact.addressVi}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            contact: { ...activeContact, addressVi: e.target.value },
+                          })
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                    <label className="space-y-1.5">
+                      <span className="font-semibold text-[#0F2D52]">Đường dẫn Zalo OA / Tư vấn</span>
+                      <input
+                        type="url"
+                        value={activeContact.zaloUrl}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            contact: { ...activeContact, zaloUrl: e.target.value },
+                          })
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm text-[#0F2D52]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
 
           {/* TAB 2: COURSES & TUITION */}
           {activeTab === 'courses' && (
@@ -2463,6 +3033,38 @@ export function BackendCmsPortal({
             </section>
           )}
 
+          {(activeTab === 'erp_overview' ||
+            activeTab === 'erp_pos' ||
+            activeTab === 'erp_accounting' ||
+            activeTab === 'erp_marketing' ||
+            activeTab === 'erp_teacher_saas') &&
+            !erpData && (
+              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3">
+                {erpLoading ? (
+                  <>
+                    <Loader2 className="w-6 h-6 animate-spin text-[#0F2D52] mx-auto" />
+                    <p className="text-sm font-semibold text-[#0F2D52]">
+                      Đang tải dữ liệu phân hệ điều hành ERP...
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="w-6 h-6 text-[#C8102E] mx-auto" />
+                    <p className="text-sm font-semibold text-[#0F2D52]">
+                      {erpError || 'Không thể tải dữ liệu ERP lúc này.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void refreshErpBootstrap()}
+                      className="h-9 px-4 rounded-lg bg-[#0F2D52] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Thử tải lại
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
           {activeTab === 'erp_overview' && erpData && (
             <ErpExecutiveOverviewPanel
               taxReport={erpData.taxReport}
@@ -2471,7 +3073,9 @@ export function BackendCmsPortal({
               workLogs={erpData.teacherWorkLogs}
               lastSeededAt={erpData.lastSeededAt}
               seeding={erpSeeding}
+              clearingSampleData={clearingSampleData}
               onResetFullSeed={handleResetFullErpSeed}
+              onClearSampleData={handleClearAllSampleData}
               onJumpTab={(t) => setActiveTab(t as BackendTab)}
             />
           )}
@@ -2535,7 +3139,7 @@ export function BackendCmsPortal({
               surface="backend"
               mode="page"
               initialContextKey={isSuperAdmin ? 'superadmin' : 'admin'}
-              userUid={authUser?.uid || 'backend-preview'}
+              userUid={authUser?.uid || 'verified-admin'}
               userRoleLabel={isSuperAdmin ? 'SuperAdmin' : 'Admin / Giáo vụ'}
               onQuickAction={(actionId) => {
                 if (actionId === 'open_backend_platform') setActiveTab('platform_controls');
@@ -2556,7 +3160,7 @@ export function BackendCmsPortal({
 
           {activeTab === 'upgrade_inbox' && (
             <SuperAdminUpgradeInbox
-              isSuperAdmin={isSuperAdmin || previewMode}
+              isSuperAdmin={isSuperAdmin}
               actorName={authUser?.displayName || profile?.displayName || 'SuperAdmin TKS'}
               actorEmail={authUser?.email || SUPER_ADMIN_EMAIL}
               actorRole={isSuperAdmin ? 'superadmin' : 'admin'}

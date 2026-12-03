@@ -123,7 +123,7 @@ const HANDBOOK_GLOSSARY: GlossaryEntry[] = [
     level2ZpdDeep:
       'Tách biệt Clean Architecture giữa Tầng Lõi Thuần và Cổng Chính Sách AI giúp hệ thống phản hồi dưới 5ms, không tốn token, không ảo giác công thức và vẫn cho phép Thầy bật AI tăng cường cho từng module khi cần.',
     level3MasteryTips:
-      'Mọi thao tác bật/tắt công tắc AI hoặc phân quyền RBAC trong #backend đều yêu cầu quyền Admin/SuperAdmin xác thực phía máy chủ và được ghi vết đầy đủ trong Nhật ký Kiểm toán.',
+      'Mọi thao tác bật/tắt công tắc AI hoặc phân quyền RBAC trong /admin đều yêu cầu quyền Admin/SuperAdmin xác thực phía máy chủ và được ghi vết đầy đủ trong Nhật ký Kiểm toán.',
     practicalExample:
       'Trong giờ thi cao điểm, Thầy gạt chế độ tổng sang "100% Code Thuần" bằng một chạm để đảm bảo 100% học sinh nhận phản hồi tức thì, 0 lỗi quá tải API.',
     relatedConcepts: ['Clean Architecture', 'Quản trị AI theo Module', 'Phân quyền RBAC 5 cấp', 'Nhật ký kiểm toán'],
@@ -180,7 +180,7 @@ export function explainHandbookTermDeterministic(
   // Structured domain-contextual deterministic synthesis for any custom phrase
   const contextLabel =
     surface === 'backend'
-      ? 'phân hệ Quản trị & Vận hành Backend (#backend)'
+      ? 'phân hệ Quản trị & Vận hành Backend (/admin)'
       : 'không gian Học tập & Giảng dạy trực quan';
 
   return {

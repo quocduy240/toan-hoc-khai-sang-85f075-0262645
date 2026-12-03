@@ -374,6 +374,56 @@ interface CmsFaculty {
   philosophyEn: string;
 }
 
+interface CmsContactInfo {
+  hotline: string;
+  email: string;
+  zaloUrl: string;
+  addressVi: string;
+  addressEn: string;
+  workingHoursVi: string;
+}
+
+interface CmsFrontendAppearance {
+  primaryColor: string;
+  accentColor: string;
+  surfaceColor: string;
+  headerStyle: 'light' | 'navy';
+  heroStyle: 'editorial' | 'academic_card';
+  logoDataUrl?: string;
+  showPromoBar: boolean;
+  showTutorSection: boolean;
+  showOutcomesSection: boolean;
+  showArticlesSection: boolean;
+  showFaqSection: boolean;
+  footerNoteVi?: string;
+  footerNoteEn?: string;
+}
+
+const DEFAULT_CMS_CONTACT: CmsContactInfo = {
+  hotline: '0908 123 456',
+  email: 'toankhaisang@gmail.com',
+  zaloUrl: 'https://zalo.me',
+  addressVi: 'Cơ sở Phú Nhuận, TP. Hồ Chí Minh & Lớp học Trực tuyến Toàn quốc',
+  addressEn: 'Phu Nhuan Campus, Ho Chi Minh City & Nationwide Online ZPD Classes',
+  workingHoursVi: '08:00 – 21:00 (Thứ 2 – Chủ nhật)',
+};
+
+const DEFAULT_CMS_APPEARANCE: CmsFrontendAppearance = {
+  primaryColor: '#0F2D52',
+  accentColor: '#C8102E',
+  surfaceColor: '#F8FAFC',
+  headerStyle: 'light',
+  heroStyle: 'editorial',
+  logoDataUrl: '',
+  showPromoBar: true,
+  showTutorSection: true,
+  showOutcomesSection: true,
+  showArticlesSection: true,
+  showFaqSection: true,
+  footerNoteVi: '',
+  footerNoteEn: '',
+};
+
 interface CmsData {
   brandName?: string;
   brandShortName?: string;
@@ -388,6 +438,8 @@ interface CmsData {
   heroHeadlineEn: string;
   heroSubheadVi: string;
   heroSubheadEn: string;
+  contact?: CmsContactInfo;
+  appearance?: CmsFrontendAppearance;
   courses: CmsCourse[];
   faculty?: CmsFaculty[];
   faqs: CmsFaq[];
@@ -730,11 +782,57 @@ function createDefaultCms(): CmsData {
         'Available for grades 4–12 booking an entry diagnostic this month, backed by our 2-week full tuition refund guarantee.',
       validUntil: '31/12/2026',
     },
+    contact: { ...DEFAULT_CMS_CONTACT },
+    appearance: { ...DEFAULT_CMS_APPEARANCE },
     updatedAt: new Date().toISOString(),
   };
 }
 
-let cmsState: CmsData = createDefaultCms();
+const CMS_STATE_FILE = path.resolve(__dirname, '.tks-cms-state.json');
+
+function sanitizeHexColor(raw: unknown, fallback: string): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback;
+}
+
+function sanitizeSafeLogoUrl(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return '';
+  if (s.length > 350_000) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp|svg\+xml);/i.test(s)) return s;
+  return sanitizeSafeHttpUrl(s, 400);
+}
+
+function loadPersistedCmsState(): CmsData {
+  const def = createDefaultCms();
+  try {
+    if (fs.existsSync(CMS_STATE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(CMS_STATE_FILE, 'utf-8')) as Partial<CmsData>;
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.courses)) {
+        return {
+          ...def,
+          ...parsed,
+          contact: { ...DEFAULT_CMS_CONTACT, ...(parsed.contact || {}) },
+          appearance: { ...DEFAULT_CMS_APPEARANCE, ...(parsed.appearance || {}) },
+          faculty: Array.isArray(parsed.faculty) && parsed.faculty.length > 0 ? parsed.faculty : def.faculty,
+        };
+      }
+    }
+  } catch {
+    // Fallback cleanly to default CMS
+  }
+  return def;
+}
+
+function persistCmsState() {
+  try {
+    writeJsonFileAtomic(CMS_STATE_FILE, cmsState);
+  } catch (err) {
+    console.error('[CMS] Failed to persist cmsState:', err);
+  }
+}
+
+let cmsState: CmsData = loadPersistedCmsState();
 
 interface BookingRecord {
   ticketCode: string;
@@ -912,9 +1010,29 @@ app.get('/api/health', (_req: Request, res: Response) => {
 // 1B. Fullstack Layers 1-6 Parity Routes (RBAC, Audit Logs, Orders, VietQR Webhook, ZPD Mastery, Adaptive Worksheet)
 registerFullstackRoutes(app);
 
-// 2. CMS Content API (Hero, Courses, FAQs, Articles, SEO, Promotion)
+// 1B. Google Authentication Verification for /admin
+app.get('/api/auth/verify-admin', requireVerifiedAdmin, (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser!;
+  res.json({
+    ok: true,
+    verified: true,
+    provider: 'google_firebase_auth',
+    uid: authUser.uid,
+    email: authUser.email,
+    name: authUser.name,
+    isSuperAdmin: authUser.isSuperAdmin,
+    isAdmin: authUser.isAdmin,
+    verifiedAt: new Date().toISOString(),
+  });
+});
+
+// 2. CMS Content API (Hero, Contact, Frontend Appearance, Courses, FAQs, Articles, SEO, Promotion)
 app.get('/api/cms', (_req: Request, res: Response) => {
-  res.json(cmsState);
+  res.json({
+    ...cmsState,
+    contact: { ...DEFAULT_CMS_CONTACT, ...(cmsState.contact || {}) },
+    appearance: { ...DEFAULT_CMS_APPEARANCE, ...(cmsState.appearance || {}) },
+  });
 });
 
 app.put('/api/cms', requireVerifiedAdmin, (req: Request, res: Response) => {
@@ -1070,11 +1188,57 @@ app.put('/api/cms', requireVerifiedAdmin, (req: Request, res: Response) => {
     };
   }
 
+  if (body.contact && typeof body.contact === 'object') {
+    const c = body.contact as Record<string, unknown>;
+    const cur = { ...DEFAULT_CMS_CONTACT, ...(cmsState.contact || {}) };
+    nextState.contact = {
+      hotline: cleanText(c.hotline, 40) || cur.hotline,
+      email: cleanText(c.email, 120) || cur.email,
+      zaloUrl: sanitizeSafeHttpUrl(String(c.zaloUrl || ''), 240) || cur.zaloUrl,
+      addressVi: cleanText(c.addressVi, 220) || cur.addressVi,
+      addressEn: cleanText(c.addressEn, 220) || cur.addressEn,
+      workingHoursVi: cleanText(c.workingHoursVi, 100) || cur.workingHoursVi,
+    };
+  }
+
+  if (body.appearance && typeof body.appearance === 'object') {
+    const a = body.appearance as Record<string, unknown>;
+    const cur = { ...DEFAULT_CMS_APPEARANCE, ...(cmsState.appearance || {}) };
+    nextState.appearance = {
+      primaryColor: sanitizeHexColor(a.primaryColor, cur.primaryColor),
+      accentColor: sanitizeHexColor(a.accentColor, cur.accentColor),
+      surfaceColor: sanitizeHexColor(a.surfaceColor, cur.surfaceColor),
+      headerStyle: a.headerStyle === 'navy' ? 'navy' : 'light',
+      heroStyle: a.heroStyle === 'academic_card' ? 'academic_card' : 'editorial',
+      logoDataUrl:
+        typeof a.logoDataUrl === 'string'
+          ? sanitizeSafeLogoUrl(a.logoDataUrl)
+          : cur.logoDataUrl || '',
+      showPromoBar: typeof a.showPromoBar === 'boolean' ? a.showPromoBar : cur.showPromoBar,
+      showTutorSection:
+        typeof a.showTutorSection === 'boolean' ? a.showTutorSection : cur.showTutorSection,
+      showOutcomesSection:
+        typeof a.showOutcomesSection === 'boolean'
+          ? a.showOutcomesSection
+          : cur.showOutcomesSection,
+      showArticlesSection:
+        typeof a.showArticlesSection === 'boolean'
+          ? a.showArticlesSection
+          : cur.showArticlesSection,
+      showFaqSection: typeof a.showFaqSection === 'boolean' ? a.showFaqSection : cur.showFaqSection,
+      footerNoteVi:
+        typeof a.footerNoteVi === 'string' ? cleanText(a.footerNoteVi, 260) : cur.footerNoteVi || '',
+      footerNoteEn:
+        typeof a.footerNoteEn === 'string' ? cleanText(a.footerNoteEn, 260) : cur.footerNoteEn || '',
+    };
+  }
+
   cmsState = nextState;
+  persistCmsState();
   queueCloudflareEdgeDualWrite({
     collectionKey: 'cms_site',
     domainTier: 'cms',
-    category: 'Website CMS · Khóa học · Giảng viên · SEO',
+    category: 'Website CMS · Thông tin & Giao diện Frontend · SEO',
     payload: cmsState,
     isPublicKvSafe: true,
   });
@@ -1083,6 +1247,7 @@ app.put('/api/cms', requireVerifiedAdmin, (req: Request, res: Response) => {
 
 app.post('/api/cms/reset', requireVerifiedAdmin, (_req: Request, res: Response) => {
   cmsState = createDefaultCms();
+  persistCmsState();
   res.json(cmsState);
 });
 
@@ -8940,7 +9105,7 @@ const ERP_STATE_FILE = path.resolve(__dirname, '.tks-erp-pos-state.json');
 
 function loadErpState(): ErpSystemState {
   const loaded = loadJsonFile<ErpSystemState | null>(ERP_STATE_FILE, null);
-  if (loaded && Array.isArray(loaded.catalog) && loaded.catalog.length > 0) {
+  if (loaded && Array.isArray(loaded.catalog) && Array.isArray(loaded.orders)) {
     return loaded;
   }
   const seeded = createFullStandardizedErpSeed();
@@ -10203,13 +10368,33 @@ function getMasterSeedSummary() {
   };
 }
 
-function seedAllProjectMockdata() {
+const SAMPLE_DATA_STATUS_FILE = path.resolve(__dirname, '.tks-sample-data-status.json');
+
+interface SampleDataStatusRecord {
+  isSampleDataLoaded: boolean;
+  lastSeededAt: string | null;
+  lastClearedAt: string | null;
+}
+
+let sampleDataStatusStore: SampleDataStatusRecord = loadJsonFile<SampleDataStatusRecord>(
+  SAMPLE_DATA_STATUS_FILE,
+  {
+    isSampleDataLoaded: true,
+    lastSeededAt: new Date().toISOString(),
+    lastClearedAt: null,
+  }
+);
+
+function seedAllProjectMockdata(options?: { resetCms?: boolean }) {
   const now = Date.now();
   const isoDaysAgo = (d: number) => new Date(now - d * 86400_000).toISOString();
   const isoHoursAgo = (h: number) => new Date(now - h * 3600_000).toISOString();
 
-  // 1. Public CMS & Parent Booking Leads
-  cmsState = createDefaultCms();
+  // 1. PRESERVE custom Frontend Info, Appearance/Theme & CMS content by default!
+  if (options?.resetCms) {
+    cmsState = createDefaultCms();
+    persistCmsState();
+  }
   bookingStore.length = 0;
   bookingStore.push(
     {
@@ -10274,8 +10459,7 @@ function seedAllProjectMockdata() {
   recordingsState = createInitialRecordingsSnapshot();
   explanationThreadsState = createInitialExplanationThreads();
 
-  // 3. Platform Governance, Active Sessions (with 2-Parent Observer Demo) & Anti-Sharing Alerts
-  platformGovernanceState = createInitialPlatformGovernanceConfig();
+  // 3. Preserve Platform Governance toggles & enrich Active Sessions (2-Parent Observer Demo) & Anti-Sharing Alerts
   seedActiveClassroomSessionsAndAlerts();
 
   // 4. SuperAdmin Upgrade Proposals (.md) & Social Referrals
@@ -11090,25 +11274,199 @@ function seedAllProjectMockdata() {
     }
   }
 
+  // 10. Enrich Sample Exam Print Templates (Free + Pro showcase templates) for Exam Studio testing
+  const nowIso = new Date().toISOString();
+  examPrintTemplatesStore = [
+    createDefaultPrintTemplateProfile('system@toankhaisang.app'),
+    {
+      ...createDefaultPrintTemplateProfile('thaykhoi.tks@gmail.com'),
+      id: 'tpl-seed-pro-thpt',
+      name: 'Mẫu Thi Thử THPT 2026 Chuẩn Bộ (Pro · 2 Cột + OMR + Đáp án)',
+      isDefault: false,
+      paperSize: 'A4',
+      orientation: 'portrait',
+      columns: 2,
+      departmentHeader: 'SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH',
+      schoolHeader: 'HỆ THỐNG TOÁN HỌC KHAI SÁNG (TKS)',
+      examTitleBanner: 'KỲ THI THỬ TỐT NGHIỆP THPT QUỐC GIA 2026',
+      examCodeLabel: 'MÃ ĐỀ: 101',
+      durationLabel: 'Thời gian làm bài: 90 phút',
+      watermarkText: 'TOÁN HỌC KHAI SÁNG · TKS',
+      includeOmrBubbleSheet: true,
+      includeAnswerKeyPage: true,
+      updatedAt: nowIso,
+    },
+  ];
+  saveJsonFile(EXAM_PRINT_TEMPLATES_FILE, examPrintTemplatesStore);
+
+  sampleDataStatusStore = {
+    isSampleDataLoaded: true,
+    lastSeededAt: nowIso,
+    lastClearedAt: sampleDataStatusStore.lastClearedAt,
+  };
+  saveJsonFile(SAMPLE_DATA_STATUS_FILE, sampleDataStatusStore);
+
   return getMasterSeedSummary();
 }
 
-// Pre-seed live classroom monitor & anti-sharing demo alerts on boot so Admin/Principal panels are immediately rich
-seedActiveClassroomSessionsAndAlerts();
+function clearAllSampleDataPreservingFrontend() {
+  const nowIso = new Date().toISOString();
+
+  // NOTE: STRICTLY PRESERVES `cmsState` (Frontend info, brand, contact, theme/appearance,
+  // courses, faculty, articles, FAQs, SEO, promotion) AND `platformGovernanceState` (admin toggles)
+  // AND `recordingsState.config` (YouTube channel config) AND `erpStateStore.taxConfig`!
+
+  bookingStore.length = 0;
+
+  academyState = {
+    ...academyState,
+    teachers: [],
+    students: [],
+    parents: [],
+    groups: [],
+    schedules: [],
+    updatedAt: nowIso,
+  };
+
+  libraryState = {
+    ...libraryState,
+    resources: [],
+    updatedAt: nowIso,
+  };
+
+  recordingsState = {
+    ...recordingsState,
+    recordings: [],
+    updatedAt: nowIso,
+  };
+
+  explanationThreadsState = [];
+  activeClassroomSessions.clear();
+  classroomSecurityAlerts = [];
+
+  upgradeProposalsStore = [];
+  saveUpgradeProposals(upgradeProposalsStore);
+
+  referralStore = [];
+  saveReferrals(referralStore);
+
+  teacherLayoutsStore = {};
+  saveJsonFile(TEACHER_LAYOUTS_FILE, teacherLayoutsStore);
+
+  parentNotificationStore = {};
+  saveJsonFile(PARENT_NOTIF_FILE, parentNotificationStore);
+
+  principalObservationsStore = [];
+  saveJsonFile(PRINCIPAL_OBS_FILE, principalObservationsStore);
+
+  onlineAssignmentsStore = [];
+  saveJsonFile(ONLINE_ASSIGNMENTS_FILE, onlineAssignmentsStore);
+
+  onlineSubmissionsStore = [];
+  saveJsonFile(ONLINE_SUBMISSIONS_FILE, onlineSubmissionsStore);
+
+  calcAffiliatesStore = [];
+  saveJsonFile(CALC_AFFILIATES_FILE, calcAffiliatesStore);
+
+  calcOrdersStore = [];
+  saveJsonFile(CALC_ORDERS_FILE, calcOrdersStore);
+
+  examPrintTemplatesStore = [createDefaultPrintTemplateProfile('system@toankhaisang.app')];
+  saveJsonFile(EXAM_PRINT_TEMPLATES_FILE, examPrintTemplatesStore);
+
+  erpStateStore = {
+    ...erpStateStore,
+    catalog: [],
+    orders: [],
+    cashbook: [],
+    campaigns: [],
+    affiliates: [],
+    teacherLessonPlans: [],
+    teacherWorkLogs: [],
+    notifications: [],
+    lastSeededAt: '',
+  };
+  persistErpState();
+
+  const existingRoom = zpdRooms.get('tks-zpd-room-1');
+  if (existingRoom) {
+    existingRoom.state = {
+      ...createInitialZpdRoomState('tks-zpd-room-1'),
+      students: [],
+      boardWhiteboards: createEmptyWhiteboards(),
+      classRequests: [],
+      mediaQuestions: [],
+      parentReports: {},
+    };
+    const peers = getRoomPeers(existingRoom);
+    for (const [peerId, conn] of existingRoom.connections.entries()) {
+      if (conn.ws.readyState === WebSocket.OPEN) {
+        const refreshEvent: ServerWsEvent = {
+          type: 'session:init',
+          payload: {
+            peerId,
+            state: existingRoom.state,
+            peers,
+          },
+        };
+        conn.ws.send(JSON.stringify(refreshEvent));
+      }
+    }
+  }
+
+  sampleDataStatusStore = {
+    isSampleDataLoaded: false,
+    lastSeededAt: sampleDataStatusStore.lastSeededAt,
+    lastClearedAt: nowIso,
+  };
+  saveJsonFile(SAMPLE_DATA_STATUS_FILE, sampleDataStatusStore);
+
+  return getMasterSeedSummary();
+}
+
+// Pre-seed live classroom monitor & anti-sharing demo alerts on boot only if sample data is active
+if (sampleDataStatusStore.isSampleDataLoaded) {
+  seedActiveClassroomSessionsAndAlerts();
+}
 
 app.get('/api/system/seed-summary', (_req: Request, res: Response) => {
-  res.json(getMasterSeedSummary());
+  res.json({
+    ...getMasterSeedSummary(),
+    sampleDataStatus: sampleDataStatusStore,
+  });
 });
 
 app.post('/api/system/seed-all', requireVerifiedAdmin, (_req: Request, res: Response) => {
-  const summary = seedAllProjectMockdata();
+  const summary = seedAllProjectMockdata({ resetCms: false });
+  const taxReport = computeErpTaxReport(erpStateStore, erpStateStore.taxConfig.defaultRegime, 'all');
   res.json({
     ok: true,
+    preservedFrontendCms: true,
+    sampleDataStatus: sampleDataStatusStore,
     summary,
     erp: {
       ...erpStateStore,
-      taxSummary: computeErpTaxReport(erpStateStore, erpStateStore.taxConfig.defaultRegime, 'all'),
+      taxReport,
+      taxSummary: taxReport,
       unreadNotificationsCount: erpStateStore.notifications.filter((n) => !n.read).length,
+    },
+    cms: cmsState,
+  });
+});
+
+app.post('/api/system/clear-sample-data', requireVerifiedAdmin, (_req: Request, res: Response) => {
+  const summary = clearAllSampleDataPreservingFrontend();
+  const taxReport = computeErpTaxReport(erpStateStore, erpStateStore.taxConfig.defaultRegime, 'all');
+  res.json({
+    ok: true,
+    preservedFrontendCms: true,
+    sampleDataStatus: sampleDataStatusStore,
+    summary,
+    erp: {
+      ...erpStateStore,
+      taxReport,
+      taxSummary: taxReport,
+      unreadNotificationsCount: 0,
     },
     cms: cmsState,
   });

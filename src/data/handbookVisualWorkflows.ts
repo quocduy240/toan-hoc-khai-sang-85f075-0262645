@@ -476,7 +476,7 @@ export const CHAPTER_VISUAL_WORKFLOWS: Record<string, HandbookVisualWorkflow> = 
   },
   'be-superadmin-tier': {
     diagramTitle: 'Luồng Quản trị Tối cao: Phân quyền RBAC → Bảo mật Lõi → Duyệt Đề xuất .md',
-    whereToFind: 'Backend (#backend) → Trụ cột 4: Hệ thống & Bảo mật (Phím tắt Ctrl+K)',
+    whereToFind: 'Backend (/admin) → Trụ cột 4: Hệ thống & Bảo mật (Phím tắt Ctrl+K)',
     shortcutHint: 'Ctrl+K gõ "Phân quyền" hoặc "Hộp thư .md"',
     nodes: [
       {
@@ -515,7 +515,7 @@ export const CHAPTER_VISUAL_WORKFLOWS: Record<string, HandbookVisualWorkflow> = 
   },
   'be-admin-tier': {
     diagramTitle: 'Quy trình Vận hành CRM 5 Phân hệ, Lịch học & Radar Dự giờ Hiệu trưởng',
-    whereToFind: 'Backend (#backend) → Trụ cột 2: Đào tạo & Học vụ',
+    whereToFind: 'Backend (/admin) → Trụ cột 2: Đào tạo & Học vụ',
     shortcutHint: 'Lọc nhanh theo vai trò: Bấm bộ lọc "Học vụ" trên thanh đầu Backend',
     nodes: [
       {
@@ -632,7 +632,7 @@ export const CHAPTER_VISUAL_WORKFLOWS: Record<string, HandbookVisualWorkflow> = 
   },
   'be-cloudflare-google-meet-infra': {
     diagramTitle: 'Bản đồ Quản trị Hạ tầng 0đ: Cloudflare Free Tier & Google Meet Add-on',
-    whereToFind: 'Backend (#backend) → Trụ cột 4: Hệ thống & Bảo mật → Tab Cloudflare Edge & Google Meet',
+    whereToFind: 'Backend (/admin) → Trụ cột 4: Hệ thống & Bảo mật → Tab Cloudflare Edge & Google Meet',
     shortcutHint: 'Ctrl+K gõ "Cloudflare" hoặc "Google Meet"',
     nodes: [
       {
@@ -671,7 +671,7 @@ export const CHAPTER_VISUAL_WORKFLOWS: Record<string, HandbookVisualWorkflow> = 
   },
   'be-erp-4pillars-pos-tax': {
     diagramTitle: 'Bản đồ Điều hành Backend 4 Trụ Cột & Phím Tắt Truy Cập Nhanh',
-    whereToFind: 'Backend (#backend) → Thanh bên trái thu gọn được + Thanh lọc Vai trò + Phím Ctrl+K',
+    whereToFind: 'Backend (/admin) → Thanh bên trái thu gọn được + Thanh lọc Vai trò + Phím Ctrl+K',
     shortcutHint: 'Phím tắt Ctrl+K mở ngay Bảng Lệnh tìm mọi chức năng trong 1 giây',
     nodes: [
       {
