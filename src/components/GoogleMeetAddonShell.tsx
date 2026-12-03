@@ -20,8 +20,10 @@ import { ZpdMultiBoardClassroom } from './ZpdMultiBoardClassroom';
 import { GoogleMeetExamStage } from './GoogleMeetExamStage';
 import type { ClassroomRole, LivePublicSharePolicy } from '../types/zpdWhiteboard';
 
+export type GoogleMeetAddonView = 'sidepanel' | 'mainstage' | 'zpd_learning' | 'exam';
+
 export interface GoogleMeetAddonShellProps {
-  initialView: 'sidepanel' | 'mainstage' | 'exam';
+  initialView: GoogleMeetAddonView;
   initialRoomId?: string;
   initialRole?: ClassroomRole;
   onExitEmbed?: () => void;
@@ -33,7 +35,7 @@ export function GoogleMeetAddonShell({
   initialRole = 'teacher',
   onExitEmbed,
 }: GoogleMeetAddonShellProps) {
-  const [view, setView] = useState<'sidepanel' | 'mainstage' | 'exam'>(initialView);
+  const [view, setView] = useState<GoogleMeetAddonView>(initialView);
   const [roomId, setRoomId] = useState<string>(initialRoomId);
   const [role, setRole] = useState<ClassroomRole>(initialRole);
   const [sharePolicy, setSharePolicy] = useState<LivePublicSharePolicy>('public_watch');
@@ -80,31 +82,39 @@ export function GoogleMeetAddonShell({
     };
   }, [view, cloudProjectNumber]);
 
-  const buildMainStageUrl = () => {
-    const origin =
-      typeof window !== 'undefined' ? window.location.origin : 'https://toankhaisang.app';
+  const cleanRoomId = roomId.trim() || 'tks-zpd-4board-live';
+  const appOrigin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://toankhaisang.app';
+
+  const buildMainStageUrl = (targetView: 'mainstage' | 'zpd_learning' = 'mainstage') => {
     const params = new URLSearchParams({
       embed: 'google-meet',
-      view: 'mainstage',
-      room: roomId.trim() || 'tks-zpd-4board-live',
-      role,
+      view: targetView,
+      room: cleanRoomId,
+      role: targetView === 'zpd_learning' ? 'student' : role,
     });
-    return `${origin}/?${params.toString()}`;
+    return `${appOrigin}/?${params.toString()}`;
   };
 
   const buildSidePanelUrl = () => {
-    const origin =
-      typeof window !== 'undefined' ? window.location.origin : 'https://toankhaisang.app';
     const params = new URLSearchParams({
       embed: 'google-meet',
       view: 'sidepanel',
-      room: roomId.trim() || 'tks-zpd-4board-live',
+      room: cleanRoomId,
     });
-    return `${origin}/?${params.toString()}`;
+    return `${appOrigin}/?${params.toString()}`;
   };
 
-  const handleLaunchMainStage = async () => {
-    const mainStageUrl = buildMainStageUrl();
+  const buildOneTapJoinMessage = () => {
+    const directUrl = `${appOrigin}/#zpd?roomId=${encodeURIComponent(cleanRoomId)}`;
+    return [
+      `📐 Vào Lớp Học Toán ZPD (1 chạm): ${directUrl}`,
+      `💡 Mẹo cho HS dùng iPad/Điện thoại: Giữ Google Meet chạy nền (hoặc PiP) để nghe tiếng Thầy, rồi bấm link trên để làm bài & xem bảng tương tác mượt 60fps.`,
+    ].join('\n');
+  };
+
+  const handleLaunchMainStage = async (targetView: 'mainstage' | 'zpd_learning' = 'mainstage') => {
+    const mainStageUrl = buildMainStageUrl(targetView);
     const sidePanelUrl = buildSidePanelUrl();
     if (sidePanelClient) {
       try {
@@ -112,37 +122,41 @@ export function GoogleMeetAddonShell({
           mainStageUrl,
           sidePanelUrl,
           additionalData: JSON.stringify({
-            roomId,
+            roomId: cleanRoomId,
             sharePolicy,
             hideStudents,
+            mode: targetView,
+            audioMode: 'google_meet_only',
           }),
         });
         setActionMsg(
-          'Đã đẩy Lớp học 4 Bảng ZPD lên Màn hình Chính Google Meet cho toàn bộ 20 học sinh!'
+          targetView === 'zpd_learning'
+            ? 'Đã đẩy chế độ Học ZPD Tinh gọn (Student Zen Mode · Âm thanh Google Meet 0đ) lên Màn hình Chính Google Meet!'
+            : 'Đã đẩy Lớp học 4 Bảng ZPD lên Màn hình Chính Google Meet cho toàn bộ học sinh!'
         );
         return;
       } catch {
         setActionMsg(
-          'Không thể gọi startActivity trực tiếp (kiểm tra quyền Host Google Meet). Đã chuyển sang chế độ Màn hình chính tại chỗ.'
+          'Không thể gọi startActivity trực tiếp (kiểm tra quyền Host Google Meet). Đã mở giao diện Main Stage tại chỗ.'
         );
       }
     }
-    setView('mainstage');
+    setView(targetView);
     setActionMsg(
-      'Đang mở giao diện Màn hình Chính Google Meet (4 Bảng ZPD tinh gọn — Camera & Micro do Google Meet đảm nhiệm 0đ).'
+      targetView === 'zpd_learning'
+        ? 'Đang mở Chế độ Học ZPD Tinh gọn (Zen Mode) — Tự động tắt Cloudflare SFU, dùng 100% âm thanh Google Meet chống vọng tiếng.'
+        : 'Đang mở giao diện Màn hình Chính Google Meet (4 Bảng ZPD — Camera & Micro do Google Meet đảm nhiệm 0đ).'
     );
   };
 
   const buildExamStageUrl = () => {
-    const origin =
-      typeof window !== 'undefined' ? window.location.origin : 'https://toankhaisang.app';
     const params = new URLSearchParams({
       embed: 'google-meet',
       view: 'exam',
-      room: roomId.trim() || 'tks-zpd-4board-live',
+      room: cleanRoomId,
       role,
     });
-    return `${origin}/?${params.toString()}`;
+    return `${appOrigin}/?${params.toString()}`;
   };
 
   const handleLaunchExamStage = async () => {
@@ -153,9 +167,9 @@ export function GoogleMeetAddonShell({
         await sidePanelClient.startActivity({
           mainStageUrl: examUrl,
           sidePanelUrl,
-          additionalData: JSON.stringify({ roomId, mode: 'exam' }),
+          additionalData: JSON.stringify({ roomId: cleanRoomId, mode: 'exam' }),
         });
-        setActionMsg('Đã kích hoạt Phòng Thi & Chấm Bài AI lên Màn hình Chính Google Meet!');
+        setActionMsg('Đã kích hoạt Phòng Thi & Chấm Bài lên Màn hình Chính Google Meet!');
         return;
       } catch {
         setActionMsg('Đã chuyển sang chế độ Phòng Thi & Chấm Bài Trực Tiếp Google Meet tại chỗ.');
@@ -182,17 +196,24 @@ export function GoogleMeetAddonShell({
               Google Meet Main Stage · Phòng Thi & Chấm Bài Trực Tiếp
             </span>
             <span className="hidden sm:inline text-[11px] text-white/75 truncate">
-              · Camera giám thị 20 HS chạy trực tiếp trên Google Meet (0đ)
+              · Camera giám thị chạy trực tiếp trên Google Meet (0đ)
             </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => setView('zpd_learning')}
+              className="min-h-[34px] px-2.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-300/40 text-[11px] font-semibold text-emerald-100 cursor-pointer"
+            >
+              Học ZPD Tinh gọn
+            </button>
+            <button
+              type="button"
               onClick={() => setView('mainstage')}
               className="min-h-[34px] px-2.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white cursor-pointer"
             >
-              Về Lớp 4 Bảng
+              Lớp 4 Bảng
             </button>
             <button
               type="button"
@@ -215,7 +236,7 @@ export function GoogleMeetAddonShell({
 
         <main className="flex-1 min-w-0">
           <GoogleMeetExamStage
-            roomId={roomId}
+            roomId={cleanRoomId}
             role={role}
             onSwitchToFourBoards={() => setView('mainstage')}
           />
@@ -224,7 +245,8 @@ export function GoogleMeetAddonShell({
     );
   }
 
-  if (view === 'mainstage') {
+  if (view === 'zpd_learning' || view === 'mainstage') {
+    const isZenLearning = view === 'zpd_learning';
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
         {/* Ultra-slim Google Meet Main Stage Status Strip (<=44px) */}
@@ -232,28 +254,37 @@ export function GoogleMeetAddonShell({
           <div className="flex items-center gap-2 min-w-0">
             <Video className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
             <span className="text-xs font-bold tracking-tight truncate">
-              Google Meet Main Stage · Lớp 4 Bảng ZPD
+              {isZenLearning
+                ? 'Google Meet Main Stage · Học ZPD Tinh gọn (Zen Mode)'
+                : 'Google Meet Main Stage · Lớp 4 Bảng ZPD'}
             </span>
-            <span className="hidden sm:inline text-[11px] text-white/75 truncate">
-              · Audio/Video 20 HS chạy trực tiếp bằng hạ tầng Google Meet (0đ băng thông)
+            <span className="hidden sm:inline text-[11px] text-emerald-200/90 truncate">
+              · Âm thanh Google Meet Only (Đã tắt SFU chống echo)
             </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => setView(isZenLearning ? 'mainstage' : 'zpd_learning')}
+              className="min-h-[34px] px-2.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-300/40 text-[11px] font-semibold text-emerald-100 cursor-pointer"
+            >
+              {isZenLearning ? 'Đầy đủ 4 Bảng' : 'Zen Mode HS'}
+            </button>
+            <button
+              type="button"
               onClick={() => setView('exam')}
               className="min-h-[34px] px-2.5 rounded-md bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-[11px] font-semibold text-amber-100 inline-flex items-center gap-1 cursor-pointer"
             >
               <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Phòng Thi & Chấm AI</span>
+              <span>Phòng Thi</span>
             </button>
             <button
               type="button"
               onClick={() => setView('sidepanel')}
               className="min-h-[34px] px-2.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white cursor-pointer"
             >
-              Mở Side Panel GV
+              Side Panel GV
             </button>
             {onExitEmbed && (
               <button
@@ -270,7 +301,10 @@ export function GoogleMeetAddonShell({
         <main className="flex-1 min-w-0">
           <ZpdMultiBoardClassroom
             embeddedInGoogleMeet={true}
-            initialMeetRoomCode={roomId}
+            meetZenMode={isZenLearning}
+            initialRoomId={cleanRoomId}
+            initialRole={isZenLearning ? 'student' : role}
+            initialMeetRoomCode={cleanRoomId}
           />
         </main>
       </div>
@@ -291,11 +325,10 @@ export function GoogleMeetAddonShell({
             </span>
           </div>
           <h1 className="text-base font-bold leading-snug">
-            Nhúng Lớp Học 4 Bảng ZPD vào Google Meet
+            Nhúng Lớp Học ZPD vào Google Meet
           </h1>
           <p className="text-[11px] text-white/80 leading-relaxed">
-            Dạy 1 Thầy – 20 Trò miễn phí video/micro trên Google Meet, đồng bộ 4 bảng toán tương
-            tác ngay trên Màn hình Chính.
+            Dạy 1 Thầy – 20 Trò miễn phí video/micro trên Google Meet, tự động khóa chống echo SFU và đồng bộ bảng toán tương tác ngay trên Main Stage.
           </p>
         </div>
 
@@ -310,7 +343,7 @@ export function GoogleMeetAddonShell({
           {/* Room ID */}
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-[#0F2D52]">
-              Mã phòng đồng bộ 4 Bảng ZPD
+              Mã phòng đồng bộ Lớp Học ZPD
             </label>
             <input
               type="text"
@@ -320,7 +353,7 @@ export function GoogleMeetAddonShell({
               className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-xs font-mono text-[#0F2D52] focus:outline-none focus:border-[#0F2D52]"
             />
             <p className="text-[11px] text-slate-500">
-              Cả 20 học sinh trong phòng Google Meet sẽ tự đồng bộ vào đúng mã phòng này khi Thầy bấm khởi chạy.
+              Học sinh trên máy tính dùng trực tiếp Main Stage; học sinh dùng iPad/điện thoại chỉ cần bấm Link 1 chạm dán vào Chat Meet.
             </p>
           </div>
 
@@ -408,24 +441,46 @@ export function GoogleMeetAddonShell({
             </label>
           </div>
 
-          {/* Primary CTAs: Launch 4-Board or Exam Stage on Google Meet Main Stage */}
+          {/* Primary CTAs: Launch Zen ZPD Learning, 4-Board, or Exam Stage on Google Meet Main Stage */}
           <div className="space-y-2">
             <button
               type="button"
-              onClick={() => void handleLaunchMainStage()}
+              onClick={() => void handleLaunchMainStage('zpd_learning')}
               className="w-full min-h-[46px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
             >
               <MonitorPlay className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Mở Lớp 4 Bảng lên Màn hình Chính Google Meet</span>
+              <span>Mở Học ZPD Tinh gọn (Main Stage · Zen Mode)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLaunchMainStage('mainstage')}
+              className="w-full min-h-[42px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#173D6E] text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Layers className="w-4 h-4 shrink-0 text-emerald-300" aria-hidden="true" />
+              <span>Mở Đầy đủ Lớp 4 Bảng ZPD (Main Stage)</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleLaunchExamStage()}
-              className="w-full min-h-[42px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#173D6E] text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[40px] px-4 rounded-lg border border-[#0F2D52] bg-white hover:bg-slate-50 text-[#0F2D52] text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              <GraduationCap className="w-4 h-4 shrink-0 text-amber-300" aria-hidden="true" />
-              <span>Mở Phòng Thi & Chấm Bài AI (Main Stage)</span>
+              <GraduationCap className="w-4 h-4 shrink-0 text-[#0F2D52]" aria-hidden="true" />
+              <span>Mở Phòng Thi & Chấm Bài (Main Stage)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleCopy('onetap', buildOneTapJoinMessage())}
+              className="w-full min-h-[40px] px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {copiedKey === 'onetap'
+                  ? 'Đã chép Link 1 chạm + Mẹo iPad/Meet!'
+                  : 'Copy Link Vào lớp 1 Chạm (Dán Chat Meet)'}
+              </span>
             </button>
           </div>
 
@@ -434,11 +489,11 @@ export function GoogleMeetAddonShell({
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <span className="font-semibold text-slate-600 inline-flex items-center gap-1">
                 <Layers className="w-3.5 h-3.5 text-[#0F2D52]" aria-hidden="true" />
-                URL Main Stage nhúng trực tiếp
+                URL Main Stage (Zen Mode)
               </span>
               <button
                 type="button"
-                onClick={() => handleCopy('main', buildMainStageUrl())}
+                onClick={() => handleCopy('main', buildMainStageUrl('zpd_learning'))}
                 className="text-[#0F2D52] hover:text-[#C8102E] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Copy className="w-3 h-3" aria-hidden="true" />
@@ -447,13 +502,13 @@ export function GoogleMeetAddonShell({
             </div>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <a
-                href="https://meet.google.com/new"
+                href={`/#zpd-stage?roomId=${encodeURIComponent(cleanRoomId)}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 hover:border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center justify-center gap-1.5"
               >
-                <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Tạo phòng Meet</span>
+                <MonitorPlay className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                <span>Sân khấu Sạch</span>
                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
               </a>
               {onExitEmbed ? (
@@ -465,20 +520,21 @@ export function GoogleMeetAddonShell({
                   Đóng xem trước
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setView('mainstage')}
-                  className="min-h-[38px] px-2.5 rounded-lg border border-[#0F2D52] text-[#0F2D52] font-semibold cursor-pointer"
+                <a
+                  href="https://meet.google.com/new"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-[#0F2D52] text-[#0F2D52] font-semibold inline-flex items-center justify-center gap-1.5"
                 >
-                  Xem Main Stage
-                </button>
+                  <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Tạo phòng Meet</span>
+                </a>
               )}
             </div>
             <p className="text-[11px] text-slate-500 flex items-start gap-1.5 pt-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                Hạ tầng dữ liệu & bảng đồng bộ qua WebSocket + Cloudflare Edge; Google Meet xử lý
-                100% âm thanh & hình ảnh 20 học sinh không tốn phí SFU.
+                Single Active Audio Rule: Trong Google Meet, hệ thống mặc định khóa Cloudflare SFU để loại bỏ 100% tiếng vọng (echo).
               </span>
             </p>
           </div>

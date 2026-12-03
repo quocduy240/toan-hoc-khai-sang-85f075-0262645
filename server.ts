@@ -93,6 +93,14 @@ import {
   orchestrateSpatialGeometryParse,
   orchestrateTutor,
 } from './src/core/services/classroomIntelligenceOrchestrator.ts';
+import {
+  clampNormalizedCoord,
+  isEventAllowedForCleanStage,
+  sanitizeAudioMode,
+  sanitizeClassroomPatchForCleanStage,
+  sanitizeClassroomStateForCleanStage,
+  sanitizeCleanStageConfig,
+} from './src/core/domain/stageSanitizer.ts';
 import { INITIAL_ZPD_BOARDS, INITIAL_ZPD_STUDENTS } from './src/data/zpdClassroomData.ts';
 import {
   DEFAULT_LIVE_BROADCAST,
@@ -2530,6 +2538,7 @@ interface ZpdPeerConnection {
   peer: ClassroomPeer;
   lastSeenMs: number;
   canActAsTeacher: boolean;
+  readOnlyStage?: boolean;
   verifiedEmail?: string;
   msgTimestamps: number[];
 }
@@ -2542,6 +2551,7 @@ interface ZpdRoomRuntime {
   raisedHands: Map<string, RaisedHandEntry>;
   studentTelemetry?: Record<string, StudentTelemetry>;
   twinFailCounts?: Record<string, number>;
+  lastCursorBroadcastMs?: number;
   wsBackpressureDrops: number;
   lastActivityMs: number;
   emergencyTimer?: ReturnType<typeof setTimeout>;
@@ -2971,8 +2981,35 @@ const WS_BACKPRESSURE_LIMIT_BYTES = 512 * 1024; // 512KB per-peer send buffer ca
 
 function broadcastToRoom(room: ZpdRoomRuntime, event: ServerWsEvent) {
   const encoded = JSON.stringify(event);
+  let stageEncoded: string | null = null;
+  if (isEventAllowedForCleanStage(event.type)) {
+    if (event.type === 'classroom:patched') {
+      const cleanPatch = sanitizeClassroomPatchForCleanStage(event.payload.patch);
+      if (cleanPatch) {
+        stageEncoded = JSON.stringify({
+          type: 'classroom:patched',
+          payload: {
+            ...event.payload,
+            patch: cleanPatch,
+          },
+        });
+      }
+    } else {
+      stageEncoded = encoded;
+    }
+  }
+
   for (const conn of room.connections.values()) {
     if (conn.ws.readyState === WebSocket.OPEN) {
+      if (conn.readOnlyStage) {
+        if (!stageEncoded) continue;
+        try {
+          conn.ws.send(stageEncoded);
+        } catch {
+          room.wsBackpressureDrops += 1;
+        }
+        continue;
+      }
       // Backpressure protection: 1 slow 3G peer must never stall broadcasts to 39 other peers
       if (conn.ws.bufferedAmount > WS_BACKPRESSURE_LIMIT_BYTES && event.type !== 'session:init') {
         room.wsBackpressureDrops += 1;
@@ -2988,7 +3025,9 @@ function broadcastToRoom(room: ZpdRoomRuntime, event: ServerWsEvent) {
 }
 
 function getRoomPeers(room: ZpdRoomRuntime, viewerRole?: ClassroomRole): ClassroomPeer[] {
-  const all = Array.from(room.connections.values()).map((c) => c.peer);
+  const all = Array.from(room.connections.values())
+    .filter((c) => !c.readOnlyStage)
+    .map((c) => c.peer);
   if (viewerRole === 'student') {
     return all.filter((p) => p.role !== 'parent');
   }
@@ -3005,6 +3044,7 @@ function broadcastPresenceSafe(room: ZpdRoomRuntime) {
     payload: { peers: getRoomPeers(room, 'student') },
   } satisfies ServerWsEvent);
   for (const conn of room.connections.values()) {
+    if (conn.readOnlyStage) continue;
     if (conn.ws.readyState === WebSocket.OPEN) {
       try {
         conn.ws.send(conn.peer.role === 'student' ? studentEncoded : fullEncoded);
@@ -11464,19 +11504,151 @@ async function startServer() {
     socket.destroy();
   });
 
+  // Read-only sanitized Clean Stage / Public Sandbox HTTP snapshot (0 PII / 0 Radar / 0 Whispers)
+  app.get('/api/zpd/stage-snapshot', (req, res) => {
+    const roomId = sanitizeRoomId(req.query.roomId || 'tks-zpd-room-1');
+    const room = getOrCreateZpdRoom(roomId);
+    const stage = sanitizeClassroomStateForCleanStage(room.state, roomId);
+    res.json({ ok: true, roomId: stage.roomId, stage });
+  });
+
+  // Local dev parity for Multi-Group Simulcast Channels (mirrors D1 live_simulcast_channels on Cloudflare Edge)
+  interface LocalSimulcastChannel {
+    id: string;
+    channelGroup: 'teacher_personal' | 'center_toankhaisang';
+    platform: 'youtube' | 'facebook' | 'tiktok' | 'custom_rtmp';
+    channelName: string;
+    cfOutputId: string;
+    publicWatchUrl: string;
+    isEnabled: boolean;
+    updatedAt: number;
+  }
+  const localSimulcastChannels: LocalSimulcastChannel[] = [
+    {
+      id: 'sim-center-yt',
+      channelGroup: 'center_toankhaisang',
+      platform: 'youtube',
+      channelName: 'YouTube Trung tâm Toán Khai Sáng',
+      cfOutputId: 'cf-out-center-yt',
+      publicWatchUrl: 'https://youtube.com/@ToanHocKhaiSang',
+      isEnabled: true,
+      updatedAt: Date.now(),
+    },
+    {
+      id: 'sim-center-fb',
+      channelGroup: 'center_toankhaisang',
+      platform: 'facebook',
+      channelName: 'Fanpage Trung tâm Toán Khai Sáng',
+      cfOutputId: 'cf-out-center-fb',
+      publicWatchUrl: 'https://facebook.com/ToanHocKhaiSang',
+      isEnabled: true,
+      updatedAt: Date.now(),
+    },
+    {
+      id: 'sim-teacher-yt',
+      channelGroup: 'teacher_personal',
+      platform: 'youtube',
+      channelName: 'YouTube Cá nhân Thầy',
+      cfOutputId: 'cf-out-teacher-yt',
+      publicWatchUrl: '',
+      isEnabled: false,
+      updatedAt: Date.now(),
+    },
+    {
+      id: 'sim-teacher-fb',
+      channelGroup: 'teacher_personal',
+      platform: 'facebook',
+      channelName: 'Facebook Cá nhân Thầy',
+      cfOutputId: 'cf-out-teacher-fb',
+      publicWatchUrl: '',
+      isEnabled: false,
+      updatedAt: Date.now(),
+    },
+  ];
+
+  app.get('/api/zpd/simulcast-channels', (_req, res) => {
+    res.json({ ok: true, channels: localSimulcastChannels });
+  });
+
+  app.post('/api/zpd/simulcast-channels', requireVerifiedStaff, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const channelGroup =
+      body.channelGroup === 'teacher_personal' ? 'teacher_personal' : 'center_toankhaisang';
+    const rawPlat = String(body.platform || 'youtube');
+    const platform: LocalSimulcastChannel['platform'] =
+      rawPlat === 'facebook' || rawPlat === 'tiktok' || rawPlat === 'custom_rtmp'
+        ? rawPlat
+        : 'youtube';
+    const channelName = cleanText(body.channelName, 120);
+    const cfOutputId = cleanText(body.cfOutputId, 120) || `cf-out-${Date.now().toString(36)}`;
+    if (!channelName) {
+      res.status(400).json({ ok: false, error: 'channelName is required.' });
+      return;
+    }
+    const id = cleanText(body.id, 80) || `sim-${Date.now().toString(36)}`;
+    const nextItem: LocalSimulcastChannel = {
+      id,
+      channelGroup,
+      platform,
+      channelName,
+      cfOutputId,
+      publicWatchUrl: cleanText(body.publicWatchUrl, 300),
+      isEnabled: body.isEnabled !== false,
+      updatedAt: Date.now(),
+    };
+    const idx = localSimulcastChannels.findIndex((c) => c.id === id);
+    if (idx >= 0) {
+      localSimulcastChannels[idx] = nextItem;
+    } else {
+      localSimulcastChannels.unshift(nextItem);
+    }
+    res.json({ ok: true, channel: nextItem, channels: localSimulcastChannels });
+  });
+
+  app.post('/api/zpd/simulcast-channels/toggle-group', requireVerifiedStaff, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const group = body.channelGroup;
+    if (group !== 'teacher_personal' && group !== 'center_toankhaisang') {
+      res.status(400).json({ ok: false, error: 'Invalid channelGroup.' });
+      return;
+    }
+    const enabled = body.enabled !== false;
+    const now = Date.now();
+    for (const ch of localSimulcastChannels) {
+      if (ch.channelGroup === group) {
+        ch.isEnabled = enabled;
+        ch.updatedAt = now;
+      }
+    }
+    res.json({ ok: true, channelGroup: group, enabled, channels: localSimulcastChannels });
+  });
+
+  app.delete('/api/zpd/simulcast-channels/:id', requireVerifiedStaff, (req, res) => {
+    const id = cleanText(req.params.id, 80);
+    const idx = localSimulcastChannels.findIndex((c) => c.id === id);
+    if (idx >= 0) {
+      localSimulcastChannels.splice(idx, 1);
+    }
+    res.json({ ok: true, deletedId: id, channels: localSimulcastChannels });
+  });
+
   wss.on('connection', (ws: WebSocket, request: http.IncomingMessage) => {
     const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
     const roomId = sanitizeRoomId(reqUrl.searchParams.get('roomId') || 'tks-zpd-room-1');
-    const initialRole = parseRole(reqUrl.searchParams.get('role'));
+    const rawRoleParam = (reqUrl.searchParams.get('role') || '').trim().toLowerCase();
+    const isReadOnlyStage = rawRoleParam === 'clean_stage' || rawRoleParam === 'sandbox_viewer';
+    const initialRole = isReadOnlyStage ? 'parent' : parseRole(rawRoleParam);
     const initialName =
       cleanText(reqUrl.searchParams.get('name'), 60) ||
-      (initialRole === 'teacher'
-        ? 'Giáo viên TKS'
-        : initialRole === 'parent'
-          ? 'Phụ huynh Dự thính'
-          : initialRole === 'principal'
-            ? 'Hiệu trưởng / Điều hành TKS'
-            : 'Học sinh TKS');
+      (isReadOnlyStage
+        ? 'Sân khấu Sạch ZPD'
+        : initialRole === 'teacher'
+          ? 'Giáo viên TKS'
+          : initialRole === 'parent'
+            ? 'Phụ huynh Dự thính'
+            : initialRole === 'principal'
+              ? 'Hiệu trưởng / Điều hành TKS'
+              : 'Học sinh TKS');
     const initialStudentId = cleanText(reqUrl.searchParams.get('studentId'), 40) || undefined;
 
     const room = getOrCreateZpdRoom(roomId);
@@ -11484,10 +11656,12 @@ async function startServer() {
       (c) => Boolean(c.verifiedEmail) && c.canActAsTeacher
     );
     const effectiveInitialRole: ClassroomRole =
-      (initialRole === 'teacher' || initialRole === 'principal') && hasVerifiedTeacherInRoom
+      !isReadOnlyStage &&
+      (initialRole === 'teacher' || initialRole === 'principal') &&
+      hasVerifiedTeacherInRoom
         ? 'student'
         : initialRole;
-    if (effectiveInitialRole !== initialRole) {
+    if (!isReadOnlyStage && effectiveInitialRole !== initialRole) {
       securityMetrics.wsRoleSpoofBlocks += 1;
     }
 
@@ -11496,9 +11670,9 @@ async function startServer() {
       peerId,
       role: effectiveInitialRole,
       displayName: initialName,
-      studentId: initialStudentId,
+      studentId: isReadOnlyStage ? undefined : initialStudentId,
       mediaActive: false,
-      silentObserver: effectiveInitialRole === 'parent',
+      silentObserver: isReadOnlyStage || effectiveInitialRole === 'parent',
       joinedAt: new Date().toISOString(),
     };
 
@@ -11506,26 +11680,47 @@ async function startServer() {
       ws,
       peer,
       lastSeenMs: Date.now(),
-      canActAsTeacher: effectiveInitialRole === 'teacher' || effectiveInitialRole === 'principal',
+      canActAsTeacher: !isReadOnlyStage && (effectiveInitialRole === 'teacher' || effectiveInitialRole === 'principal'),
+      readOnlyStage: isReadOnlyStage,
       msgTimestamps: [],
     });
 
-    // Send full authoritative initial state to connecting client (filter parent peers for students)
-    const initEvent: ServerWsEvent = {
-      type: 'session:init',
-      payload: {
-        peerId,
-        state: room.state,
-        peers: getRoomPeers(room, effectiveInitialRole),
-        audioRoute: room.audioRoute,
-        sfuTracks: Array.from(room.sfuTracks.values()),
-        raisedHands: Array.from(room.raisedHands.values()),
-      },
-    };
-    ws.send(JSON.stringify(initEvent));
+    if (isReadOnlyStage) {
+      const sanitized = sanitizeClassroomStateForCleanStage(room.state, roomId);
+      ws.send(
+        JSON.stringify({
+          type: 'session:init',
+          payload: {
+            peerId,
+            state: {
+              ...sanitized,
+              students: [],
+              mediaQuestions: [],
+              classRequests: [],
+              parentReports: {},
+            },
+            peers: [],
+          },
+        })
+      );
+    } else {
+      // Send full authoritative initial state to connecting client (filter parent peers for students)
+      const initEvent: ServerWsEvent = {
+        type: 'session:init',
+        payload: {
+          peerId,
+          state: room.state,
+          peers: getRoomPeers(room, effectiveInitialRole),
+          audioRoute: room.audioRoute,
+          sfuTracks: Array.from(room.sfuTracks.values()),
+          raisedHands: Array.from(room.raisedHands.values()),
+        },
+      };
+      ws.send(JSON.stringify(initEvent));
+    }
 
-    // Silent parent observer never notifies students
-    if (effectiveInitialRole !== 'parent') {
+    // Silent observers never notify students
+    if (!isReadOnlyStage && effectiveInitialRole !== 'parent') {
       broadcastPresenceSafe(room);
     }
 
@@ -11543,6 +11738,20 @@ async function startServer() {
       const nowMs = Date.now();
       conn.lastSeenMs = nowMs;
       room.lastActivityMs = nowMs;
+
+      // Read-only clean_stage / sandbox_viewer sockets only allow ws:ping
+      if (conn.readOnlyStage && msg.type !== 'ws:ping') {
+        ws.send(
+          JSON.stringify({
+            type: 'ws:error',
+            payload: {
+              code: 'READ_ONLY_STAGE',
+              message: 'Sân khấu Sạch và Sandbox chỉ có quyền xem dữ liệu đã lọc.',
+            },
+          })
+        );
+        return;
+      }
 
       // Per-socket sliding-window message flood protection (60 msgs / 5s)
       if (msg.type !== 'ws:ping') {
@@ -13039,6 +13248,62 @@ async function startServer() {
           broadcastToRoom(room, {
             type: 'session:hydrated',
             payload: { state: room.state },
+          });
+          break;
+        }
+
+        case 'teacher:cursor': {
+          if (conn.peer.role !== 'teacher') return;
+          const p = msg.payload;
+          if (!p || typeof p !== 'object') return;
+          if (p.isActive && room.lastCursorBroadcastMs && nowMs - room.lastCursorBroadcastMs < 30) {
+            return;
+          }
+          room.lastCursorBroadcastMs = nowMs;
+          broadcastToRoom(room, {
+            type: 'teacher:cursor',
+            payload: {
+              blockId: p.blockId,
+              x: clampNormalizedCoord(p.x),
+              y: clampNormalizedCoord(p.y),
+              isActive: Boolean(p.isActive),
+              timestampMs: nowMs,
+            },
+          });
+          break;
+        }
+
+        case 'audio:mode_switch': {
+          if (conn.peer.role !== 'teacher') return;
+          const nextAudioMode = sanitizeAudioMode(msg.payload?.audioMode, 'google_meet_only');
+          room.state.audioMode = nextAudioMode;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'audio:mode_switched',
+            payload: {
+              version: room.state.version,
+              audioMode: nextAudioMode,
+              switchedBy: conn.peer.displayName || 'Giáo viên',
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'stage:sync_config': {
+          if (conn.peer.role !== 'teacher') return;
+          const nextConfig = sanitizeCleanStageConfig(msg.payload);
+          room.state.stageConfig = nextConfig;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'stage:config_updated',
+            payload: {
+              version: room.state.version,
+              stageConfig: nextConfig,
+              updatedAt: nowIso,
+            },
           });
           break;
         }

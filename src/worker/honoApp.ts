@@ -348,6 +348,238 @@ export function createEdgeHonoApp<E extends HonoWorkerEnv>(
     }
   });
 
+  // Read-only sanitized Clean Stage / Public Sandbox HTTP snapshot (proxied to ZpdRoomDO /stage-snapshot)
+  app.get('/api/zpd/stage-snapshot', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const rawRoomId = cleanStr(c.req.query('roomId'), 64, 'tks-zpd-room-1')
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64) || 'tks-zpd-room-1';
+
+    const doNs = c.env.ZPD_ROOM as
+      | {
+          idFromName(name: string): unknown;
+          get(id: unknown): { fetch(input: RequestInfo, init?: RequestInit): Promise<Response> };
+        }
+      | undefined;
+
+    if (!doNs) {
+      return c.json(
+        { ok: false, error: 'ZPD_ROOM Durable Object binding is not configured.' },
+        503,
+        headers
+      );
+    }
+
+    try {
+      const id = doNs.idFromName(rawRoomId);
+      const stub = doNs.get(id);
+      const doResp = await stub.fetch(
+        `https://zpd-room.internal/stage-snapshot?roomId=${encodeURIComponent(rawRoomId)}`
+      );
+      const payload = await doResp.json();
+      return c.json(payload, doResp.status as 200, headers);
+    } catch {
+      return c.json({ ok: false, error: 'Failed to load Clean Stage snapshot.' }, 500, headers);
+    }
+  });
+
+  // Multi-Group Cloud Simulcast Channels (Teacher Personal vs Center Toan Khai Sang)
+  const VALID_CHANNEL_GROUPS = new Set(['teacher_personal', 'center_toankhaisang']);
+  const VALID_PLATFORMS = new Set(['youtube', 'facebook', 'tiktok', 'custom_rtmp']);
+
+  app.get('/api/zpd/simulcast-channels', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    if (!c.env.DB) {
+      return c.json({ ok: true, channels: [] }, 200, headers);
+    }
+    try {
+      const res = await c.env.DB.prepare(
+        `SELECT id, channel_group, platform, channel_name, cf_output_id, public_watch_url, is_enabled, updated_at
+         FROM live_simulcast_channels
+         ORDER BY channel_group ASC, updated_at DESC
+         LIMIT 50`
+      ).all();
+      const channels = (res.results ?? []).map((row) => ({
+        id: String(row.id ?? ''),
+        channelGroup: String(row.channel_group ?? 'center_toankhaisang'),
+        platform: String(row.platform ?? 'youtube'),
+        channelName: String(row.channel_name ?? ''),
+        cfOutputId: String(row.cf_output_id ?? ''),
+        publicWatchUrl: String(row.public_watch_url ?? ''),
+        isEnabled: Number(row.is_enabled ?? 0) === 1,
+        updatedAt: Number(row.updated_at ?? 0),
+      }));
+      return c.json({ ok: true, channels }, 200, headers);
+    } catch {
+      return c.json({ ok: true, channels: [] }, 200, headers);
+    }
+  });
+
+  app.post('/api/zpd/simulcast-channels', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+    if (!isStaffRole(authCtx)) {
+      return c.json({ ok: false, error: 'Teacher or admin authentication required.' }, 403, headers);
+    }
+    if (!c.env.DB) {
+      return c.json({ ok: false, error: 'D1 database binding is not configured.' }, 503, headers);
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON payload.' }, 400, headers);
+    }
+
+    const channelGroup = cleanStr(body.channelGroup, 32, 'center_toankhaisang');
+    const platform = cleanStr(body.platform, 24, 'youtube');
+    const channelName = cleanStr(body.channelName, 120);
+    const cfOutputId = cleanStr(body.cfOutputId, 120);
+    const publicWatchUrl = cleanStr(body.publicWatchUrl, 300);
+    const isEnabled = body.isEnabled === false ? 0 : 1;
+
+    if (
+      !VALID_CHANNEL_GROUPS.has(channelGroup) ||
+      !VALID_PLATFORMS.has(platform) ||
+      !channelName ||
+      !cfOutputId
+    ) {
+      return c.json(
+        { ok: false, error: 'channelGroup, platform, channelName, and cfOutputId are required.' },
+        400,
+        headers
+      );
+    }
+
+    const id = cleanStr(body.id, 80) || `sim-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const updatedAt = Date.now();
+
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO live_simulcast_channels
+          (id, channel_group, platform, channel_name, cf_output_id, public_watch_url, is_enabled, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           channel_group = excluded.channel_group,
+           platform = excluded.platform,
+           channel_name = excluded.channel_name,
+           cf_output_id = excluded.cf_output_id,
+           public_watch_url = excluded.public_watch_url,
+           is_enabled = excluded.is_enabled,
+           updated_at = excluded.updated_at`
+      )
+        .bind(id, channelGroup, platform, channelName, cfOutputId, publicWatchUrl, isEnabled, updatedAt)
+        .run();
+
+      return c.json(
+        {
+          ok: true,
+          channel: {
+            id,
+            channelGroup,
+            platform,
+            channelName,
+            cfOutputId,
+            publicWatchUrl,
+            isEnabled: isEnabled === 1,
+            updatedAt,
+          },
+        },
+        200,
+        headers
+      );
+    } catch {
+      return c.json({ ok: false, error: 'Failed to save simulcast channel.' }, 500, headers);
+    }
+  });
+
+  app.post('/api/zpd/simulcast-channels/toggle-group', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+    if (!isStaffRole(authCtx)) {
+      return c.json({ ok: false, error: 'Teacher or admin authentication required.' }, 403, headers);
+    }
+    if (!c.env.DB) {
+      return c.json({ ok: false, error: 'D1 database binding is not configured.' }, 503, headers);
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON payload.' }, 400, headers);
+    }
+
+    const channelGroup = cleanStr(body.channelGroup, 32);
+    if (!VALID_CHANNEL_GROUPS.has(channelGroup)) {
+      return c.json({ ok: false, error: 'Invalid channelGroup.' }, 400, headers);
+    }
+    const isEnabled = body.enabled === false ? 0 : 1;
+    const updatedAt = Date.now();
+
+    try {
+      await c.env.DB.prepare(
+        `UPDATE live_simulcast_channels
+         SET is_enabled = ?, updated_at = ?
+         WHERE channel_group = ?`
+      )
+        .bind(isEnabled, updatedAt, channelGroup)
+        .run();
+
+      const res = await c.env.DB.prepare(
+        `SELECT id, channel_group, platform, channel_name, cf_output_id, public_watch_url, is_enabled, updated_at
+         FROM live_simulcast_channels
+         ORDER BY channel_group ASC, updated_at DESC
+         LIMIT 50`
+      ).all();
+      const channels = (res.results ?? []).map((row) => ({
+        id: String(row.id ?? ''),
+        channelGroup: String(row.channel_group ?? 'center_toankhaisang'),
+        platform: String(row.platform ?? 'youtube'),
+        channelName: String(row.channel_name ?? ''),
+        cfOutputId: String(row.cf_output_id ?? ''),
+        publicWatchUrl: String(row.public_watch_url ?? ''),
+        isEnabled: Number(row.is_enabled ?? 0) === 1,
+        updatedAt: Number(row.updated_at ?? 0),
+      }));
+
+      return c.json({ ok: true, channelGroup, enabled: isEnabled === 1, channels }, 200, headers);
+    } catch {
+      return c.json({ ok: false, error: 'Failed to toggle simulcast group.' }, 500, headers);
+    }
+  });
+
+  app.delete('/api/zpd/simulcast-channels/:id', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+    if (!isStaffRole(authCtx)) {
+      return c.json({ ok: false, error: 'Teacher or admin authentication required.' }, 403, headers);
+    }
+    if (!c.env.DB) {
+      return c.json({ ok: false, error: 'D1 database binding is not configured.' }, 503, headers);
+    }
+    const id = cleanStr(c.req.param('id'), 80);
+    if (!id) {
+      return c.json({ ok: false, error: 'Channel ID is required.' }, 400, headers);
+    }
+    try {
+      await c.env.DB.prepare(`DELETE FROM live_simulcast_channels WHERE id = ?`).bind(id).run();
+      return c.json({ ok: true, deletedId: id }, 200, headers);
+    } catch {
+      return c.json({ ok: false, error: 'Failed to delete simulcast channel.' }, 500, headers);
+    }
+  });
+
   // All remaining /api/* routes delegate cleanly to the unified Edge API dispatcher (100% backward compatible)
   app.all('/api/*', async (c) => {
     const authCtx = await resolveEdgeAuthContext(

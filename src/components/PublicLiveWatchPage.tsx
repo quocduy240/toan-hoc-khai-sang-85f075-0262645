@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Compass,
   EyeOff,
   Gift,
   MessageSquare,
   Radio,
+  RefreshCw,
   Send,
   Share2,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Users,
   Youtube,
 } from 'lucide-react';
+import { Mafs, Coordinates, Plot, Point, Line } from 'mafs';
 import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
+import { INITIAL_ZPD_BOARDS } from '../data/zpdClassroomData';
+import type { SanitizedCleanStageState } from '../core/domain/stageSanitizer';
 
 interface PublicLiveSession {
   sessionId: string;
@@ -68,14 +74,123 @@ function getYoutubeEmbedSrc(url: string): string | null {
   return null;
 }
 
+function parseLiveUrlContext(): { initialTab: 'video' | 'sandbox'; roomId: string } {
+  if (typeof window === 'undefined') {
+    return { initialTab: 'video', roomId: 'tks-zpd-room-1' };
+  }
+  const searchParams = new URLSearchParams(window.location.search);
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf('?');
+  const hashParams = qIdx !== -1 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams();
+  const mode = (searchParams.get('mode') || hashParams.get('mode') || '').trim().toLowerCase();
+  const room = (
+    searchParams.get('roomId') ||
+    searchParams.get('room') ||
+    hashParams.get('roomId') ||
+    hashParams.get('room') ||
+    'tks-zpd-room-1'
+  )
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
+
+  return {
+    initialTab: mode === 'sandbox' ? 'sandbox' : 'video',
+    roomId: room || 'tks-zpd-room-1',
+  };
+}
+
+interface SandboxQuickCheckResult {
+  tier: 'green_mastery' | 'yellow_zpd' | 'red_foundation';
+  headline: string;
+  explanation: string;
+  suggestedGradeNote: string;
+  latencyMs: number;
+}
+
+/**
+ * 100% Pure-Code ZPD Quick Diagnostic Evaluator (< 5ms, 0 LLM dependency).
+ */
+function evaluateSandboxZpdQuickCheck(
+  rawAnswer: string,
+  expectedValue: number,
+  questionSummary: string
+): SandboxQuickCheckResult {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const cleaned = rawAnswer.trim().replace(/,/g, '.').replace(/\s+/g, '');
+  const parsed = Number(cleaned);
+  const elapsed = Math.max(
+    1,
+    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
+  );
+
+  if (!cleaned || Number.isNaN(parsed)) {
+    return {
+      tier: 'red_foundation',
+      headline: 'Chưa nhận diện được giá trị số — Bắt đầu từ Bước 1 ZPD',
+      explanation:
+        'Hãy thử thay trực tiếp giá trị x vào công thức hoặc kéo thanh trượt trên đồ thị để quan sát tung độ giao điểm trước khi nhập số.',
+      suggestedGradeNote: `[Sandbox ZPD · Chưa hoàn tất] ${questionSummary} — Cần đánh giá nền tảng đại số & đồ thị.`,
+      latencyMs: elapsed,
+    };
+  }
+
+  const diff = Math.abs(parsed - expectedValue);
+  if (diff <= 0.05) {
+    return {
+      tier: 'green_mastery',
+      headline: 'Xuất sắc! Đạt Vùng Độc Lập (Xanh) — Hiểu đúng bản chất biến thiên',
+      explanation: `Đáp án ${parsed} hoàn toàn chính xác (= ${expectedValue}). Con có nền tảng tư duy hàm số rất tốt, phù hợp lộ trình nâng cao & liên thông xuyên cấp.`,
+      suggestedGradeNote: `[Sandbox ZPD · Xanh Độc lập] Trả lời đúng ngay câu ${questionSummary} (Đáp án ${parsed}).`,
+      latencyMs: elapsed,
+    };
+  }
+
+  if (diff <= 2 || Math.abs(parsed + expectedValue) <= 0.05) {
+    return {
+      tier: 'yellow_zpd',
+      headline: 'Đang ở Vùng Phát Triển Gần (ZPD Vàng) — Gần chạm đích!',
+      explanation:
+        Math.abs(parsed + expectedValue) <= 0.05
+          ? `Con nhập ${parsed} (ngược dấu với đáp án đúng ${expectedValue}). Chỉ cần rà soát lại quy tắc dấu khi tính hệ số góc/tung độ là bứt phá ngay!`
+          : `Con nhập ${parsed}, rất sát với đáp án đúng ${expectedValue}. Gợi ý: Kiểm tra lại bước nhân hệ số a với x rồi cộng tung độ gốc b.`,
+      suggestedGradeNote: `[Sandbox ZPD · Vàng ZPD] Trả lời sát (${parsed} vs ${expectedValue}) câu ${questionSummary} — Phù hợp kèm rèn chắc lỗi dấu & biến đổi.`,
+      latencyMs: elapsed,
+    };
+  }
+
+  return {
+    tier: 'red_foundation',
+    headline: 'Cần củng cố nền tảng trực quan (Trạm Khởi động ZPD)',
+    explanation: `Kết quả đúng là ${expectedValue} (con nhập ${parsed}). Hãy thử kéo thanh trượt đồ thị ngay bên trên để thấy trực quan điểm cắt trục và độ dốc của đường thẳng!`,
+    suggestedGradeNote: `[Sandbox ZPD · Cần củng cố] Nhập ${parsed} (đúng ${expectedValue}) câu ${questionSummary} — Đề xuất đánh giá lỗ hổng nền tảng 1-1.`,
+    latencyMs: elapsed,
+  };
+}
+
 export function PublicLiveWatchPage({
   refCode,
   onBackToHome,
   onStartZpdTest,
 }: PublicLiveWatchPageProps) {
+  const initialUrlCtx = useMemo(() => parseLiveUrlContext(), []);
+  const [mainTab, setMainTab] = useState<'video' | 'sandbox'>(initialUrlCtx.initialTab);
+  const [sandboxRoomId] = useState<string>(initialUrlCtx.roomId);
+
   const [session, setSession] = useState<PublicLiveSession | null>(null);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [totalLeads, setTotalLeads] = useState<number>(0);
+
+  // Read-only Clean Stage snapshot hydrated into LOCAL-ONLY Sandbox controls (never writes back!)
+  const [stageSnapshot, setStageSnapshot] = useState<SanitizedCleanStageState | null>(null);
+  const [sandboxSlope, setSandboxSlope] = useState<number>(1.5);
+  const [sandboxIntercept, setSandboxIntercept] = useState<number>(1);
+  const [sandboxTangentX, setSandboxTangentX] = useState<number>(1);
+  const [sandboxSliceRatio, setSandboxSliceRatio] = useState<number>(0.5);
+  const [sandboxHydratedOnce, setSandboxHydratedOnce] = useState<boolean>(false);
+  const [sandboxAnswerInput, setSandboxAnswerInput] = useState<string>('');
+  const [sandboxResult, setSandboxResult] = useState<SandboxQuickCheckResult | null>(null);
+  const leadNameInputRef = useRef<HTMLInputElement | null>(null);
 
   const [chatAuthor, setChatAuthor] = useState('');
   const [chatText, setChatText] = useState('');
@@ -105,8 +220,39 @@ export function PublicLiveWatchPage({
     }
   }, []);
 
+  const fetchStageSnapshot = useCallback(
+    async (forceResetLocalSliders = false) => {
+      try {
+        const res = await fetch(
+          `/api/zpd/stage-snapshot?roomId=${encodeURIComponent(sandboxRoomId)}`
+        );
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          stage?: SanitizedCleanStageState;
+        };
+        if (json?.ok && json.stage) {
+          setStageSnapshot(json.stage);
+          if (!sandboxHydratedOnce || forceResetLocalSliders) {
+            setSandboxSlope(json.stage.slopeParam);
+            setSandboxIntercept(json.stage.interceptParam);
+            setSandboxTangentX(json.stage.tangentX);
+            if (typeof json.stage.spatialGeometry?.sectionHeightRatio === 'number') {
+              setSandboxSliceRatio(json.stage.spatialGeometry.sectionHeightRatio);
+            }
+            setSandboxHydratedOnce(true);
+          }
+        }
+      } catch {
+        // silent retry
+      }
+    },
+    [sandboxRoomId, sandboxHydratedOnce]
+  );
+
   useEffect(() => {
     void fetchWatchState();
+    void fetchStageSnapshot(false);
     void fetch('/api/cloudflare/media/config')
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
@@ -118,9 +264,10 @@ export function PublicLiveWatchPage({
       .catch(() => {});
     const id = window.setInterval(() => {
       void fetchWatchState();
+      void fetchStageSnapshot(false);
     }, 4500);
     return () => window.clearInterval(id);
-  }, [fetchWatchState]);
+  }, [fetchWatchState, fetchStageSnapshot]);
 
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -163,7 +310,11 @@ export function PublicLiveWatchPage({
           studentGrade: leadGrade,
           note: leadNote.trim() || 'Đăng ký học thử & đánh giá năng lực ZPD từ Trang Xem Live Công Khai.',
           refCode: refCode || undefined,
-          utmSource: refCode ? 'parent_live_affiliate' : 'public_live_watch',
+          utmSource: sandboxResult
+            ? 'public_live_sandbox'
+            : refCode
+              ? 'parent_live_affiliate'
+              : 'public_live_watch',
         }),
       });
       if (res.ok) {
@@ -256,10 +407,277 @@ export function PublicLiveWatchPage({
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left 8 cols: Public Live Stage + Privacy Notice + Public Chat */}
+        {/* Left 8 cols: Mode Switcher (Live Video vs Interactive ZPD Sandbox) + Stage + Chat */}
         <div className="lg:col-span-8 space-y-4">
-          {/* Video Stage */}
-          <div className="bg-[#0A203C] rounded-xl overflow-hidden border border-slate-200 shadow-sm">
+          {/* Primary View Mode Tabs: Video Live vs Interactive ZPD Sandbox */}
+          <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMainTab('video')}
+                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  mainTab === 'video'
+                    ? 'bg-[#0F2D52] text-white'
+                    : 'text-[#0F2D52] hover:bg-slate-100'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                <span>Xem Livestream Đa Kênh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMainTab('sandbox')}
+                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  mainTab === 'sandbox'
+                    ? 'bg-[#C8102E] text-white'
+                    : 'bg-rose-50 text-[#C8102E] hover:bg-rose-100'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Thử tư duy ZPD cùng Thầy (Sandbox)</span>
+              </button>
+            </div>
+            <span className="text-[11px] font-mono text-slate-500 px-2">
+              Phòng đồng bộ: {sandboxRoomId} · Chỉ đọc (0 lộ dữ liệu HS)
+            </span>
+          </div>
+
+          {mainTab === 'sandbox' ? (
+            /* INTERACTIVE ZPD SANDBOX (READ-ONLY SYNC + LOCAL EXPLORATION + PURE-CODE QUICK CHECK) */
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+              <div className="px-4 py-3 bg-[#0F2D52] text-white flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-mono uppercase tracking-wider text-emerald-300">
+                    ZPD Interactive Sandbox · Code Thuần 100% (&lt; 5ms)
+                  </p>
+                  <h2 className="text-sm sm:text-base font-bold truncate">
+                    {(() => {
+                      const activeBoard =
+                        INITIAL_ZPD_BOARDS.find((b) => b.id === stageSnapshot?.focusedBoardId) ||
+                        INITIAL_ZPD_BOARDS[2];
+                      return stageSnapshot?.bridgeActive
+                        ? 'Liên thông Xuyên Cấp: Hệ số góc Đường thẳng & Tiếp tuyến Parabol'
+                        : `${activeBoard.boardNumber} · ${activeBoard.topicVi}`;
+                    })()}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchStageSnapshot(true)}
+                  className="min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Đồng bộ lại theo bảng Thầy</span>
+                </button>
+              </div>
+
+              <div className="p-4 space-y-4">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950 flex items-start gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>Không gian trải nghiệm cục bộ:</strong> Khán giả có thể tự kéo thanh trượt đồ thị &amp; mặt cắt ngay trên máy mình mà hoàn toàn không ảnh hưởng tới lớp học đang diễn ra của Thầy.
+                  </span>
+                </div>
+
+                {/* Local Interactive Mafs Graph + Sliders */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                  <div className="md:col-span-7 rounded-xl border border-slate-200 overflow-hidden bg-white">
+                    <div className="px-3 py-2 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#0F2D52]">
+                        Đồ thị trực quan: y = {sandboxSlope.toFixed(1)}x {sandboxIntercept >= 0 ? '+' : '−'}{' '}
+                        {Math.abs(sandboxIntercept).toFixed(1)} &amp; y = x²
+                      </span>
+                      <span className="font-mono text-[11px] text-[#C8102E] font-bold">
+                        k = f&apos;({sandboxTangentX.toFixed(1)}) = {(2 * sandboxTangentX).toFixed(1)}
+                      </span>
+                    </div>
+                    <Mafs height={270} viewBox={{ x: [-4, 4], y: [-3, 6] }}>
+                      <Coordinates.Cartesian />
+                      <Plot.OfX y={(x) => x * x} color="#0F2D52" />
+                      <Plot.OfX y={(x) => sandboxSlope * x + sandboxIntercept} color="#059669" />
+                      <Line.PointSlope
+                        point={[sandboxTangentX, sandboxTangentX * sandboxTangentX]}
+                        slope={2 * sandboxTangentX}
+                        color="#C8102E"
+                      />
+                      <Point x={sandboxTangentX} y={sandboxTangentX * sandboxTangentX} color="#C8102E" />
+                    </Mafs>
+                  </div>
+
+                  <div className="md:col-span-5 space-y-3 bg-[#F8FAFC] border border-slate-200 rounded-xl p-3.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2D52]">
+                      <Sliders className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                      <span>Kéo thử tham số trực tiếp (Local Sandbox)</span>
+                    </div>
+
+                    <label className="block space-y-1 text-xs">
+                      <div className="flex justify-between font-medium text-slate-700">
+                        <span>Hệ số góc a (đường xanh):</span>
+                        <span className="font-mono font-bold text-[#0F2D52]">{sandboxSlope.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-3}
+                        max={3}
+                        step={0.5}
+                        value={sandboxSlope}
+                        onChange={(e) => setSandboxSlope(Number(e.target.value))}
+                        className="w-full accent-[#0F2D52]"
+                      />
+                    </label>
+
+                    <label className="block space-y-1 text-xs">
+                      <div className="flex justify-between font-medium text-slate-700">
+                        <span>Tung độ gốc b:</span>
+                        <span className="font-mono font-bold text-[#0F2D52]">{sandboxIntercept.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-2}
+                        max={4}
+                        step={0.5}
+                        value={sandboxIntercept}
+                        onChange={(e) => setSandboxIntercept(Number(e.target.value))}
+                        className="w-full accent-emerald-700"
+                      />
+                    </label>
+
+                    <label className="block space-y-1 text-xs">
+                      <div className="flex justify-between font-medium text-slate-700">
+                        <span>Hoành độ tiếp điểm x₀ (parabol):</span>
+                        <span className="font-mono font-bold text-[#C8102E]">{sandboxTangentX.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-2}
+                        max={2}
+                        step={0.5}
+                        value={sandboxTangentX}
+                        onChange={(e) => setSandboxTangentX(Number(e.target.value))}
+                        className="w-full accent-[#C8102E]"
+                      />
+                    </label>
+
+                    <label className="block space-y-1 text-xs pt-1 border-t border-slate-200">
+                      <div className="flex justify-between font-medium text-slate-700">
+                        <span>Mặt cắt Hình chóp 3D (h/H):</span>
+                        <span className="font-mono font-bold text-[#0F2D52]">
+                          {Math.round(sandboxSliceRatio * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={0.9}
+                        step={0.05}
+                        value={sandboxSliceRatio}
+                        onChange={(e) => setSandboxSliceRatio(Number(e.target.value))}
+                        className="w-full accent-indigo-600"
+                      />
+                      <p className="text-[11px] text-slate-500">
+                        Tỉ số diện tích thiết diện song song đáy: k² = {(sandboxSliceRatio * sandboxSliceRatio).toFixed(2)}
+                      </p>
+                    </label>
+                  </div>
+                </div>
+
+                {/* 1-Question Pure-Code ZPD Quick Check */}
+                {(() => {
+                  const testX = 2;
+                  const expectedY = Number((sandboxSlope * testX + sandboxIntercept).toFixed(2));
+                  const questionSummary = `y = ${sandboxSlope.toFixed(1)}x ${sandboxIntercept >= 0 ? '+' : '-'} ${Math.abs(sandboxIntercept).toFixed(1)} tại x = ${testX}`;
+                  return (
+                    <div className="rounded-xl border border-[#0F2D52]/20 bg-[#F8FAFC] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
+                          <Sparkles className="w-4 h-4 text-[#C8102E]" aria-hidden="true" />
+                          <span>Thử nhanh 1 câu Chẩn đoán ZPD (Chấm tức thì bằng Code Thuần)</span>
+                        </span>
+                        <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold">
+                          0 LLM · &lt; 5ms
+                        </span>
+                      </div>
+
+                      <p className="text-xs sm:text-sm text-[#0F2D52] font-medium">
+                        Với đường thẳng màu xanh trên đồ thị{' '}
+                        <strong className="font-mono">
+                          y = {sandboxSlope.toFixed(1)}x {sandboxIntercept >= 0 ? '+' : '−'}{' '}
+                          {Math.abs(sandboxIntercept).toFixed(1)}
+                        </strong>
+                        , khi <strong className="font-mono">x = {testX}</strong> thì tung độ{' '}
+                        <strong className="font-mono">y</strong> bằng bao nhiêu?
+                      </p>
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          setSandboxResult(
+                            evaluateSandboxZpdQuickCheck(
+                              sandboxAnswerInput,
+                              expectedY,
+                              questionSummary
+                            )
+                          );
+                        }}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <input
+                          type="text"
+                          value={sandboxAnswerInput}
+                          onChange={(e) => setSandboxAnswerInput(e.target.value)}
+                          placeholder="Nhập giá trị y (ví dụ: 4)..."
+                          className="flex-1 min-w-[180px] min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs text-[#0F2D52] font-mono"
+                        />
+                        <button
+                          type="submit"
+                          className="min-h-[40px] px-4 rounded-lg bg-[#0F2D52] hover:bg-[#173D6E] text-white text-xs font-bold cursor-pointer"
+                        >
+                          Kiểm tra ZPD ngay
+                        </button>
+                      </form>
+
+                      {sandboxResult && (
+                        <div
+                          className={`rounded-lg border p-3 space-y-2 text-xs ${
+                            sandboxResult.tier === 'green_mastery'
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                              : sandboxResult.tier === 'yellow_zpd'
+                                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                                : 'bg-rose-50 border-rose-300 text-rose-950'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 font-bold">
+                            <span>{sandboxResult.headline}</span>
+                            <span className="font-mono text-[10px] opacity-75">
+                              {sandboxResult.latencyMs}ms
+                            </span>
+                          </div>
+                          <p className="leading-relaxed">{sandboxResult.explanation}</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLeadNote(sandboxResult.suggestedGradeNote);
+                              leadNameInputRef.current?.focus();
+                              leadNameInputRef.current?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'center',
+                              });
+                            }}
+                            className="min-h-[36px] px-3.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Gift className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Gắn kết quả ZPD này &amp; Nhận phiếu bài tập qua Zalo →</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          ) : (
+            /* Video Stage */
+            <div className="bg-[#0A203C] rounded-xl overflow-hidden border border-slate-200 shadow-sm">
             <div className="px-4 py-2.5 bg-[#0F2D52] text-white flex flex-wrap items-center justify-between gap-2 text-xs border-b border-white/10">
               <div className="flex items-center gap-2">
                 <span
@@ -397,7 +815,8 @@ export function PublicLiveWatchPage({
                 <span>Làm bài Test ZPD miễn phí (3p)</span>
               </button>
             </div>
-          </div>
+            </div>
+          )}
 
           {/* Public Live Chat */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
@@ -511,6 +930,7 @@ export function PublicLiveWatchPage({
                     Họ tên Phụ huynh *
                   </label>
                   <input
+                    ref={leadNameInputRef}
                     type="text"
                     required
                     value={leadName}

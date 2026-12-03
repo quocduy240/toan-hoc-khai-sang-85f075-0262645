@@ -35,8 +35,20 @@ import {
 } from '../core/domain/twinProblemGenerator';
 import {
   validateClientWsMessage,
+  type AudioMode,
+  type TeacherCursorBlockId,
   type ZpdTeacherActionType,
 } from '../core/contracts/wsProtocol';
+import {
+  DEFAULT_CLEAN_STAGE_CONFIG,
+  clampNormalizedCoord,
+  isEventAllowedForCleanStage,
+  sanitizeAudioMode,
+  sanitizeClassroomPatchForCleanStage,
+  sanitizeClassroomStateForCleanStage,
+  sanitizeCleanStageConfig,
+  type CleanStageConfig,
+} from '../core/domain/stageSanitizer';
 
 interface DurableObjectStorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -120,6 +132,8 @@ interface RoomSnapshotState {
   activeTwins: Record<string, TwinProblemInstance | null>;
   twinFailCounts: Record<string, number>;
   skillMastery: Record<string, SkillMasteryState>;
+  audioMode: AudioMode;
+  stageConfig: CleanStageConfig;
   whiteboardOpsSinceCheckpoint: number;
   updatedAt: string;
 }
@@ -181,6 +195,7 @@ export class ZpdRoomDO {
   private readonly env?: ZpdRoomEnvLike;
   private roomState: RoomSnapshotState | null = null;
   private lastRadarBroadcastMs = 0;
+  private lastCursorBroadcastMs = 0;
 
   constructor(ctx: DurableObjectStateLike, env?: ZpdRoomEnvLike) {
     this.ctx = ctx;
@@ -201,6 +216,8 @@ export class ZpdRoomDO {
         activeTwins: stored.activeTwins || {},
         twinFailCounts: stored.twinFailCounts || {},
         skillMastery: stored.skillMastery || {},
+        audioMode: sanitizeAudioMode(stored.audioMode, 'google_meet_only'),
+        stageConfig: sanitizeCleanStageConfig(stored.stageConfig),
         whiteboardOpsSinceCheckpoint: stored.whiteboardOpsSinceCheckpoint || 0,
       };
       return this.roomState;
@@ -220,6 +237,8 @@ export class ZpdRoomDO {
       activeTwins: {},
       twinFailCounts: {},
       skillMastery: {},
+      audioMode: 'google_meet_only',
+      stageConfig: { ...DEFAULT_CLEAN_STAGE_CONFIG },
       whiteboardOpsSinceCheckpoint: 0,
       updatedAt: nowIso,
     };
@@ -260,15 +279,22 @@ export class ZpdRoomDO {
   }
 
   /**
-   * Parent Silent Observer rule:
-   * Students NEVER receive parent peers in `session:init` or `presence:update`.
+   * Parent Silent Observer & Clean Stage / Sandbox Privacy Rule:
+   * - Students NEVER receive parent, clean_stage, or sandbox_viewer peers.
+   * - clean_stage and sandbox_viewer sockets NEVER receive peer lists (0 PII).
    */
   private getConnectedPeers(forRole?: string): Array<Record<string, unknown>> {
+    if (forRole === 'clean_stage' || forRole === 'sandbox_viewer') {
+      return [];
+    }
     const sockets = this.ctx.getWebSockets();
     const peers: Array<Record<string, unknown>> = [];
     for (const ws of sockets) {
       const att = this.getAttachment(ws);
       if (!att) continue;
+      if (att.role === 'clean_stage' || att.role === 'sandbox_viewer') {
+        continue;
+      }
       if (forRole === 'student' && att.role === 'parent') {
         continue;
       }
@@ -297,6 +323,7 @@ export class ZpdRoomDO {
     for (const ws of this.ctx.getWebSockets()) {
       if (exclude && ws === exclude) continue;
       const att = this.getAttachment(ws);
+      if (att?.role === 'clean_stage' || att?.role === 'sandbox_viewer') continue;
       try {
         ws.send(att?.role === 'student' ? studentPayload : fullPayload);
       } catch {
@@ -306,11 +333,44 @@ export class ZpdRoomDO {
   }
 
   private broadcast(message: Record<string, unknown>, exclude?: WebSocket): void {
-    const payload = JSON.stringify(message);
+    const msgType = typeof message.type === 'string' ? message.type : '';
+    const fullPayload = JSON.stringify(message);
+    let sanitizedStagePayload: string | null = null;
+    const allowedForStage = isEventAllowedForCleanStage(msgType);
+
+    if (allowedForStage) {
+      if (msgType === 'classroom:patched' && message.payload && typeof message.payload === 'object') {
+        const pObj = message.payload as Record<string, unknown>;
+        const cleanPatch = sanitizeClassroomPatchForCleanStage(pObj.patch);
+        if (cleanPatch) {
+          sanitizedStagePayload = JSON.stringify({
+            type: 'classroom:patched',
+            payload: {
+              ...pObj,
+              patch: cleanPatch,
+            },
+          });
+        }
+      } else {
+        sanitizedStagePayload = fullPayload;
+      }
+    }
+
     for (const ws of this.ctx.getWebSockets()) {
       if (exclude && ws === exclude) continue;
+      const att = this.getAttachment(ws);
+      const isStageViewer = att?.role === 'clean_stage' || att?.role === 'sandbox_viewer';
+      if (isStageViewer) {
+        if (!sanitizedStagePayload) continue;
+        try {
+          ws.send(sanitizedStagePayload);
+        } catch {
+          // Closed socket will be cleaned up on close/error
+        }
+        continue;
+      }
       try {
-        ws.send(payload);
+        ws.send(fullPayload);
       } catch {
         // Closed socket will be cleaned up on close/error
       }
@@ -422,6 +482,32 @@ export class ZpdRoomDO {
     const url = new URL(request.url);
     const roomId = (url.searchParams.get('roomId') || 'tks-zpd-room-1').replace(/[^\w-]/g, '').slice(0, 64);
 
+    // Sanitized Clean Stage / Public Sandbox HTTP snapshot (100% stripped of PII/Radar/Whispers)
+    if (url.pathname.endsWith('/stage-snapshot')) {
+      const state = await this.loadState(roomId);
+      const sanitized = sanitizeClassroomStateForCleanStage(
+        {
+          roomId: state.roomId,
+          version: state.version,
+          ...state.patch,
+          boardWhiteboards: state.whiteboards,
+          spatialGeometry: state.geometry3d,
+          audioMode: state.audioMode,
+          stageConfig: state.stageConfig,
+          updatedAt: state.updatedAt,
+        },
+        roomId
+      );
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          roomId: sanitized.roomId,
+          stage: sanitized,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
     // Public/internal HTTP snapshot read — NEVER includes principal whispers or silent parent details
     if (url.pathname.endsWith('/snapshot')) {
       const state = await this.loadState(roomId);
@@ -434,6 +520,8 @@ export class ZpdRoomDO {
           peerCount: peers.length,
           peers,
           audioRoute: state.audioRoute,
+          audioMode: state.audioMode,
+          stageConfig: state.stageConfig,
           sfuTracks: Object.values(state.sfuTracks),
           raisedHands: state.raisedHands,
           state: {
@@ -443,6 +531,8 @@ export class ZpdRoomDO {
             whiteboards: state.whiteboards,
             geometry3d: state.geometry3d,
             audioRoute: state.audioRoute,
+            audioMode: state.audioMode,
+            stageConfig: state.stageConfig,
             skillMastery: state.skillMastery,
             updatedAt: state.updatedAt,
           },
@@ -501,32 +591,67 @@ export class ZpdRoomDO {
     }
 
     const visiblePeers = this.getConnectedPeers(role);
+    const isStageViewer = role === 'clean_stage' || role === 'sandbox_viewer';
 
     try {
-      server.send(
-        JSON.stringify({
-          type: 'session:init',
-          payload: {
-            peerId,
-            peers: visiblePeers,
-            audioRoute: state.audioRoute,
-            sfuTracks: Object.values(state.sfuTracks),
-            raisedHands: state.raisedHands,
-            state: {
-              roomId: state.roomId,
-              version: state.version,
-              ...state.patch,
-              boardWhiteboards: state.whiteboards,
-              geometry3d: state.geometry3d,
-              audioRoute: state.audioRoute,
-              radarThresholds: state.radarThresholds,
-              activeTwinByStudent: state.activeTwins,
-              skillMasteryByStudent: state.skillMastery,
-              updatedAt: state.updatedAt,
-            },
+      if (isStageViewer) {
+        const sanitizedStage = sanitizeClassroomStateForCleanStage(
+          {
+            roomId: state.roomId,
+            version: state.version,
+            ...state.patch,
+            boardWhiteboards: state.whiteboards,
+            spatialGeometry: state.geometry3d,
+            audioMode: state.audioMode,
+            stageConfig: state.stageConfig,
+            updatedAt: state.updatedAt,
           },
-        })
-      );
+          state.roomId
+        );
+        server.send(
+          JSON.stringify({
+            type: 'session:init',
+            payload: {
+              peerId,
+              peers: [],
+              state: {
+                ...sanitizedStage,
+                students: [],
+                mediaQuestions: [],
+                classRequests: [],
+                parentReports: {},
+              },
+            },
+          })
+        );
+      } else {
+        server.send(
+          JSON.stringify({
+            type: 'session:init',
+            payload: {
+              peerId,
+              peers: visiblePeers,
+              audioRoute: state.audioRoute,
+              sfuTracks: Object.values(state.sfuTracks),
+              raisedHands: state.raisedHands,
+              state: {
+                roomId: state.roomId,
+                version: state.version,
+                ...state.patch,
+                boardWhiteboards: state.whiteboards,
+                geometry3d: state.geometry3d,
+                audioRoute: state.audioRoute,
+                audioMode: state.audioMode,
+                stageConfig: state.stageConfig,
+                radarThresholds: state.radarThresholds,
+                activeTwinByStudent: state.activeTwins,
+                skillMasteryByStudent: state.skillMastery,
+                updatedAt: state.updatedAt,
+              },
+            },
+          })
+        );
+      }
 
       // Immediately push current Radar snapshot to connecting teacher/principal
       if (role === 'teacher' || role === 'principal') {
@@ -541,10 +666,10 @@ export class ZpdRoomDO {
       // Ignore send failure on immediate disconnect
     }
 
-    // Silent parent observer never triggers presence updates to students
-    if (role !== 'parent') {
+    // Silent observers (parent, clean_stage, sandbox_viewer) never trigger presence updates to students
+    if (role !== 'parent' && role !== 'clean_stage' && role !== 'sandbox_viewer') {
       this.broadcastPresence(server);
-    } else {
+    } else if (role === 'parent') {
       this.broadcastToRoles(
         ['teacher', 'principal'],
         { type: 'presence:update', payload: { peers: allPeers } },
@@ -581,6 +706,16 @@ export class ZpdRoomDO {
 
     const att = this.getAttachment(ws);
     if (!att) return;
+
+    // Strictly read-only isolation for clean_stage and sandbox_viewer sockets (no mutations or role escalation)
+    if (att.role === 'clean_stage' || att.role === 'sandbox_viewer') {
+      this.sendWsError(
+        ws,
+        'READ_ONLY_STAGE',
+        'Sân khấu Sạch và chế độ Sandbox chỉ có quyền xem dữ liệu đã lọc, không thể chỉnh sửa phòng học.'
+      );
+      return;
+    }
 
     if (type === 'presence:identify') {
       const requestedRole = typeof payload.role === 'string' ? payload.role.slice(0, 24) : att.role;
@@ -1161,6 +1296,78 @@ export class ZpdRoomDO {
       this.broadcast({
         type: 'hand:updated',
         payload: { raisedHands: state.raisedHands, version: state.version, updatedAt: nowIso },
+      });
+      return;
+    }
+
+    // Teacher Synchronized Laser Pointer (throttled ~30ms, teacher-only, broadcast to Clean Stage + Students)
+    if (type === 'teacher:cursor') {
+      if (att.role !== 'teacher') {
+        return;
+      }
+      const isActive = Boolean(payload.isActive);
+      if (isActive && nowMs - this.lastCursorBroadcastMs < 30) {
+        return;
+      }
+      this.lastCursorBroadcastMs = nowMs;
+      this.broadcast(
+        {
+          type: 'teacher:cursor',
+          payload: {
+            blockId: String(payload.blockId || 'whiteboard') as TeacherCursorBlockId,
+            x: clampNormalizedCoord(payload.x),
+            y: clampNormalizedCoord(payload.y),
+            isActive,
+            timestampMs: nowMs,
+          },
+        },
+        ws
+      );
+      return;
+    }
+
+    // Hybrid Audio Protocol (Single Active Audio Rule: google_meet_only vs zpd_cluster_sfu)
+    if (type === 'audio:mode_switch') {
+      if (att.role !== 'teacher') {
+        this.sendWsError(ws, 'FORBIDDEN_AUDIO_MODE', 'Chỉ Giáo viên mới có quyền chuyển giao thức âm thanh.');
+        return;
+      }
+      const nextAudioMode = sanitizeAudioMode(payload.audioMode, 'google_meet_only');
+      state.audioMode = nextAudioMode;
+      state.patch = { ...state.patch, audioMode: nextAudioMode };
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+      this.broadcast({
+        type: 'audio:mode_switched',
+        payload: {
+          version: state.version,
+          audioMode: nextAudioMode,
+          switchedBy: att.displayName || 'Giáo viên',
+          updatedAt: nowIso,
+        },
+      });
+      return;
+    }
+
+    // Clean Stage Broadcast Overlay Configuration (PiP cam + QR Sandbox)
+    if (type === 'stage:sync_config') {
+      if (att.role !== 'teacher') {
+        return;
+      }
+      const nextConfig = sanitizeCleanStageConfig(payload);
+      state.stageConfig = nextConfig;
+      state.patch = { ...state.patch, stageConfig: nextConfig };
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+      this.broadcast({
+        type: 'stage:config_updated',
+        payload: {
+          version: state.version,
+          stageConfig: nextConfig,
+          updatedAt: nowIso,
+        },
       });
       return;
     }

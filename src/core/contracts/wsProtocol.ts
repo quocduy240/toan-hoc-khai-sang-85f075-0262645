@@ -22,6 +22,34 @@ import type { TwinTemplateId } from '../domain/twinProblemGenerator';
 
 export type CalculatorGateMode = 'FREE' | 'AFTER_ALGEBRA_STEP' | 'LOCKED';
 export type ClassroomPhase = 'warmup' | 'practice' | 'wrapup';
+export type AudioMode = 'google_meet_only' | 'zpd_cluster_sfu';
+export type TeacherCursorBlockId =
+  | 'problem'
+  | 'graph'
+  | 'whiteboard'
+  | 'geometry3d'
+  | 'calculator'
+  | 'bridge';
+
+export interface TeacherCursorPayload {
+  blockId: TeacherCursorBlockId;
+  x: number; // Normalized 0..1
+  y: number; // Normalized 0..1
+  isActive: boolean;
+  timestampMs: number;
+}
+
+export interface AudioModeSwitchPayload {
+  audioMode: AudioMode;
+  switchedBy?: string;
+  timestampMs: number;
+}
+
+export interface StageSyncConfigPayload {
+  showTeacherPiP: boolean;
+  showSandboxQr: boolean;
+  publicWatchUrl: string | null;
+}
 
 export type ZpdTeacherActionType =
   | 'MARK_HELPED'
@@ -151,6 +179,10 @@ const ALLOWED_WS_EVENT_TYPES = new Set<string>([
   'zpd:teacher_action',
   'twin:assign',
   'twin:submit',
+  // Clean Stage, Laser Pointer & Hybrid Audio Protocol namespace
+  'teacher:cursor',
+  'audio:mode_switch',
+  'stage:sync_config',
 ]);
 
 const ALLOWED_TEACHER_ACTIONS = new Set<ZpdTeacherActionType>([
@@ -165,6 +197,15 @@ const ALLOWED_SELF_FEEL = new Set<string>(['EASY', 'JUST_RIGHT', 'OVERLOADED']);
 const ALLOWED_TWIN_STATUS = new Set<string>(['NONE', 'PENDING', 'PASSED']);
 const ALLOWED_CALC_GATE = new Set<string>(['FREE', 'AFTER_ALGEBRA_STEP', 'LOCKED']);
 const ALLOWED_PHASES = new Set<string>(['warmup', 'practice', 'wrapup']);
+const ALLOWED_AUDIO_MODES = new Set<string>(['google_meet_only', 'zpd_cluster_sfu']);
+const ALLOWED_CURSOR_BLOCKS = new Set<string>([
+  'problem',
+  'graph',
+  'whiteboard',
+  'geometry3d',
+  'calculator',
+  'bridge',
+]);
 
 function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
@@ -402,6 +443,48 @@ export function validateClientWsMessage(rawInput: string | unknown): WsValidatio
           ok: false,
           code: 'INVALID_PAYLOAD',
           message: 'classroomPhase phải là warmup | practice | wrapup.',
+        };
+      }
+      break;
+    }
+
+    case 'teacher:cursor': {
+      if (
+        typeof payload.blockId !== 'string' ||
+        !ALLOWED_CURSOR_BLOCKS.has(payload.blockId) ||
+        !isFiniteNum(payload.x) ||
+        !isFiniteNum(payload.y)
+      ) {
+        return {
+          ok: false,
+          code: 'INVALID_PAYLOAD',
+          message: 'teacher:cursor yêu cầu blockId hợp lệ và tọa độ x, y chuẩn hóa (0..1).',
+        };
+      }
+      break;
+    }
+
+    case 'audio:mode_switch': {
+      if (typeof payload.audioMode !== 'string' || !ALLOWED_AUDIO_MODES.has(payload.audioMode)) {
+        return {
+          ok: false,
+          code: 'INVALID_PAYLOAD',
+          message: 'audio:mode_switch yêu cầu audioMode là google_meet_only hoặc zpd_cluster_sfu.',
+        };
+      }
+      break;
+    }
+
+    case 'stage:sync_config': {
+      if (
+        payload.publicWatchUrl !== undefined &&
+        payload.publicWatchUrl !== null &&
+        typeof payload.publicWatchUrl !== 'string'
+      ) {
+        return {
+          ok: false,
+          code: 'INVALID_PAYLOAD',
+          message: 'stage:sync_config yêu cầu publicWatchUrl hợp lệ hoặc null.',
         };
       }
       break;

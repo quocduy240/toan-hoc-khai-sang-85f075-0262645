@@ -48,6 +48,10 @@ import {
   Check,
   Box,
   Volume2,
+  Copy,
+  Crosshair,
+  MicOff,
+  MonitorPlay,
 } from 'lucide-react';
 import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
@@ -160,8 +164,11 @@ import {
   type TwinProblemInstance,
 } from '../core/domain/twinProblemGenerator';
 import type {
+  AudioMode,
   CalculatorGateMode,
   ClassroomPhase,
+  TeacherCursorBlockId,
+  TeacherCursorPayload,
   ZpdTeacherActionPayload,
 } from '../core/contracts/wsProtocol';
 import { zpdClassroomStore } from '../stores/zpdClassroomSlices';
@@ -176,6 +183,7 @@ interface ZpdMultiBoardClassroomProps {
   initialRoomId?: string;
   initialRole?: ClassroomRole;
   embeddedInGoogleMeet?: boolean;
+  meetZenMode?: boolean;
   initialMeetRoomCode?: string;
   quickJoinBanner?: string | null;
   onDismissQuickJoinBanner?: () => void;
@@ -183,7 +191,7 @@ interface ZpdMultiBoardClassroomProps {
   onOpenScheduleHub?: () => void;
   onOpenLibrary?: () => void;
   onOpenRecordingsArchive?: () => void;
-  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage' | 'exam') => void;
+  onOpenGoogleMeetPreview?: (view: 'sidepanel' | 'mainstage' | 'zpd_learning' | 'exam') => void;
   onOpenPublicLiveWatch?: () => void;
 }
 
@@ -411,6 +419,7 @@ export function ZpdMultiBoardClassroom({
   initialRoomId,
   initialRole,
   embeddedInGoogleMeet = false,
+  meetZenMode = false,
   initialMeetRoomCode,
   quickJoinBanner,
   onDismissQuickJoinBanner,
@@ -532,7 +541,7 @@ export function ZpdMultiBoardClassroom({
   const [layoutSaving, setLayoutSaving] = useState<boolean>(false);
   const [layoutNotice, setLayoutNotice] = useState<string | null>(null);
 
-  const [studentFocusMode, setStudentFocusMode] = useState<boolean>(false);
+  const [studentFocusMode, setStudentFocusMode] = useState<boolean>(Boolean(meetZenMode));
   // 3-Tier ZPD Progressive Disclosure: keep Tier-3 governance/analytics collapsed by default so Tier-1 boards sit above the fold
   const [showTier3Security, setShowTier3Security] = useState<boolean>(false);
   const [showTier3Engagement, setShowTier3Engagement] = useState<boolean>(false);
@@ -544,6 +553,15 @@ export function ZpdMultiBoardClassroom({
     scaffold: 100,
     bridge: 100,
   });
+
+  // Clean Stage, Laser Pointer & Hybrid Audio Protocol (Single Active Audio Rule)
+  const [laserEnabled, setLaserEnabled] = useState<boolean>(false);
+  const [incomingLaserCursor, setIncomingLaserCursor] = useState<TeacherCursorPayload | null>(null);
+  const lastLaserEmitRef = useRef<number>(0);
+  const [copiedOneTapMeetLink, setCopiedOneTapMeetLink] = useState<boolean>(false);
+  const [localAudioModeOverride, setLocalAudioModeOverride] = useState<AudioMode>(
+    embeddedInGoogleMeet ? 'google_meet_only' : 'google_meet_only'
+  );
 
   // Private whispers from Principal -> Teacher ONLY
   const [incomingWhispers, setIncomingWhispers] = useState<PrincipalWhisperMessage[]>([]);
@@ -562,12 +580,88 @@ export function ZpdMultiBoardClassroom({
   const [twinFeedbackVi, setTwinFeedbackVi] = useState<string | null>(null);
   const [twinFallbackUnlocked, setTwinFallbackUnlocked] = useState<boolean>(false);
 
+  // Sync Meet Zen Mode & force google_meet_only audio when embedded in Meet
+  useEffect(() => {
+    if (meetZenMode) {
+      setStudentFocusMode(true);
+    }
+    if (embeddedInGoogleMeet) {
+      setLocalAudioModeOverride('google_meet_only');
+      setVideoDisplayMode('hidden');
+    }
+  }, [meetZenMode, embeddedInGoogleMeet]);
+
   // 1-second ticker for Anti-Hint-Gaming 20s initial think-time countdown (only active in student view)
   useEffect(() => {
     if (roleView !== 'student') return;
     const timer = window.setInterval(() => setStudentNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [roleView]);
+
+  const effectiveAudioMode: AudioMode = embeddedInGoogleMeet
+    ? 'google_meet_only'
+    : sharedState.audioMode || localAudioModeOverride;
+
+  const cleanStageHref = `/#zpd-stage?roomId=${encodeURIComponent(roomId)}`;
+
+  const handleSwitchAudioMode = useCallback(
+    (nextMode: AudioMode) => {
+      if (embeddedInGoogleMeet && nextMode === 'zpd_cluster_sfu') return;
+      setLocalAudioModeOverride(nextMode);
+      if (nextMode === 'google_meet_only') {
+        setVideoDisplayMode('hidden');
+      } else if (videoDisplayMode === 'hidden') {
+        setVideoDisplayMode('pip');
+      }
+      setSharedState((prev) => ({
+        ...prev,
+        audioMode: nextMode,
+        updatedAt: new Date().toISOString(),
+      }));
+      clientRef.current?.send({
+        type: 'audio:mode_switch',
+        payload: { audioMode: nextMode, timestampMs: Date.now() },
+      });
+    },
+    [embeddedInGoogleMeet, videoDisplayMode]
+  );
+
+  const handleCopyOneTapMeetLink = useCallback(() => {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://toankhaisang.app';
+    const joinUrl = `${origin}/#zpd?roomId=${encodeURIComponent(roomId)}`;
+    const text = [
+      `📐 Vào Lớp Học Toán ZPD (1 chạm): ${joinUrl}`,
+      `💡 Hướng dẫn HS dùng iPad/Điện thoại: Giữ Google Meet chạy nền (hoặc PiP) để nghe tiếng Thầy, rồi bấm link này để mở Bảng ZPD tương tác mượt 60fps.`,
+    ].join('\n');
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(text);
+      setCopiedOneTapMeetLink(true);
+      window.setTimeout(() => setCopiedOneTapMeetLink(false), 2200);
+    }
+  }, [roomId]);
+
+  const emitTeacherCursor = useCallback(
+    (blockId: TeacherCursorBlockId, x: number, y: number, isActive: boolean) => {
+      if (roleView !== 'teacher') return;
+      const now = Date.now();
+      if (isActive && now - lastLaserEmitRef.current < 35) return;
+      lastLaserEmitRef.current = now;
+      const clampedX = Math.max(0, Math.min(1, Math.round(x * 1000) / 1000));
+      const clampedY = Math.max(0, Math.min(1, Math.round(y * 1000) / 1000));
+      clientRef.current?.send({
+        type: 'teacher:cursor',
+        payload: {
+          blockId,
+          x: clampedX,
+          y: clampedY,
+          isActive,
+          timestampMs: now,
+        },
+      });
+    },
+    [roleView]
+  );
 
   // Principal Live Drop-In Observation Mode
   const [principalObservingClass, setPrincipalObservingClass] =
@@ -922,6 +1016,27 @@ export function ZpdMultiBoardClassroom({
               updatedAt: geoEvt.updatedAt || prev.updatedAt,
             };
           });
+        },
+        onTeacherCursor: (cursor) => {
+          setIncomingLaserCursor(cursor.isActive ? cursor : null);
+        },
+        onAudioModeSwitched: (evt) => {
+          setLocalAudioModeOverride(evt.audioMode);
+          if (evt.audioMode === 'google_meet_only') {
+            setVideoDisplayMode('hidden');
+          }
+          setSharedState((prev) => ({
+            ...prev,
+            audioMode: evt.audioMode,
+            updatedAt: evt.updatedAt || prev.updatedAt,
+          }));
+        },
+        onStageConfigUpdated: (stageConfig) => {
+          setSharedState((prev) => ({
+            ...prev,
+            stageConfig,
+            updatedAt: new Date().toISOString(),
+          }));
         },
         onError: (msg) => {
           setSyncNotice({ type: 'err', text: msg });
@@ -3066,41 +3181,120 @@ export function ZpdMultiBoardClassroom({
                 Tầng công cụ phụ:
               </span>
 
-              {/* Tier 2 Video Mode Switcher (PiP Draggable vs Inline vs Hidden) */}
-              {!embeddedInGoogleMeet && !(roleView === 'principal' && !principalObservingClass) && (
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
-                  {(
-                    [
-                      { id: 'pip', label: 'Video PiP kéo thả' },
-                      { id: 'inline', label: 'Video đầu bảng' },
-                      { id: 'hidden', label: 'Ẩn Video' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setVideoDisplayMode(opt.id)}
-                      className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        videoDisplayMode === opt.id
-                          ? 'bg-[#0F2D52] text-white'
-                          : 'text-slate-600 hover:text-[#0F2D52]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+              {/* Hybrid Audio Protocol Switcher (Single Active Audio Rule) */}
+              {roleView === 'teacher' && !embeddedInGoogleMeet && (
+                <div
+                  className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200"
+                  title="Single Active Audio Rule: Chỉ chạy 1 hệ thống âm thanh duy nhất để chống echo"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchAudioMode('google_meet_only')}
+                    className={`h-7 px-2.5 rounded-md text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                      effectiveAudioMode === 'google_meet_only'
+                        ? 'bg-emerald-700 text-white'
+                        : 'text-slate-600 hover:text-[#0F2D52]'
+                    }`}
+                  >
+                    <Video className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>Google Meet Audio</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchAudioMode('zpd_cluster_sfu')}
+                    className={`h-7 px-2.5 rounded-md text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                      effectiveAudioMode === 'zpd_cluster_sfu'
+                        ? 'bg-amber-600 text-white'
+                        : 'text-slate-600 hover:text-[#0F2D52]'
+                    }`}
+                  >
+                    <Volume2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>Tách cụm SFU</span>
+                  </button>
                 </div>
               )}
 
+              {/* Tier 2 Video Mode Switcher (only active when Cloudflare SFU cluster audio is selected) */}
+              {!embeddedInGoogleMeet &&
+                effectiveAudioMode === 'zpd_cluster_sfu' &&
+                !(roleView === 'principal' && !principalObservingClass) && (
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
+                    {(
+                      [
+                        { id: 'pip', label: 'Video PiP kéo thả' },
+                        { id: 'inline', label: 'Video đầu bảng' },
+                        { id: 'hidden', label: 'Ẩn Video' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setVideoDisplayMode(opt.id)}
+                        className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          videoDisplayMode === opt.id
+                            ? 'bg-[#0F2D52] text-white'
+                            : 'text-slate-600 hover:text-[#0F2D52]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
               {roleView === 'teacher' && (
-                <button
-                  type="button"
-                  onClick={() => setShowWhipStudio(true)}
-                  className="h-8 px-2.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                >
-                  <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Studio Live 1-Chạm (WHIP)</span>
-                </button>
+                <>
+                  <a
+                    href={cleanStageHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-8 px-2.5 rounded-lg bg-[#0F2D52] hover:bg-[#173D6E] text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <MonitorPlay className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                    <span>Mở Sân khấu Sạch (Share Meet/Live)</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !laserEnabled;
+                      setLaserEnabled(next);
+                      if (!next) {
+                        emitTeacherCursor('whiteboard', 0.5, 0.5, false);
+                      }
+                    }}
+                    className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                      laserEnabled
+                        ? 'bg-rose-600 text-white border-rose-700 shadow-sm'
+                        : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                    }`}
+                  >
+                    <Crosshair className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{laserEnabled ? 'Đang bật Laser (Chỉ bảng)' : 'Con trỏ Laser'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyOneTapMeetLink}
+                    className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {copiedOneTapMeetLink
+                        ? 'Đã chép Link 1 chạm + Mẹo iPad!'
+                        : 'Copy Link Vào lớp 1 Chạm'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowWhipStudio(true)}
+                    className="h-8 px-2.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Studio Live 1-Chạm (WHIP)</span>
+                  </button>
+                </>
               )}
 
               {onOpenPublicLiveWatch && (
@@ -3119,7 +3313,7 @@ export function ZpdMultiBoardClassroom({
                   <button
                     type="button"
                     onClick={() =>
-                      onOpenGoogleMeetPreview(roleView === 'teacher' ? 'sidepanel' : 'mainstage')
+                      onOpenGoogleMeetPreview(roleView === 'teacher' ? 'sidepanel' : 'zpd_learning')
                     }
                     className="h-8 px-2.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                   >
@@ -3141,7 +3335,7 @@ export function ZpdMultiBoardClassroom({
                 <span className="h-8 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap">
                   <Video className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
                   <span>
-                    Âm thanh & Video chạy bằng Google Meet · Phòng {initialMeetRoomCode || roomId}
+                    Google Meet Audio Only (Tắt SFU chống echo) · Phòng {initialMeetRoomCode || roomId}
                   </span>
                 </span>
               )}
@@ -3400,8 +3594,30 @@ export function ZpdMultiBoardClassroom({
             />
           )}
 
-          {/* LIVE ZOOM / MEET WEBRTC VIDEO STAGE — Inline or Non-Occluding Draggable Floating PiP */}
-          {!(roleView === 'teacher' && !teacherLayout.showVideoStage) &&
+          {/* HYBRID AUDIO PROTOCOL BANNER (Single Active Audio Rule — Anti-Echo Guard) */}
+          {effectiveAudioMode === 'zpd_cluster_sfu' && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shadow-sm">
+              <div className="flex items-center gap-2 min-w-0">
+                <MicOff className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+                <span className="font-bold">
+                  Đang dùng âm thanh tách cụm ZPD (Cloudflare SFU) — Vui lòng tắt micro bên Google Meet để tránh vọng tiếng (echo)!
+                </span>
+              </div>
+              {roleView === 'teacher' && (
+                <button
+                  type="button"
+                  onClick={() => handleSwitchAudioMode('google_meet_only')}
+                  className="h-7 px-2.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                >
+                  Chuyển về Google Meet Audio
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* LIVE ZOOM / MEET WEBRTC VIDEO STAGE — Disabled in google_meet_only to guarantee zero echo */}
+          {effectiveAudioMode === 'zpd_cluster_sfu' &&
+            !(roleView === 'teacher' && !teacherLayout.showVideoStage) &&
             !(roleView === 'student' && studentFocusMode) &&
             !(roleView === 'principal' && !principalObservingClass) &&
             videoDisplayMode === 'inline' && (
@@ -3484,6 +3700,7 @@ export function ZpdMultiBoardClassroom({
             )}
 
           {!embeddedInGoogleMeet &&
+            effectiveAudioMode === 'zpd_cluster_sfu' &&
             !(roleView === 'teacher' && !teacherLayout.showVideoStage) &&
             !(roleView === 'student' && studentFocusMode) &&
             !(roleView === 'principal' && !principalObservingClass) &&
@@ -3833,33 +4050,53 @@ export function ZpdMultiBoardClassroom({
                         <span>Hệ số góc k = f&apos;(x₀) = {(2 * tangentX).toFixed(1)}</span>
                       </div>
 
-                      <SharedWhiteboardCanvas
-                        boardId="bridge"
-                        boardLabel="Bảng Liên Thông Xuyên Cấp"
-                        data={boardWhiteboards.bridge || EMPTY_WHITEBOARD}
-                        canDraw={true}
-                        canClear={true}
-                        authorRole="teacher"
-                        authorName={currentDisplayName}
-                        height={240}
-                        defaultToolMode={
-                          governanceConfig.classroomControlPolicy.defaultWhiteboardMode
-                        }
-                        allowPersonalGoogleDrive={
-                          governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
-                        }
-                        allowAiHandwritingToLatex={
-                          governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
-                        }
-                        onOpenCalculator={handleOpenCalculatorFromBoard}
-                        onAddStroke={handleAddWhiteboardStroke}
-                        onAddStrokeBatch={handleAddWhiteboardStrokeBatch}
-                        onAddNote={handleAddWhiteboardNote}
-                        onUndo={handleUndoWhiteboard}
-                        onClear={handleClearWhiteboard}
-                        onReplaceBoard={handleReplaceWhiteboard}
-                        onExportSnapshotToReport={handleExportBoardSnapshotToReport}
-                      />
+                      <div
+                        className={`relative ${laserEnabled ? 'cursor-crosshair ring-2 ring-rose-400/70 rounded-lg' : ''}`}
+                        onPointerMove={(e) => {
+                          if (!laserEnabled || roleView !== 'teacher') return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          if (rect.width <= 0 || rect.height <= 0) return;
+                          emitTeacherCursor(
+                            'bridge',
+                            (e.clientX - rect.left) / rect.width,
+                            (e.clientY - rect.top) / rect.height,
+                            true
+                          );
+                        }}
+                        onPointerLeave={() => {
+                          if (laserEnabled && roleView === 'teacher') {
+                            emitTeacherCursor('bridge', 0.5, 0.5, false);
+                          }
+                        }}
+                      >
+                        <SharedWhiteboardCanvas
+                          boardId="bridge"
+                          boardLabel="Bảng Liên Thông Xuyên Cấp"
+                          data={boardWhiteboards.bridge || EMPTY_WHITEBOARD}
+                          canDraw={true}
+                          canClear={true}
+                          authorRole="teacher"
+                          authorName={currentDisplayName}
+                          height={240}
+                          defaultToolMode={
+                            governanceConfig.classroomControlPolicy.defaultWhiteboardMode
+                          }
+                          allowPersonalGoogleDrive={
+                            governanceConfig.classroomControlPolicy.allowPersonalGoogleDrive
+                          }
+                          allowAiHandwritingToLatex={
+                            governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
+                          }
+                          onOpenCalculator={handleOpenCalculatorFromBoard}
+                          onAddStroke={handleAddWhiteboardStroke}
+                          onAddStrokeBatch={handleAddWhiteboardStrokeBatch}
+                          onAddNote={handleAddWhiteboardNote}
+                          onUndo={handleUndoWhiteboard}
+                          onClear={handleClearWhiteboard}
+                          onReplaceBoard={handleReplaceWhiteboard}
+                          onExportSnapshotToReport={handleExportBoardSnapshotToReport}
+                        />
+                      </div>
                     </div>
 
                     {/* Right: 4-Layer Knowledge Ladder + Merged Students + Shared Scaffolds */}
@@ -4537,7 +4774,25 @@ export function ZpdMultiBoardClassroom({
                                     )
                                   }
                                 >
-                                  <div className="p-1.5">
+                                  <div
+                                    className={`relative p-1.5 ${laserEnabled ? 'cursor-crosshair ring-2 ring-rose-400/70 rounded-lg' : ''}`}
+                                    onPointerMove={(e) => {
+                                      if (!laserEnabled || roleView !== 'teacher') return;
+                                      const rect = e.currentTarget.getBoundingClientRect();
+                                      if (rect.width <= 0 || rect.height <= 0) return;
+                                      emitTeacherCursor(
+                                        'whiteboard',
+                                        (e.clientX - rect.left) / rect.width,
+                                        (e.clientY - rect.top) / rect.height,
+                                        true
+                                      );
+                                    }}
+                                    onPointerLeave={() => {
+                                      if (laserEnabled && roleView === 'teacher') {
+                                        emitTeacherCursor('whiteboard', 0.5, 0.5, false);
+                                      }
+                                    }}
+                                  >
                                     <SharedWhiteboardCanvas
                                       boardId={canvasKey}
                                       boardLabel={
@@ -5318,7 +5573,7 @@ export function ZpdMultiBoardClassroom({
                           }
                           isSpotlighted={sharedState.spotlight?.section === 'whiteboard'}
                         >
-                          <div className="p-1.5">
+                          <div className="relative p-1.5">
                             <SharedWhiteboardCanvas
                               boardId={studentWhiteboardId}
                               boardLabel={
@@ -5366,6 +5621,20 @@ export function ZpdMultiBoardClassroom({
                               onClear={handleClearWhiteboard}
                               onReplaceBoard={handleReplaceWhiteboard}
                             />
+                            {incomingLaserCursor?.isActive &&
+                              (incomingLaserCursor.blockId === 'whiteboard' ||
+                                incomingLaserCursor.blockId === 'bridge') && (
+                                <div
+                                  className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 transition-[left,top] duration-75"
+                                  style={{
+                                    left: `${incomingLaserCursor.x * 100}%`,
+                                    top: `${incomingLaserCursor.y * 100}%`,
+                                  }}
+                                >
+                                  <span className="block w-4 h-4 rounded-full bg-rose-500/35 animate-ping absolute -inset-0.5" />
+                                  <span className="relative block w-3 h-3 rounded-full bg-rose-600 ring-2 ring-white shadow-md" />
+                                </div>
+                              )}
                           </div>
                         </ZoomableClassroomBlock>
                       </div>
@@ -5962,6 +6231,7 @@ export function ZpdMultiBoardClassroom({
       <WhipLiveStudioModal
         isOpen={showWhipStudio}
         onClose={() => setShowWhipStudio(false)}
+        roomId={roomId}
         teacherName={currentDisplayName}
         initialTitle={`Lớp Học 4 Bảng ZPD · ${studentResolvedBoard.topicVi}`}
         initialGradeLabel="Đa khối Lớp 5 · 8 · 9 · 11"

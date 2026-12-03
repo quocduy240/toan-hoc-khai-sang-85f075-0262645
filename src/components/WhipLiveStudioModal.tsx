@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookMarked,
   Camera,
   CameraOff,
@@ -8,8 +9,10 @@ import {
   Download,
   ExternalLink,
   EyeOff,
+  Lock,
   Mic,
   MicOff,
+  MonitorPlay,
   MonitorUp,
   Plus,
   Radio,
@@ -30,6 +33,7 @@ export interface BroadcastMediaSource {
 interface WhipLiveStudioModalProps {
   isOpen: boolean;
   onClose: () => void;
+  roomId?: string;
   teacherName: string;
   initialTitle: string;
   initialGradeLabel: string;
@@ -60,16 +64,29 @@ export function filterCompositorSourcesForPrivacy(
 }
 
 type SimulcastPlatform = 'youtube' | 'facebook' | 'tiktok' | 'custom_rtmp';
+type SimulcastChannelGroup = 'teacher_personal' | 'center_toankhaisang';
 
 interface SimulcastOutputItem {
   uid: string;
   platform: SimulcastPlatform;
+  channelGroup?: SimulcastChannelGroup;
   label: string;
   rtmpUrl: string;
   enabled: boolean;
   publicUrl: string;
   maskedKeyHint: string;
   syncedToCloudflare: boolean;
+}
+
+interface ManagedSimulcastChannel {
+  id: string;
+  channelGroup: SimulcastChannelGroup;
+  platform: SimulcastPlatform;
+  channelName: string;
+  cfOutputId: string;
+  publicWatchUrl: string;
+  isEnabled: boolean;
+  updatedAt: number;
 }
 
 interface MediaConfigPayload {
@@ -111,6 +128,7 @@ const PLATFORM_LABELS: Record<SimulcastPlatform, string> = {
 export function WhipLiveStudioModal({
   isOpen,
   onClose,
+  roomId = 'tks-zpd-room-1',
   teacherName,
   initialTitle,
   initialGradeLabel,
@@ -139,11 +157,15 @@ export function WhipLiveStudioModal({
   const [sharePolicy, setSharePolicy] = useState<LivePublicSharePolicy>(
     initialSharePolicy === 'locked' ? 'public_affiliate' : initialSharePolicy
   );
-  const [hideStudentsMask, setHideStudentsMask] = useState(true);
+  // Hard visual privacy lock: student faces/names are ALWAYS stripped from WHIP visual sources
+  const hideStudentsEnforced = true;
+  // On-Air Audio Guard: default strictly to Teacher Mic only; tab/Meet audio requires explicit orange confirmation
+  const [allowMeetAudioOnAir, setAllowMeetAudioOnAir] = useState<boolean>(false);
+  const [showAudioGuardConfirm, setShowAudioGuardConfirm] = useState<boolean>(false);
   const [pipCorner, setPipCorner] = useState<'bottom-right' | 'top-right' | 'hidden'>('bottom-right');
-  const [videoQuality, setVideoQuality] = useState<'720p30' | '1080p30'>('720p30');
+  const [videoQuality, setVideoQuality] = useState<'720p30' | '1080p30'>('1080p30');
 
-  // Cloudflare Stream Live Input & Multi-Platform Simulcast Outputs
+  // Cloudflare Stream Live Input & Multi-Group Cloud Simulcast Outputs
   const [liveInputName, setLiveInputName] = useState('toan-khai-sang-live');
   const [playbackUrls, setPlaybackUrls] = useState<{ hlsUrl: string; iframeUrl: string }>({
     hlsUrl: '',
@@ -151,7 +173,9 @@ export function WhipLiveStudioModal({
   });
   const [publicLinks, setPublicLinks] = useState({ youtube: '', facebook: '', tiktok: '' });
   const [outputs, setOutputs] = useState<SimulcastOutputItem[]>([]);
+  const [managedChannels, setManagedChannels] = useState<ManagedSimulcastChannel[]>([]);
   const [showAddOutput, setShowAddOutput] = useState(false);
+  const [newChannelGroup, setNewChannelGroup] = useState<SimulcastChannelGroup>('center_toankhaisang');
   const [newPlatform, setNewPlatform] = useState<SimulcastPlatform>('youtube');
   const [newLabel, setNewLabel] = useState('YouTube Chính · Toán Học Khai Sáng');
   const [newRtmpUrl, setNewRtmpUrl] = useState('');
@@ -191,9 +215,6 @@ export function WhipLiveStudioModal({
           });
         }
         if (data.settings?.videoQuality) setVideoQuality(data.settings.videoQuality);
-        if (typeof data.settings?.autoHideStudents === 'boolean') {
-          setHideStudentsMask(data.settings.autoHideStudents);
-        }
         if (data.settings?.publicChannelLinks) {
           setPublicLinks({
             youtube: data.settings.publicChannelLinks.youtube || '',
@@ -206,6 +227,16 @@ export function WhipLiveStudioModal({
         }
       })
       .catch(() => {});
+
+    void fetch('/api/zpd/simulcast-channels')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { ok?: boolean; channels?: ManagedSimulcastChannel[] } | null) => {
+        if (active && data?.ok && Array.isArray(data.channels)) {
+          setManagedChannels(data.channels);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
@@ -331,7 +362,7 @@ export function WhipLiveStudioModal({
           ctx.font = `bold ${Math.round(20 * scale)}px Inter, sans-serif`;
           ctx.fillText(`TOÁN HỌC KHAI SÁNG · ${lessonTitle.slice(0, 44)}`, Math.round(164 * scale), Math.round(39 * scale));
 
-          if (hideStudentsMask) {
+          if (hideStudentsEnforced) {
             ctx.fillStyle = '#065F46';
             ctx.fillRect(W - Math.round(252 * scale), Math.round(16 * scale), Math.round(232 * scale), Math.round(32 * scale));
             ctx.fillStyle = '#ECFDF5';
@@ -375,7 +406,7 @@ export function WhipLiveStudioModal({
       mounted = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [isOpen, lessonTitle, teacherName, initialGradeLabel, tickerText, isLive, hideStudentsMask, pipCorner, canvasW, canvasH]);
+  }, [isOpen, lessonTitle, teacherName, initialGradeLabel, tickerText, isLive, pipCorner, canvasW, canvasH]);
 
   const toggleScreenCapture = async () => {
     if (screenActive) {
@@ -385,10 +416,14 @@ export function WhipLiveStudioModal({
       return;
     }
     try {
+      // On-Air Audio Guard: NEVER request tab/system audio unless teacher explicitly confirmed allowMeetAudioOnAir
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: 30, width: { ideal: canvasW }, height: { ideal: canvasH } },
-        audio: false,
+        audio: allowMeetAudioOnAir,
       });
+      if (!allowMeetAudioOnAir) {
+        stream.getAudioTracks().forEach((t) => t.stop());
+      }
       screenStreamRef.current = stream;
       if (screenVideoRef.current) {
         screenVideoRef.current.srcObject = stream;
@@ -451,13 +486,15 @@ export function WhipLiveStudioModal({
     if (!newStreamKey.trim()) return;
     setOutputBusy(true);
     setStatusNotice(null);
+    const labelClean = newLabel.trim() || PLATFORM_LABELS[newPlatform];
     try {
       const res = await fetch('/api/cloudflare/stream/outputs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           platform: newPlatform,
-          label: newLabel.trim() || PLATFORM_LABELS[newPlatform],
+          channelGroup: newChannelGroup,
+          label: labelClean,
           rtmpUrl: newRtmpUrl.trim() || undefined,
           streamKey: newStreamKey.trim(),
           publicUrl: newPublicUrl.trim() || undefined,
@@ -466,18 +503,88 @@ export function WhipLiveStudioModal({
       });
       const json = await res.json();
       if (res.ok && json.ok) {
-        setOutputs(Array.isArray(json.outputs) ? json.outputs : []);
+        const nextOutputs = Array.isArray(json.outputs) ? json.outputs : [];
+        setOutputs(nextOutputs);
+        const createdUid = nextOutputs[nextOutputs.length - 1]?.uid || `cf-out-${Date.now().toString(36)}`;
+        // Persist channel group metadata into D1 live_simulcast_channels
+        const d1Res = await fetch('/api/zpd/simulcast-channels', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            channelGroup: newChannelGroup,
+            platform: newPlatform,
+            channelName: labelClean,
+            cfOutputId: createdUid,
+            publicWatchUrl: newPublicUrl.trim(),
+            isEnabled: true,
+          }),
+        }).catch(() => null);
+        if (d1Res?.ok) {
+          const d1Json = await d1Res.json().catch(() => null);
+          if (Array.isArray(d1Json?.channels)) {
+            setManagedChannels(d1Json.channels);
+          } else if (d1Json?.channel) {
+            setManagedChannels((prev) => [d1Json.channel, ...prev]);
+          }
+        }
         setNewStreamKey('');
         setNewRtmpUrl('');
         setShowAddOutput(false);
         setStatusNotice(
-          json.warning || `Đã thêm kênh phát ${PLATFORM_LABELS[newPlatform]} vào Cloudflare Stream Simulcast.`
+          json.warning ||
+            `Đã thêm kênh ${labelClean} vào nhóm ${newChannelGroup === 'teacher_personal' ? 'Kênh Thầy' : 'Trung tâm Toán Khai Sáng'}.`
         );
       } else {
         setStatusNotice(json.error || 'Không thể thêm kênh phát đa nền tảng (cần đăng nhập quyền Giáo viên/Admin).');
       }
     } catch {
       setStatusNotice('Lỗi mạng khi thêm kênh phát đa nền tảng.');
+    } finally {
+      setOutputBusy(false);
+    }
+  };
+
+  const handleToggleChannelGroup = async (group: SimulcastChannelGroup, enabled: boolean) => {
+    setOutputBusy(true);
+    setStatusNotice(null);
+    try {
+      const res = await fetch('/api/zpd/simulcast-channels/toggle-group', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelGroup: group, enabled }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.ok && Array.isArray(json.channels)) {
+        setManagedChannels(json.channels);
+        const groupOutputIds = new Set(
+          (json.channels as ManagedSimulcastChannel[])
+            .filter((ch) => ch.channelGroup === group)
+            .map((ch) => ch.cfOutputId)
+        );
+        // Sync Cloudflare Stream outputs belonging to this group
+        for (const out of outputs) {
+          if (out.channelGroup === group || groupOutputIds.has(out.uid)) {
+            await fetch(`/api/cloudflare/stream/outputs/${encodeURIComponent(out.uid)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ enabled }),
+            }).catch(() => {});
+          }
+        }
+        setOutputs((prev) =>
+          prev.map((o) =>
+            o.channelGroup === group || groupOutputIds.has(o.uid) ? { ...o, enabled } : o
+          )
+        );
+        const label = group === 'teacher_personal' ? 'Nhóm Kênh Cá nhân Thầy' : 'Nhóm Kênh Trung tâm Toán Khai Sáng';
+        setStatusNotice(`${enabled ? 'Đã BẬT' : 'Đã TẮT'} đồng loạt ${label} trên 1 luồng WHIP duy nhất.`);
+      } else {
+        // Local UI toggle fallback when unauthenticated in preview
+        setManagedChannels((prev) =>
+          prev.map((ch) => (ch.channelGroup === group ? { ...ch, isEnabled: enabled } : ch))
+        );
+        setStatusNotice(json?.error || 'Đã cập nhật trạng thái nhóm kênh cục bộ (đăng nhập Admin để đồng bộ D1/Cloudflare).');
+      }
     } finally {
       setOutputBusy(false);
     }
@@ -539,7 +646,7 @@ export function WhipLiveStudioModal({
         teacherName,
         gradeLabel: initialGradeLabel,
         isLive: true,
-        hideStudentsEnforced: hideStudentsMask,
+        hideStudentsEnforced: true,
         sharePolicy,
         playbackHlsUrl: playbackUrls.hlsUrl || undefined,
         playbackIframeUrl: playbackUrls.iframeUrl || undefined,
@@ -552,7 +659,7 @@ export function WhipLiveStudioModal({
     onSyncClassroomBroadcast?.({
       livestreamActive: true,
       publicSharePolicy: sharePolicy,
-      hideStudentsInLivestream: hideStudentsMask,
+      hideStudentsInLivestream: true,
       youtubeLiveUrl: ytOut?.publicUrl || publicLinks.youtube || undefined,
       facebookLiveUrl: fbOut?.publicUrl || publicLinks.facebook || undefined,
       cloudflareHlsUrl: playbackUrls.hlsUrl || undefined,
@@ -562,7 +669,7 @@ export function WhipLiveStudioModal({
     // Filter out every student video/audio track and display name from allowed broadcast sources.
     const allowedParticipantSources = filterCompositorSourcesForPrivacy(
       participantSources,
-      hideStudentsMask
+      true
     );
     const blockedStudentCount = Math.max(
       0,
@@ -570,7 +677,8 @@ export function WhipLiveStudioModal({
     );
 
     const compositeStream = canvas.captureStream(30);
-    // Attach strictly teacher microphone audio; never attach student audio tracks when hideStudentsMask is true.
+    // On-Air Audio Guard: Attach strictly teacher microphone audio by default;
+    // only include screen/Meet tab audio if teacher explicitly confirmed allowMeetAudioOnAir.
     if (micStreamRef.current) {
       micStreamRef.current.getAudioTracks().forEach((track) => {
         if (track.readyState === 'live') {
@@ -578,8 +686,15 @@ export function WhipLiveStudioModal({
         }
       });
     }
+    if (allowMeetAudioOnAir && screenStreamRef.current) {
+      screenStreamRef.current.getAudioTracks().forEach((track) => {
+        if (track.readyState === 'live' && !compositeStream.getTracks().some((t) => t.id === track.id)) {
+          compositeStream.addTrack(track);
+        }
+      });
+    }
     for (const src of allowedParticipantSources) {
-      if (hideStudentsMask && src.role !== 'teacher') continue;
+      if (src.role !== 'teacher') continue;
       src.stream.getAudioTracks().forEach((track) => {
         if (track.readyState === 'live' && !compositeStream.getTracks().some((t) => t.id === track.id)) {
           compositeStream.addTrack(track);
@@ -631,7 +746,8 @@ export function WhipLiveStudioModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sdpOffer: offer.sdp,
-          hideStudentsEnforced: hideStudentsMask,
+          hideStudentsEnforced: true,
+          onAirAudioMode: allowMeetAudioOnAir ? 'teacher_and_meet_tab_confirmed' : 'teacher_mic_only',
           filteredStudentSourcesCount: blockedStudentCount,
         }),
       });
@@ -821,6 +937,28 @@ export function WhipLiveStudioModal({
               />
             </div>
 
+            {/* Clean Stage Capture Recommendation Banner */}
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+              <div className="min-w-0">
+                <p className="font-bold flex items-center gap-1.5">
+                  <MonitorPlay className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <span>1 Luồng WHIP ({canvasW}×{canvasH}@30fps) → Cloud Simulcast Đa Nhóm Kênh</span>
+                </p>
+                <p className="text-[11px] text-emerald-800 mt-0.5">
+                  Khuyên dùng: Mở tab <strong>Sân khấu Sạch 16:9</strong> rồi bấm &quot;Chọn Bảng Toán&quot; trỏ đúng tab đó để không bao giờ lộ Radar Đỏ hay tên học sinh.
+                </p>
+              </div>
+              <a
+                href={`/#zpd-stage?roomId=${encodeURIComponent(roomId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[34px] px-2.5 rounded-lg bg-[#0F2D52] hover:bg-[#173D6E] text-white text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Mở Sân khấu Sạch</span>
+              </a>
+            </div>
+
             {/* Source Capture Toolbar */}
             <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -834,7 +972,7 @@ export function WhipLiveStudioModal({
                   }`}
                 >
                   <MonitorUp className="w-4 h-4" aria-hidden="true" />
-                  <span>{screenActive ? 'Đang quay Bảng Toán' : 'Chọn Bảng Toán / Màn hình'}</span>
+                  <span>{screenActive ? 'Đang quay Sân khấu Sạch' : 'Chọn Bảng Toán / Sân khấu Sạch'}</span>
                 </button>
 
                 <button
@@ -972,11 +1110,11 @@ export function WhipLiveStudioModal({
                 />
               </div>
 
-              {/* Multi-Platform Simulcast Outputs List */}
+              {/* Multi-Group Cloud Simulcast Master Toggles */}
               <div className="space-y-2 pt-2 border-t border-slate-100">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#0F2D52]">
-                    Kênh Simulcast Đa Nền Tảng ({outputs.filter((o) => o.enabled).length}/{outputs.length})
+                    Nhóm Kênh Cloud Simulcast (1 luồng WHIP → Nhiều nhóm)
                   </span>
                   <button
                     type="button"
@@ -988,6 +1126,59 @@ export function WhipLiveStudioModal({
                   </button>
                 </div>
 
+                {/* 2 Master Group Toggle Buttons */}
+                {(() => {
+                  const teacherChs = managedChannels.filter((c) => c.channelGroup === 'teacher_personal');
+                  const centerChs = managedChannels.filter((c) => c.channelGroup === 'center_toankhaisang');
+                  const teacherGroupOn = teacherChs.some((c) => c.isEnabled);
+                  const centerGroupOn = centerChs.some((c) => c.isEnabled);
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={outputBusy}
+                        onClick={() => void handleToggleChannelGroup('teacher_personal', !teacherGroupOn)}
+                        className={`min-h-[40px] px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-bold transition-colors cursor-pointer ${
+                          teacherGroupOn
+                            ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                            : 'bg-slate-50 text-[#0F2D52] border-slate-200 hover:border-[#0F2D52]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span>Nhóm Kênh Thầy</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] ${teacherGroupOn ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                            {teacherGroupOn ? 'ĐANG BẬT' : 'TẮT'}
+                          </span>
+                        </div>
+                        <p className={`text-[10px] font-normal mt-0.5 ${teacherGroupOn ? 'text-sky-200' : 'text-slate-500'}`}>
+                          {teacherChs.filter((c) => c.isEnabled).length}/{teacherChs.length} kênh cá nhân (YT · FB)
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={outputBusy}
+                        onClick={() => void handleToggleChannelGroup('center_toankhaisang', !centerGroupOn)}
+                        className={`min-h-[40px] px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-bold transition-colors cursor-pointer ${
+                          centerGroupOn
+                            ? 'bg-[#C8102E] text-white border-[#C8102E]'
+                            : 'bg-slate-50 text-[#0F2D52] border-slate-200 hover:border-[#C8102E]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span>Trung tâm Toán Khai Sáng</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] ${centerGroupOn ? 'bg-white text-[#C8102E]' : 'bg-slate-200 text-slate-600'}`}>
+                            {centerGroupOn ? 'ĐANG BẬT' : 'TẮT'}
+                          </span>
+                        </div>
+                        <p className={`text-[10px] font-normal mt-0.5 ${centerGroupOn ? 'text-rose-100' : 'text-slate-500'}`}>
+                          {centerChs.filter((c) => c.isEnabled).length}/{centerChs.length} kênh trung tâm (YT · Fanpage)
+                        </p>
+                      </button>
+                    </div>
+                  );
+                })()}
+
                 {showAddOutput && (
                   <form
                     onSubmit={(e) => void handleAddOutput(e)}
@@ -995,11 +1186,21 @@ export function WhipLiveStudioModal({
                   >
                     <div className="grid grid-cols-2 gap-2">
                       <select
+                        value={newChannelGroup}
+                        onChange={(e) => setNewChannelGroup(e.target.value as SimulcastChannelGroup)}
+                        className="min-h-[34px] px-2 rounded border border-slate-300 text-xs bg-white text-[#0F2D52]"
+                      >
+                        <option value="center_toankhaisang">Nhóm: Trung tâm TKS</option>
+                        <option value="teacher_personal">Nhóm: Kênh Cá nhân Thầy</option>
+                      </select>
+                      <select
                         value={newPlatform}
                         onChange={(e) => {
                           const p = e.target.value as SimulcastPlatform;
                           setNewPlatform(p);
-                          setNewLabel(`${PLATFORM_LABELS[p]} · Toán Học Khai Sáng`);
+                          setNewLabel(
+                            `${PLATFORM_LABELS[p]} · ${newChannelGroup === 'teacher_personal' ? 'Cá nhân Thầy' : 'Toán Học Khai Sáng'}`
+                          );
                         }}
                         className="min-h-[34px] px-2 rounded border border-slate-300 text-xs bg-white text-[#0F2D52]"
                       >
@@ -1008,14 +1209,14 @@ export function WhipLiveStudioModal({
                         <option value="tiktok">TikTok Live</option>
                         <option value="custom_rtmp">RTMPS Tùy chỉnh</option>
                       </select>
-                      <input
-                        type="text"
-                        value={newLabel}
-                        onChange={(e) => setNewLabel(e.target.value)}
-                        placeholder="Tên kênh hiển thị"
-                        className="min-h-[34px] px-2 rounded border border-slate-300 text-xs bg-white text-[#0F2D52]"
-                      />
                     </div>
+                    <input
+                      type="text"
+                      value={newLabel}
+                      onChange={(e) => setNewLabel(e.target.value)}
+                      placeholder="Tên kênh hiển thị"
+                      className="w-full min-h-[34px] px-2 rounded border border-slate-300 text-xs bg-white text-[#0F2D52]"
+                    />
                     {newPlatform === 'custom_rtmp' && (
                       <input
                         type="text"
@@ -1052,11 +1253,11 @@ export function WhipLiveStudioModal({
 
                 {outputs.length === 0 ? (
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Chưa gắn Stream Key YouTube/Facebook/TikTok. Bấm <strong>"Thêm YT / FB / TikTok"</strong> hoặc
-                    cài đặt cố định trong <strong>Backend (#backend → Cloudflare Edge)</strong> để phát 1 chạm ra nhiều nền tảng.
+                    Đang có {managedChannels.filter((c) => c.isEnabled).length} kênh nhóm sẵn sàng. Bấm{' '}
+                    <strong>&quot;Thêm YT / FB / TikTok&quot;</strong> để gắn Stream Key Cloudflare Stream Simulcast.
                   </p>
                 ) : (
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
                     {outputs.map((out) => (
                       <div
                         key={out.uid}
@@ -1093,9 +1294,10 @@ export function WhipLiveStudioModal({
                 )}
               </div>
 
-              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              {/* Privacy Lock & On-Air Audio Guard */}
+              <div className="space-y-2 pt-2 border-t border-slate-100">
                 <label className="block text-xs font-bold text-[#0F2D52]">
-                  Quyền chia sẻ & Bảo vệ học sinh
+                  Quyền chia sẻ & Bảo vệ Học sinh (Privacy + On-Air Audio Guard)
                 </label>
                 <select
                   value={sharePolicy}
@@ -1106,16 +1308,74 @@ export function WhipLiveStudioModal({
                   <option value="public_watch">Mở chia sẻ công khai (Ẩn học sinh)</option>
                   <option value="public_affiliate">Mở chia sẻ + Gắn mã giới thiệu Phụ huynh</option>
                 </select>
-                <label className="flex items-center gap-2 text-[11px] text-emerald-900 font-medium pt-1 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hideStudentsMask}
-                    onChange={(e) => setHideStudentsMask(e.target.checked)}
-                    className="rounded border-slate-300 text-emerald-700"
-                  />
-                  <EyeOff className="w-3.5 h-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
-                  <span>Gắn lớp bảo vệ ẩn mặt & tên học sinh trên Livestream</span>
-                </label>
+
+                {/* Hard visual privacy lock */}
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-2 flex items-center gap-2 text-[11px] text-emerald-950 font-semibold">
+                  <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <EyeOff className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <span>Khóa cứng bảo vệ hình ảnh: 100% ẩn mặt, tên & Radar học sinh trên Live</span>
+                </div>
+
+                {/* On-Air Audio Guard */}
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-amber-950 inline-flex items-center gap-1.5">
+                      <Mic className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                      <span>
+                        Âm thanh lên sóng:{' '}
+                        {allowMeetAudioOnAir ? 'Micro Thầy + Tab Meet' : 'Chỉ Micro Thầy (Mặc định An toàn)'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (allowMeetAudioOnAir) {
+                          setAllowMeetAudioOnAir(false);
+                          setShowAudioGuardConfirm(false);
+                        } else {
+                          setShowAudioGuardConfirm(true);
+                        }
+                      }}
+                      className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer shrink-0 ${
+                        allowMeetAudioOnAir
+                          ? 'bg-orange-600 text-white'
+                          : 'bg-white border border-amber-300 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      {allowMeetAudioOnAir ? 'Tắt âm thanh Meet' : 'Mở âm thanh Meet?'}
+                    </button>
+                  </div>
+
+                  {showAudioGuardConfirm && !allowMeetAudioOnAir && (
+                    <div className="rounded-md border border-orange-400 bg-orange-50 p-2.5 space-y-2 text-[11px] text-orange-950">
+                      <p className="font-bold flex items-start gap-1.5 leading-snug">
+                        <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>
+                          Cảnh báo On-Air Audio Guard: Bật thu âm thanh tab Google Meet có thể phát giọng nói học sinh ra YouTube/Facebook công khai!
+                        </span>
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAudioGuardConfirm(false)}
+                          className="px-2.5 py-1 rounded bg-white border border-slate-300 text-slate-700 font-semibold cursor-pointer"
+                        >
+                          Giữ chỉ Micro Thầy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAllowMeetAudioOnAir(true);
+                            setShowAudioGuardConfirm(false);
+                          }}
+                          className="px-2.5 py-1 rounded bg-orange-600 hover:bg-orange-700 text-white font-bold cursor-pointer"
+                        >
+                          Xác nhận bật (Lớp đã đồng ý)
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {!isLive ? (

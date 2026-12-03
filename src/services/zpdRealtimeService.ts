@@ -26,8 +26,11 @@ import {
   type SavedClusterPreset,
   type ServerWsEvent,
   type SharedClassroomState,
+  type WsPeerRole,
   type ZpdDistributionMap,
 } from '../types/zpdWhiteboard';
+import { DEFAULT_CLEAN_STAGE_CONFIG, type CleanStageConfig } from '../core/domain/stageSanitizer';
+import type { AudioMode, TeacherCursorPayload } from '../core/contracts/wsProtocol';
 import {
   DEFAULT_SAVED_CLUSTER_PRESETS,
   createDefaultFourClusters,
@@ -90,6 +93,8 @@ export function createDefaultSharedClassroomState(roomId = 'tks-zpd-room-1'): Sh
     radarThresholds: { ...DEFAULT_ZPD_THRESHOLDS },
     activeTwinByStudent: {},
     skillMasteryByStudent: {},
+    audioMode: 'google_meet_only',
+    stageConfig: { ...DEFAULT_CLEAN_STAGE_CONFIG },
     updatedAt: new Date().toISOString(),
   };
 }
@@ -345,6 +350,22 @@ export function applyServerWsEvent(
       };
     }
 
+    case 'audio:mode_switched':
+      return {
+        ...prev,
+        version: event.payload.version,
+        audioMode: event.payload.audioMode,
+        updatedAt: event.payload.updatedAt,
+      };
+
+    case 'stage:config_updated':
+      return {
+        ...prev,
+        version: event.payload.version,
+        stageConfig: event.payload.stageConfig,
+        updatedAt: event.payload.updatedAt,
+      };
+
     default:
       return prev;
   }
@@ -370,6 +391,9 @@ export interface ZpdRealtimeCallbacks {
   onRadarSnapshot?: (snapshot: IncomingRadarSnapshot) => void;
   onTwinAssigned?: (payload: IncomingTwinAssigned) => void;
   onTwinResult?: (payload: IncomingTwinResult) => void;
+  onTeacherCursor?: (cursor: TeacherCursorPayload) => void;
+  onAudioModeSwitched?: (payload: { audioMode: AudioMode; switchedBy: string; updatedAt: string }) => void;
+  onStageConfigUpdated?: (config: CleanStageConfig) => void;
   onLatency?: (rttMs: number) => void;
   onError: (msg: string) => void;
 }
@@ -377,7 +401,7 @@ export interface ZpdRealtimeCallbacks {
 export type { StudentRadarSnapshotItem, ZpdThresholds, SkillMasteryState, TwinProblemInstance };
 
 export interface ZpdPeerIdentity {
-  role: ClassroomRole;
+  role: WsPeerRole;
   displayName: string;
   studentId?: string;
   zpdLevel?: StudentZpdState;
@@ -511,27 +535,33 @@ export class ZpdRealtimeClient {
         } catch {
           // Ignore
         }
-        // Authenticate WebSocket peer identity with verified Firebase ID Token when signed in
-        void getCurrentFirebaseIdToken().then((idToken) => {
-          if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
-            try {
-              ws.send(
-                JSON.stringify({
-                  type: 'presence:identify',
-                  payload: {
-                    ...this.identity,
-                    ...(idToken ? { idToken } : {}),
-                  },
-                } satisfies ClientWsEvent)
-              );
-            } catch {
-              // Ignore
+        // Read-only clean_stage / sandbox_viewer sockets never send presence:identify or mutating commands
+        const isReadOnlyStage =
+          this.identity.role === 'clean_stage' || this.identity.role === 'sandbox_viewer';
+        if (!isReadOnlyStage) {
+          // Authenticate WebSocket peer identity with verified Firebase ID Token when signed in
+          void getCurrentFirebaseIdToken().then((idToken) => {
+            if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(
+                  JSON.stringify({
+                    type: 'presence:identify',
+                    payload: {
+                      ...this.identity,
+                      role: this.identity.role as ClassroomRole,
+                      ...(idToken ? { idToken } : {}),
+                    },
+                  } satisfies ClientWsEvent)
+                );
+              } catch {
+                // Ignore
+              }
             }
+          });
+          while (this.queue.length > 0 && ws.readyState === WebSocket.OPEN) {
+            const next = this.queue.shift();
+            if (next) ws.send(JSON.stringify(next));
           }
-        });
-        while (this.queue.length > 0 && ws.readyState === WebSocket.OPEN) {
-          const next = this.queue.shift();
-          if (next) ws.send(JSON.stringify(next));
         }
       };
 
@@ -578,6 +608,12 @@ export class ZpdRealtimeClient {
             this.callbacks.onTwinAssigned?.(parsed.payload);
           } else if (parsed.type === 'twin:result') {
             this.callbacks.onTwinResult?.(parsed.payload);
+          } else if (parsed.type === 'teacher:cursor') {
+            this.callbacks.onTeacherCursor?.(parsed.payload);
+          } else if (parsed.type === 'audio:mode_switched') {
+            this.callbacks.onAudioModeSwitched?.(parsed.payload);
+          } else if (parsed.type === 'stage:config_updated') {
+            this.callbacks.onStageConfigUpdated?.(parsed.payload.stageConfig);
           } else if (parsed.type === 'ws:error') {
             this.callbacks.onError(`[${parsed.payload.code}] ${parsed.payload.message}`);
           } else if (parsed.type === 'error') {

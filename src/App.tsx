@@ -72,6 +72,9 @@ const PublicLiveWatchPage = lazyWithRetry(() =>
 const ZpdMultiBoardClassroom = lazyWithRetry(() =>
   import('./components/ZpdMultiBoardClassroom').then((m) => ({ default: m.ZpdMultiBoardClassroom }))
 );
+const ZpdCleanStageView = lazyWithRetry(() =>
+  import('./components/ZpdCleanStageView').then((m) => ({ default: m.ZpdCleanStageView }))
+);
 const ClassScheduleHub = lazyWithRetry(() =>
   import('./components/ClassScheduleHub').then((m) => ({ default: m.ClassScheduleHub }))
 );
@@ -107,6 +110,7 @@ type ActiveView =
   | 'operations'
   | 'backend'
   | 'zpd'
+  | 'zpd-stage'
   | 'schedule'
   | 'library'
   | 'recordings'
@@ -118,6 +122,7 @@ function getInitialViewFromHash(): ActiveView {
   const params = new URLSearchParams(window.location.search);
   if (params.get('watch') === 'live') return 'live';
   const hash = window.location.hash.toLowerCase();
+  if (hash.startsWith('#zpd-stage')) return 'zpd-stage';
   if (hash.startsWith('#live') || hash.startsWith('#xem-live')) return 'live';
   if (hash.startsWith('#hoc-tap') || hash.startsWith('#learning')) return 'learning';
   if (hash.startsWith('#backend') || hash.startsWith('#admin') || hash.startsWith('#cms')) return 'backend';
@@ -130,6 +135,21 @@ function getInitialViewFromHash(): ActiveView {
   return 'public';
 }
 
+function getRoomIdFromLocation(fallback = 'tks-zpd-room-1'): string {
+  if (typeof window === 'undefined') return fallback;
+  const searchParams = new URLSearchParams(window.location.search);
+  const fromSearch = searchParams.get('roomId') || searchParams.get('room');
+  if (fromSearch && fromSearch.trim()) return fromSearch.trim().slice(0, 64);
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf('?');
+  if (qIdx !== -1) {
+    const hashParams = new URLSearchParams(hash.slice(qIdx + 1));
+    const fromHash = hashParams.get('roomId') || hashParams.get('room');
+    if (fromHash && fromHash.trim()) return fromHash.trim().slice(0, 64);
+  }
+  return fallback;
+}
+
 function getInitialLibraryItemIdFromHash(): string | null {
   if (typeof window === 'undefined') return null;
   const hash = window.location.hash;
@@ -139,21 +159,22 @@ function getInitialLibraryItemIdFromHash(): string | null {
   return params.get('item');
 }
 
-function getInitialGoogleMeetEmbedFromUrl(): 'sidepanel' | 'mainstage' | 'exam' | null {
+function getInitialGoogleMeetEmbedFromUrl(): 'sidepanel' | 'mainstage' | 'zpd_learning' | 'exam' | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   if (params.get('embed') === 'google-meet') {
     const v = params.get('view');
     if (v === 'exam') return 'exam';
+    if (v === 'zpd_learning') return 'zpd_learning';
     return v === 'mainstage' ? 'mainstage' : 'sidepanel';
   }
   return null;
 }
 
 export default function App() {
-  const [googleMeetEmbedView, setGoogleMeetEmbedView] = useState<'sidepanel' | 'mainstage' | 'exam' | null>(
-    getInitialGoogleMeetEmbedFromUrl
-  );
+  const [googleMeetEmbedView, setGoogleMeetEmbedView] = useState<
+    'sidepanel' | 'mainstage' | 'zpd_learning' | 'exam' | null
+  >(getInitialGoogleMeetEmbedFromUrl);
   const [activeView, setActiveView] = useState<ActiveView>(getInitialViewFromHash);
   const [lang, setLang] = useState<Lang>('vi');
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
@@ -181,7 +202,9 @@ export default function App() {
   const [selectedPackageId, setSelectedPackageId] = useState<string>('secondary-mastery');
   const [prefilledGrade, setPrefilledGrade] = useState<string>('Lớp 8');
   const [prefilledNote, setPrefilledNote] = useState<string>('');
-  const [zpdLaunchRoomId, setZpdLaunchRoomId] = useState<string>('tks-zpd-room-1');
+  const [zpdLaunchRoomId, setZpdLaunchRoomId] = useState<string>(() =>
+    getRoomIdFromLocation('tks-zpd-room-1')
+  );
   const [zpdLaunchRole, setZpdLaunchRole] = useState<ClassroomRole>('teacher');
   const [quickJoinOpen, setQuickJoinOpen] = useState<boolean>(false);
   const [quickJoinBanner, setQuickJoinBanner] = useState<string | null>(null);
@@ -219,6 +242,8 @@ export default function App() {
           ? '#backend'
           : nextView === 'zpd'
           ? '#zpd'
+          : nextView === 'zpd-stage'
+          ? `#zpd-stage?roomId=${encodeURIComponent(zpdLaunchRoomId)}`
           : nextView === 'schedule'
           ? '#schedule'
           : nextView === 'library'
@@ -865,6 +890,19 @@ export default function App() {
         </Suspense>
         {quickJoinModalEl}
         <OfflineIndicator lang={lang} />
+      </ErrorBoundary>
+    );
+  }
+
+  if (activeView === 'zpd-stage') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={lazyFallback}>
+          <ZpdCleanStageView
+            roomId={getRoomIdFromLocation(zpdLaunchRoomId)}
+            onExitStage={() => navigateView('zpd')}
+          />
+        </Suspense>
       </ErrorBoundary>
     );
   }

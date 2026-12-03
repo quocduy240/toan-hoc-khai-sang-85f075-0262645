@@ -48,6 +48,10 @@ import {
   evaluateStudentRadarStatus,
 } from '../domain/zpdTransitionEngine';
 import {
+  isEventAllowedForCleanStage,
+  sanitizeClassroomStateForCleanStage,
+} from '../domain/stageSanitizer';
+import {
   evaluateTwinTransition,
   generateTwinProblem,
   verifyTwinAnswerDeterministic,
@@ -250,7 +254,7 @@ export async function orchestrateZaloDigestGenerate(
 /* -------------------------------------------------------------------------- */
 
 export interface SelfTestCheckItem {
-  moduleKey: AiModuleKey | 'zpdTransition' | 'twinProblem';
+  moduleKey: AiModuleKey | 'zpdTransition' | 'twinProblem' | 'stageSanitizer';
   labelVi: string;
   passed: boolean;
   latencyMs: number;
@@ -513,6 +517,69 @@ export function runDeterministicSelfTestSuite(): DeterministicSelfTestReport {
       summaryVi: passed
         ? `Sinh ổn định theo seed (đáp số ${twinA.expectedCanonical}), khóa TL0 cứng và chốt chuyển Vàng → Xanh.`
         : 'Sai trạng thái chuyển đổi Bài toán Song sinh.',
+    });
+  }
+
+  // 8. Clean Stage Privacy Sanitizer (Zero PII / Zero Radar / Zero Principal Whispers)
+  {
+    const t0 = nowMs();
+    const rawDirty = {
+      roomId: 'tks-test-stage',
+      focusedBoardId: 'board-3',
+      bridgeActive: false,
+      slopeParam: 2,
+      interceptParam: -1,
+      tangentX: 1,
+      students: [{ id: 'stu-1', name: 'Nguyễn Văn Bảo Mật', zpdState: 'stuck', phone: '0901234567' }],
+      enrollmentRequests: [{ id: 'req-1', studentName: 'Trần Bí Mật' }],
+      principalWhispers: [{ id: 'w-1', text: 'Nhắc riêng giáo viên' }],
+      mediaQuestions: [
+        {
+          id: 'q-1',
+          studentId: 'stu-1',
+          studentName: 'Nguyễn Văn Bảo Mật',
+          grade: 'Lớp 9',
+          boardId: 'board-3',
+          text: 'Cho em hỏi bước biến đổi hệ số góc?',
+          status: 'presenting_class',
+          sharedToClassBoard: true,
+          peerHints: [{ id: 'h-1', authorName: 'Lê Thị Ẩn Danh', approved: true, text: 'Thử thay x = 0 trước' }],
+        },
+        {
+          id: 'q-private',
+          studentId: 'stu-2',
+          studentName: 'Phạm Riêng Tư',
+          text: 'Câu hỏi riêng tư không được chiếu lên Live',
+          status: 'open',
+          sharedToClassBoard: false,
+        },
+      ],
+    };
+    const cleaned = sanitizeClassroomStateForCleanStage(rawDirty, 'tks-test-stage');
+    const serialized = JSON.stringify(cleaned);
+    const blockedWhisper = !isEventAllowedForCleanStage('principal:whisper');
+    const blockedRadar = !isEventAllowedForCleanStage('zpd:radar_snapshot');
+    const allowedCursor = isEventAllowedForCleanStage('teacher:cursor');
+    const passed =
+      blockedWhisper &&
+      blockedRadar &&
+      allowedCursor &&
+      !serialized.includes('Nguyễn Văn Bảo Mật') &&
+      !serialized.includes('Phạm Riêng Tư') &&
+      !serialized.includes('Lê Thị Ẩn Danh') &&
+      !serialized.includes('Nhắc riêng giáo viên') &&
+      !serialized.includes('stuck') &&
+      cleaned.pinnedClassQuestions.length === 1 &&
+      cleaned.pinnedClassQuestions[0].authorLabel === 'Câu hỏi từ lớp';
+
+    checks.push({
+      moduleKey: 'stageSanitizer',
+      labelVi: 'Bộ lọc Sân khấu Sạch 16:9 (0 PII · 0 Radar Đỏ · 0 Whisper Hiệu trưởng)',
+      passed,
+      latencyMs: roundLatency(t0),
+      summaryVi: passed
+        ? 'Chặn tuyệt đối principal:whisper & zpd:radar_snapshot, ẩn danh 100% tên học sinh và câu hỏi riêng tư.'
+        : 'Rò rỉ dữ liệu nhạy cảm hoặc sai bộ lọc sự kiện Sân khấu Sạch.',
     });
   }
 

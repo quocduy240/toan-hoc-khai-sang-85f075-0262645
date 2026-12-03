@@ -7,15 +7,21 @@ import type {
 } from '../core/domain/zpdTransitionEngine';
 import type { TwinProblemInstance } from '../core/domain/twinProblemGenerator';
 import type {
+  AudioMode,
+  AudioModeSwitchPayload,
   CalculatorGateMode,
   ClassroomPhase,
+  StageSyncConfigPayload,
+  TeacherCursorPayload,
   TwinAssignPayload,
   TwinSubmitPayload,
   ZpdTeacherActionPayload,
   ZpdTelemetryPayload,
 } from '../core/contracts/wsProtocol';
+import type { CleanStageConfig } from '../core/domain/stageSanitizer';
 
 export type ClassroomRole = 'teacher' | 'student' | 'parent' | 'principal';
+export type WsPeerRole = ClassroomRole | 'clean_stage' | 'sandbox_viewer';
 
 export type WhiteboardTool =
   | 'pen'
@@ -561,6 +567,8 @@ export interface SharedClassroomState {
   radarThresholds?: ZpdThresholds;
   activeTwinByStudent?: Record<string, TwinProblemInstance | null>;
   skillMasteryByStudent?: Record<string, SkillMasteryState>;
+  audioMode?: AudioMode;
+  stageConfig?: CleanStageConfig;
   updatedAt: string;
 }
 
@@ -1075,6 +1083,18 @@ export type ClientWsEvent =
       payload: TwinSubmitPayload;
     }
   | {
+      type: 'teacher:cursor';
+      payload: TeacherCursorPayload;
+    }
+  | {
+      type: 'audio:mode_switch';
+      payload: AudioModeSwitchPayload;
+    }
+  | {
+      type: 'stage:sync_config';
+      payload: StageSyncConfigPayload;
+    }
+  | {
       type: 'ws:ping';
       payload: {
         sentAtMs: number;
@@ -1168,6 +1188,8 @@ export type ServerWsEvent =
             | 'radarThresholds'
             | 'activeTwinByStudent'
             | 'skillMasteryByStudent'
+            | 'audioMode'
+            | 'stageConfig'
           >
         >;
         updatedAt: string;
@@ -1369,6 +1391,27 @@ export type ServerWsEvent =
         masteryState: SkillMasteryState;
         unlockFallbackTL1: boolean;
         feedbackVi: string;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'teacher:cursor';
+      payload: TeacherCursorPayload;
+    }
+  | {
+      type: 'audio:mode_switched';
+      payload: {
+        version: number;
+        audioMode: AudioMode;
+        switchedBy: string;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'stage:config_updated';
+      payload: {
+        version: number;
+        stageConfig: CleanStageConfig;
         updatedAt: string;
       };
     }
