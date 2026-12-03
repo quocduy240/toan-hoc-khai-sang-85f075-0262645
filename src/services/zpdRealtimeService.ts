@@ -33,6 +33,13 @@ import {
   createDefaultFourClusters,
   sanitizeBoardClusters,
 } from '../utils/boardClusterUtils';
+import {
+  DEFAULT_ZPD_THRESHOLDS,
+  type SkillMasteryState,
+  type StudentRadarSnapshotItem,
+  type ZpdThresholds,
+} from '../core/domain/zpdTransitionEngine';
+import type { TwinProblemInstance } from '../core/domain/twinProblemGenerator';
 
 export type RealtimeConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
@@ -78,6 +85,11 @@ export function createDefaultSharedClassroomState(roomId = 'tks-zpd-room-1'): Sh
     mediaQuestions: INITIAL_MEDIA_QUESTIONS.map((q) => ({ ...q })),
     classRequests: INITIAL_CLASS_REQUESTS.map((r) => ({ ...r })),
     parentReports: createInitialParentReports(initialStudents),
+    calculatorGateMode: 'FREE',
+    classroomPhase: 'practice',
+    radarThresholds: { ...DEFAULT_ZPD_THRESHOLDS },
+    activeTwinByStudent: {},
+    skillMasteryByStudent: {},
     updatedAt: new Date().toISOString(),
   };
 }
@@ -264,6 +276,75 @@ export function applyServerWsEvent(
       };
     }
 
+    case 'whiteboard:strokes_batched': {
+      const { boardId, strokes, version, updatedAt } = event.payload;
+      if (!Array.isArray(strokes) || strokes.length === 0) {
+        return { ...prev, version, updatedAt };
+      }
+      const existingBoard: BoardWhiteboardData = prev.boardWhiteboards[boardId] || {
+        strokes: [],
+        notes: [],
+      };
+      const existingIds = new Set(existingBoard.strokes.map((s) => s.id));
+      const newOnes = strokes.filter((s) => s?.id && !existingIds.has(s.id));
+      if (newOnes.length === 0) {
+        return { ...prev, version, updatedAt };
+      }
+      const nextPages =
+        Array.isArray(existingBoard.pages) && existingBoard.pages.length > 0
+          ? existingBoard.pages.map((pg, idx) =>
+              idx === Math.max(0, Math.min(existingBoard.pages!.length - 1, existingBoard.activePageIndex ?? 0))
+                ? { ...pg, strokes: [...pg.strokes, ...newOnes].slice(-150) }
+                : pg
+            )
+          : existingBoard.pages;
+      return {
+        ...prev,
+        version,
+        updatedAt,
+        boardWhiteboards: {
+          ...prev.boardWhiteboards,
+          [boardId]: {
+            ...existingBoard,
+            strokes: [...existingBoard.strokes, ...newOnes].slice(-150),
+            pages: nextPages,
+          },
+        },
+      };
+    }
+
+    case 'twin:assigned': {
+      const { studentId, problem, masteryState, updatedAt } = event.payload;
+      return {
+        ...prev,
+        activeTwinByStudent: {
+          ...(prev.activeTwinByStudent || {}),
+          [studentId]: problem,
+        },
+        skillMasteryByStudent: {
+          ...(prev.skillMasteryByStudent || {}),
+          [studentId]: masteryState,
+        },
+        updatedAt,
+      };
+    }
+
+    case 'twin:result': {
+      const { studentId, passed, masteryState, updatedAt } = event.payload;
+      return {
+        ...prev,
+        activeTwinByStudent: {
+          ...(prev.activeTwinByStudent || {}),
+          [studentId]: passed ? null : (prev.activeTwinByStudent?.[studentId] ?? null),
+        },
+        skillMasteryByStudent: {
+          ...(prev.skillMasteryByStudent || {}),
+          [studentId]: masteryState,
+        },
+        updatedAt,
+      };
+    }
+
     default:
       return prev;
   }
@@ -271,6 +352,9 @@ export function applyServerWsEvent(
 
 export type IncomingWebRtcSignal = Extract<ServerWsEvent, { type: 'webrtc:signal' }>['payload'];
 export type IncomingGeometry3dSync = Extract<ServerWsEvent, { type: 'geometry3d:synced' }>['payload'];
+export type IncomingRadarSnapshot = Extract<ServerWsEvent, { type: 'zpd:radar_snapshot' }>['payload'];
+export type IncomingTwinAssigned = Extract<ServerWsEvent, { type: 'twin:assigned' }>['payload'];
+export type IncomingTwinResult = Extract<ServerWsEvent, { type: 'twin:result' }>['payload'];
 
 export interface ZpdRealtimeCallbacks {
   onStatus: (status: RealtimeConnectionStatus) => void;
@@ -283,9 +367,14 @@ export interface ZpdRealtimeCallbacks {
   onAudioRoute?: (route: import('../types/zpdWhiteboard').ZpdAudioRouteState) => void;
   onSfuTracks?: (tracks: import('../types/zpdWhiteboard').SfuPublishedTrackEntry[]) => void;
   onRaisedHands?: (hands: import('../types/zpdWhiteboard').RaisedHandEntry[]) => void;
+  onRadarSnapshot?: (snapshot: IncomingRadarSnapshot) => void;
+  onTwinAssigned?: (payload: IncomingTwinAssigned) => void;
+  onTwinResult?: (payload: IncomingTwinResult) => void;
   onLatency?: (rttMs: number) => void;
   onError: (msg: string) => void;
 }
+
+export type { StudentRadarSnapshotItem, ZpdThresholds, SkillMasteryState, TwinProblemInstance };
 
 export interface ZpdPeerIdentity {
   role: ClassroomRole;
@@ -483,6 +572,14 @@ export class ZpdRealtimeClient {
             this.callbacks.onSfuTracks?.(parsed.payload.tracks);
           } else if (parsed.type === 'hand:updated') {
             this.callbacks.onRaisedHands?.(parsed.payload.raisedHands);
+          } else if (parsed.type === 'zpd:radar_snapshot') {
+            this.callbacks.onRadarSnapshot?.(parsed.payload);
+          } else if (parsed.type === 'twin:assigned') {
+            this.callbacks.onTwinAssigned?.(parsed.payload);
+          } else if (parsed.type === 'twin:result') {
+            this.callbacks.onTwinResult?.(parsed.payload);
+          } else if (parsed.type === 'ws:error') {
+            this.callbacks.onError(`[${parsed.payload.code}] ${parsed.payload.message}`);
           } else if (parsed.type === 'error') {
             this.callbacks.onError(parsed.payload.message);
           }

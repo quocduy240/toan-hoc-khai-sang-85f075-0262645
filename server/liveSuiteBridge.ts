@@ -97,6 +97,7 @@ export interface ZaloParentDigestRecord {
   coreTakeaways: string[];
   commonPitfalls: string[];
   nextZpdAction: string;
+  autonomyGrowthSummaryVi?: string;
   zaloMessageText: string;
   autoDispatchMinutesAfterClass: number;
   status: 'scheduled_10m' | 'sent_zalo' | 'copied';
@@ -717,7 +718,13 @@ export async function generateAndQueueZaloParentDigest(input: {
       ].join('\n');
 
       return {
-        data: { coreTakeaways, commonPitfalls, nextZpdAction, zaloMessageText },
+        data: {
+          coreTakeaways,
+          commonPitfalls,
+          nextZpdAction,
+          autonomyGrowthSummaryVi: baseline.autonomyGrowthSummaryVi,
+          zaloMessageText,
+        },
         modelUsed: 'gemini-4-hydrogen',
       };
     }
@@ -736,6 +743,7 @@ export async function generateAndQueueZaloParentDigest(input: {
     coreTakeaways: orch.data.coreTakeaways,
     commonPitfalls: orch.data.commonPitfalls,
     nextZpdAction: orch.data.nextZpdAction,
+    autonomyGrowthSummaryVi: orch.data.autonomyGrowthSummaryVi,
     zaloMessageText: orch.data.zaloMessageText,
     autoDispatchMinutesAfterClass: 10,
     status: input.sendImmediately ? 'sent_zalo' : 'scheduled_10m',

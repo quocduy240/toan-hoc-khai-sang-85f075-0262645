@@ -24,6 +24,7 @@ import {
   type EdgeUserRole,
 } from './worker/edgeAuth';
 import { ZpdRoomDO } from './worker/zpdRoomDO';
+import { createEdgeHonoApp, type HonoWorkerEnv } from './worker/honoApp';
 import {
   DEFAULT_CLOUDFLARE_MEDIA_SETTINGS,
   buildCloudflareMediaStatusSummary,
@@ -2567,78 +2568,19 @@ async function runScheduledCronJob(event: ScheduledController, env: Env): Promis
 }
 
 /* -------------------------------------------------------------------------- */
-/* Main Cloudflare Workers ES Module Entry Point                              */
+/* Unified Hono Edge API Dispatcher + Main Cloudflare Workers Entry Point     */
 /* -------------------------------------------------------------------------- */
 
-export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-    const { pathname } = url;
-    const method = request.method.toUpperCase();
-
-    // Layer 3: Real-time 4-Board ZPD Classroom WebSocket -> Durable Object ZpdRoomDO
-    if (pathname === '/ws/zpd-whiteboard') {
-      if (!env.ZPD_ROOM) {
-        return new Response('ZPD_ROOM Durable Object binding is not configured.', { status: 503 });
-      }
-      const roomId = asString(url.searchParams.get('roomId'), 80, 'tks-zpd-room-1');
-      const stub = env.ZPD_ROOM.get(env.ZPD_ROOM.idFromName(roomId));
-      return stub.fetch(request);
-    }
-
-    // CORS Preflight for API routes
-    if (method === 'OPTIONS' && pathname.startsWith('/api/')) {
-      const headers = buildSecurityHeaders(request, env, {
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, CF-Turnstile-Token, X-VietQR-Signature',
-        'Access-Control-Max-Age': '86400',
-      });
-      return new Response(null, { status: 204, headers });
-    }
-
-    // Non-API requests -> serve SPA static assets via Cloudflare Workers Static Assets binding
-    if (!pathname.startsWith('/api/')) {
-      if (env.ASSETS) {
-        const assetRes = await env.ASSETS.fetch(request);
-        const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();
-
-        // Never serve index.html SPA fallback for a missing hashed JS/CSS chunk under /assets/
-        if (pathname.startsWith('/assets/') && contentType.includes('text/html')) {
-          return new Response('Asset chunk not found (outdated build).', {
-            status: 404,
-            headers: {
-              'Content-Type': 'text/plain; charset=utf-8',
-              'Cache-Control': 'no-store',
-            },
-          });
-        }
-
-        const headers = new Headers(assetRes.headers);
-        if (
-          pathname === '/' ||
-          pathname.endsWith('.html') ||
-          contentType.includes('text/html') ||
-          pathname === '/sw.js' ||
-          pathname === '/registerSW.js' ||
-          pathname === '/manifest.webmanifest'
-        ) {
-          headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-        } else if (pathname.startsWith('/assets/') && assetRes.ok) {
-          headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-        }
-        return new Response(assetRes.body, {
-          status: assetRes.status,
-          statusText: assetRes.statusText,
-          headers,
-        });
-      }
-      return new Response('Static assets binding (ASSETS) not configured.', { status: 404 });
-    }
-
-    try {
-      // Layer 1: Unified Edge Auth Context (ADMIN_TOKEN or Firebase RS256 ID Token + D1 5-Role RBAC)
-      const authCtx = await resolveEdgeAuthContext(request, env);
-
+async function dispatchEdgeApiRoutes(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  authCtx: EdgeAuthContext
+): Promise<Response> {
+  const url = new URL(request.url);
+  const { pathname } = url;
+  const method = request.method.toUpperCase();
+  try {
       /* -------------------- Public Health & Current User ----------------- */
       if (pathname === '/api/health' && method === 'GET') {
         return jsonResponse(request, env, {
@@ -3321,7 +3263,13 @@ export default {
               `• Phiếu bài tập PDF: ${r2WorksheetPdfUrl}`,
             ].join('\n');
             return {
-              data: { coreTakeaways, commonPitfalls, nextZpdAction, zaloMessageText },
+              data: {
+                coreTakeaways,
+                commonPitfalls,
+                nextZpdAction,
+                autonomyGrowthSummaryVi: baseline.autonomyGrowthSummaryVi,
+                zaloMessageText,
+              },
               modelUsed: EDGE_AI_MODEL,
             };
           }
@@ -3342,6 +3290,7 @@ export default {
           coreTakeaways: orch.data.coreTakeaways,
           commonPitfalls: orch.data.commonPitfalls,
           nextZpdAction: orch.data.nextZpdAction,
+          autonomyGrowthSummaryVi: orch.data.autonomyGrowthSummaryVi,
           zaloMessageText: orch.data.zaloMessageText,
           autoDispatchMinutesAfterClass: 10,
           status: (sendImmediately ? 'sent_zalo' : 'scheduled_10m') as 'sent_zalo' | 'scheduled_10m',
@@ -3479,6 +3428,72 @@ export default {
     } catch {
       return errorResponse(request, env, 500, 'Internal Edge Worker error.');
     }
+}
+
+const edgeHonoApp = createEdgeHonoApp<Env & HonoWorkerEnv>((req, env, ctx, authCtx) =>
+  dispatchEdgeApiRoutes(req, env, ctx as ExecutionContext, authCtx)
+);
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    // Layer 3: Real-time 4-Board ZPD Classroom WebSocket -> Durable Object ZpdRoomDO
+    if (pathname === '/ws/zpd-whiteboard') {
+      if (!env.ZPD_ROOM) {
+        return new Response('ZPD_ROOM Durable Object binding is not configured.', { status: 503 });
+      }
+      const roomId = asString(url.searchParams.get('roomId'), 80, 'tks-zpd-room-1');
+      const stub = env.ZPD_ROOM.get(env.ZPD_ROOM.idFromName(roomId));
+      return stub.fetch(request);
+    }
+
+    // Unified Hono Edge API Router (/api/*)
+    if (pathname.startsWith('/api/')) {
+      return edgeHonoApp.fetch(
+        request,
+        env as Env & HonoWorkerEnv,
+        ctx as unknown as Parameters<typeof edgeHonoApp.fetch>[2]
+      );
+    }
+
+    // Non-API requests -> serve SPA static assets via Cloudflare Workers Static Assets binding
+    if (env.ASSETS) {
+      const assetRes = await env.ASSETS.fetch(request);
+      const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();
+
+      // Never serve index.html SPA fallback for a missing hashed JS/CSS chunk under /assets/
+      if (pathname.startsWith('/assets/') && contentType.includes('text/html')) {
+        return new Response('Asset chunk not found (outdated build).', {
+          status: 404,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+
+      const headers = new Headers(assetRes.headers);
+      if (
+        pathname === '/' ||
+        pathname.endsWith('.html') ||
+        contentType.includes('text/html') ||
+        pathname === '/sw.js' ||
+        pathname === '/registerSW.js' ||
+        pathname === '/manifest.webmanifest'
+      ) {
+        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      } else if (pathname.startsWith('/assets/') && assetRes.ok) {
+        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers,
+      });
+    }
+    return new Response('Static assets binding (ASSETS) not configured.', { status: 404 });
   },
 
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {

@@ -927,7 +927,7 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
                         {recommendedZpdTier === 1
                           ? 'Nấc 1 — Thực hành 3 bước cốt lõi trong 30 giây'
                           : recommendedZpdTier === 2
-                          ? 'Nấc 2 — Dùng giàn giáo tối ưu (kéo thả, phóng to, lọc nhanh)'
+                          ? 'Nấc 2 — Dùng Trợ lực — Hạ trợ lực tối ưu (kéo thả, phóng to, lọc nhanh)'
                           : 'Nấc 3 — Tự chủ hệ thống & liên thông dữ liệu đa vai trò'}
                       </strong>
                     </p>
@@ -951,7 +951,7 @@ export const InteractiveZpdHandbook: React.FC<InteractiveZpdHandbookProps> = ({
                       [
                         ['all', 'Xem trọn 3 nấc ZPD'],
                         [1, 'Nấc 1 · 30 giây'],
-                        [2, 'Nấc 2 · Giàn giáo ZPD'],
+                        [2, 'Nấc 2 · Trợ lực ZPD'],
                         [3, 'Nấc 3 · Làm chủ'],
                       ] as Array<['all' | 1 | 2 | 3, string]>
                     ).map(([k, lbl]) => (

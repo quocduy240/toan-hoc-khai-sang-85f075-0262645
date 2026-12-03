@@ -356,7 +356,7 @@ function buildGenericFallbackEntry(grade: string, topicLabel: string): TopicBank
           answerKey: '$(x - 1)(x - 3) = 0 \\Leftrightarrow x = 1 \\text{ hoặc } x = 3$.',
         },
         {
-          tierTitle: 'Câu 3 (Thử thách có giàn giáo)',
+          tierTitle: 'Câu 3 (Thử thách có Trợ lực)',
           prompt: `Tìm giá trị nhỏ nhất của biểu thức $P = x^2 - 6x + 11$ và chỉ rõ giá trị của $x$ để dấu bằng xảy ra.`,
           hint: 'Tách hằng đẳng thức bình phương của một hiệu: $x^2 - 6x + 9 + 2 = (x - 3)^2 + 2$.',
           answerKey: '$P_{\\min} = 2$ đạt được khi $x = 3$.',
@@ -423,7 +423,7 @@ export function generateDeterministicZpdWorksheet(
 
   const zoneLabelVi =
     zpdZone === 'frustration'
-      ? 'Vùng Cần Củng Cố Nền Tảng (Giàn giáo kỹ)'
+      ? 'Trạm Khởi động — Củng cố nền tảng (Trợ lực kỹ)'
       : zpdZone === 'zpd_optimal'
         ? 'Vùng Phát Triển Gần Mục Tiêu (ZPD Tối ưu)'
         : 'Vùng Làm Chủ — Sẵn sàng Mở rộng Nâng cao';

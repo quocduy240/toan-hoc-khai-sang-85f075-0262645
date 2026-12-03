@@ -591,7 +591,7 @@ export function BackendCmsPortal({
       billingUnitEn: '/ month (8 sessions)',
       summaryVi: 'Thiết kế theo phương pháp Vùng phát triển gần (ZPD) kết hợp lớp học đa bảng tương tác.',
       summaryEn: 'Designed around Vygotsky’s ZPD framework with interactive multi-board classes.',
-      outcomesVi: ['Nắm vững bản chất tư duy', 'Tự giải quyết bài toán lạ theo giàn giáo ZPD'],
+      outcomesVi: ['Nắm vững bản chất tư duy', 'Tự giải quyết bài toán lạ theo Trợ lực — Hạ trợ lực ZPD'],
       outcomesEn: ['Master conceptual foundations', 'Solve unfamiliar problems via ZPD scaffolding'],
       featured: false,
     };

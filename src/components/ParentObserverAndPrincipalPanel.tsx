@@ -77,9 +77,9 @@ interface ParentObserverAndPrincipalPanelProps {
 }
 
 const ZPD_LABEL_VI: Record<StudentZpdState, string> = {
-  independent: 'Độc lập (Vùng hiện tại)',
-  in_zpd: 'Đang phát triển trong ZPD',
-  stuck: 'Đang có nút thắt — Thầy đang gỡ',
+  independent: 'Trạm Thử thách (Tự chủ)',
+  in_zpd: 'Trạm Chinh phục (Vùng ZPD)',
+  stuck: 'Trạm Khởi động (Đường băng — Thầy đang đồng hành)',
 };
 
 function escapeHtml(raw: string): string {
@@ -173,7 +173,7 @@ function downloadStudentReportHtml(
       <tr>
         <td style="padding:8px 0;color:#475569;">Câu hỏi đã đặt / đã tháo gỡ:</td>
         <td style="padding:8px 0;font-weight:700;">${report.questionsAsked} / ${report.questionsResolved}</td>
-        <td style="padding:8px 0;color:#475569;">Giàn giáo đã dùng:</td>
+        <td style="padding:8px 0;color:#475569;">Nấc Trợ lực đã dùng:</td>
         <td style="padding:8px 0;">${report.scaffoldUsed}/3 nấc</td>
       </tr>
     </table>
@@ -547,7 +547,7 @@ export function ParentObserverAndPrincipalPanel({
       return;
     }
     if (reqTopic.trim().length < 5) {
-      setReqError('Vui lòng mô tả ngắn điểm kiến thức con đang bế tắc hoặc mục tiêu học.');
+      setReqError('Vui lòng mô tả ngắn phần kiến thức con cần củng cố hoặc mục tiêu học.');
       return;
     }
 
@@ -824,7 +824,7 @@ export function ParentObserverAndPrincipalPanel({
             </p>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <p className="text-[11px] text-slate-500">Nấc Giàn giáo nhận thức</p>
+            <p className="text-[11px] text-slate-500">Nấc Trợ lực nhận thức</p>
             <p className="font-mono text-lg font-bold text-[#C8102E] tabular-nums mt-0.5">
               {activeReport.scaffoldUsed} / 3
             </p>
@@ -1884,7 +1884,7 @@ export function ParentObserverAndPrincipalPanel({
 
                 <label className="space-y-1 block">
                   <span className="font-semibold text-[#0F2D52]">
-                    Phần kiến thức con đang bế tắc / mong muốn gỡ *
+                    Phần kiến thức con cần củng cố / mục tiêu học *
                   </span>
                   <textarea
                     rows={3}

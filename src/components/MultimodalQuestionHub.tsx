@@ -39,7 +39,17 @@ interface MultimodalQuestionHubProps {
     authorName: string;
     grade: string;
     text: string;
+    anonymous?: boolean;
   }) => void;
+  onApprovePeerHint?: (questionId: string, hintId: string, approved: boolean) => void;
+}
+
+function detectFinalAnswerLeak(text: string): boolean {
+  const norm = text.toLowerCase();
+  return (
+    /(đáp án|kết quả|dap an|ket qua)\s*(là|la|=|:)/i.test(norm) ||
+    /(^|\s)[xy]\s*=\s*-?\d+(\.\d+)?(\s|$|,|;)/i.test(norm)
+  );
 }
 
 interface MiniStroke {
@@ -88,6 +98,7 @@ export function MultimodalQuestionHub({
   onOpenPopupForQuestion,
   onUpvoteQuestion,
   onAddPeerHint,
+  onApprovePeerHint,
 }: MultimodalQuestionHubProps) {
   // Student 2-tab mode: private scratchpad composer vs shared class discussion board
   const [studentTab, setStudentTab] = useState<'compose' | 'class_board'>('compose');
@@ -110,8 +121,10 @@ export function MultimodalQuestionHub({
   const currentStrokeRef = useRef<MiniStroke | null>(null);
   const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Peer hint inline drafts by questionId
+  // Peer hint inline drafts by questionId + Anonymous Micro-MKO state
   const [peerHintDrafts, setPeerHintDrafts] = useState<Record<string, string>>({});
+  const [mkoDraft, setMkoDraft] = useState('');
+  const [mkoSubmittedNotice, setMkoSubmittedNotice] = useState<string | null>(null);
 
   // Lightbox preview for zoomed sketch / photo
   const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
@@ -353,17 +366,52 @@ export function MultimodalQuestionHub({
         : ownQuestions
       : questions;
 
-  const handleSendPeerHint = (questionId: string) => {
+  const handleSendPeerHint = (questionId: string, anonymous = false) => {
     const draft = (peerHintDrafts[questionId] || '').trim();
     if (!draft || !onAddPeerHint) return;
     onAddPeerHint({
       questionId,
       authorId: roleView === 'teacher' ? 'teacher-main' : activeStudent.id,
-      authorName: roleView === 'teacher' ? 'Thầy giảng bài' : activeStudent.name,
+      authorName:
+        roleView === 'teacher'
+          ? 'Thầy giảng bài'
+          : anonymous
+            ? 'Bạn học gợi mở (Ẩn danh)'
+            : activeStudent.name,
       grade: roleView === 'teacher' ? 'Giáo viên' : activeStudent.grade,
       text: draft,
+      anonymous,
     });
     setPeerHintDrafts((prev) => ({ ...prev, [questionId]: '' }));
+  };
+
+  // Micro-MKO: for independent students (BLUE / Tự chủ), find 1 open peer question from same grade/topic (anonymized)
+  const microMkoCandidate =
+    roleView === 'student' && activeStudent.zpdState === 'independent'
+      ? questions.find(
+          (q) =>
+            q.status !== 'resolved' &&
+            q.studentId !== activeStudent.id &&
+            (q.grade === activeStudent.grade || q.boardId === activeStudent.boardId)
+        ) ||
+        questions.find((q) => q.status !== 'resolved' && q.studentId !== activeStudent.id) ||
+        null
+      : null;
+
+  const handleSendMicroMkoHint = () => {
+    if (!microMkoCandidate || !mkoDraft.trim() || !onAddPeerHint) return;
+    onAddPeerHint({
+      questionId: microMkoCandidate.id,
+      authorId: activeStudent.id,
+      authorName: 'Bạn học gợi mở (Ẩn danh)',
+      grade: activeStudent.grade,
+      text: mkoDraft.trim(),
+      anonymous: true,
+    });
+    setMkoDraft('');
+    setMkoSubmittedNotice(
+      'Đã gửi câu hỏi gợi mở ẩn danh tới Thầy duyệt 1 chạm trước khi hiện cho bạn nhé!'
+    );
   };
 
   return (
@@ -417,6 +465,52 @@ export function MultimodalQuestionHub({
       </div>
 
       <div className="p-4 space-y-4">
+        {/* Micro-MKO Anonymous Peer Scaffolding Card (Shown optionally for independent / BLUE students) */}
+        {microMkoCandidate && onAddPeerHint && (
+          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold text-[#0F2D52] inline-flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-sky-700" aria-hidden="true" />
+                <span>Giúp 1 bạn gỡ nút thắt (Ẩn danh · Micro-MKO)</span>
+              </p>
+              <span className="font-mono text-[10px] font-semibold text-sky-800">
+                Bạn học ẩn danh · {microMkoCandidate.grade}
+              </span>
+            </div>
+            <p className="text-[#0F2D52] bg-white border border-sky-200 rounded-lg p-2.5 leading-relaxed">
+              &ldquo;{microMkoCandidate.text}&rdquo;
+            </p>
+            <p className="text-[11px] text-sky-900 font-medium">
+              Nguyên tắc gợi mở Socratic: Chỉ đặt 1 câu hỏi gợi mở hoặc chỉ ra định lý cần dùng — không viết đáp số cuối.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={mkoDraft}
+                onChange={(e) => setMkoDraft(e.target.value)}
+                placeholder="VD: Bạn thử kiểm tra lại điều kiện xác định hoặc hệ thức Vi-ét xem sao nhé?"
+                className="flex-1 h-8 px-2.5 rounded-lg border border-sky-300 bg-white text-xs text-[#0F2D52]"
+              />
+              <button
+                type="button"
+                disabled={!mkoDraft.trim()}
+                onClick={handleSendMicroMkoHint}
+                className="h-8 px-3 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] disabled:opacity-45 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Gửi gợi mở ẩn danh
+              </button>
+            </div>
+            {mkoDraft.trim() && detectFinalAnswerLeak(mkoDraft) && (
+              <p className="text-[11px] font-semibold text-amber-800">
+                Lưu ý: Nội dung có vẻ chứa đáp số cuối — hãy đổi thành 1 câu hỏi gợi mở để bạn tự tìm ra nhé!
+              </p>
+            )}
+            {mkoSubmittedNotice && (
+              <p className="text-[11px] font-semibold text-emerald-800">{mkoSubmittedNotice}</p>
+            )}
+          </div>
+        )}
+
         {/* Student Tab 1: Private Math Scratchpad & Question Composer */}
         {roleView === 'student' && studentTab === 'compose' && (
           <form onSubmit={handleSubmit} className="space-y-3 pb-4 border-b border-slate-200">
@@ -784,20 +878,57 @@ export function MultimodalQuestionHub({
                     </div>
                   </div>
 
-                  {/* Peer Hints Thread */}
+                  {/* Peer Hints Thread (Filtered by Teacher Approval for Students) */}
                   {(peerHints.length > 0 || (roleView === 'student' && studentTab === 'class_board')) && (
                     <div className="space-y-1.5 pl-2.5 border-l-2 border-slate-300">
-                      {peerHints.map((hint) => (
-                        <div
-                          key={hint.id}
-                          className="p-2 rounded bg-white border border-slate-200 text-[11px] text-slate-800"
-                        >
-                          <span className="font-bold text-[#0F2D52]">{hint.authorName}</span>
-                          <span className="text-slate-400 mx-1">·</span>
-                          <span className="text-slate-500">{hint.grade}:</span>{' '}
-                          <span>{hint.text}</span>
-                        </div>
-                      ))}
+                      {peerHints
+                        .filter((hint) => roleView === 'teacher' || hint.approved !== false)
+                        .map((hint) => {
+                          const isPendingApproval = hint.approved === false;
+                          return (
+                            <div
+                              key={hint.id}
+                              className={`p-2 rounded border text-[11px] text-slate-800 flex flex-wrap items-center justify-between gap-2 ${
+                                isPendingApproval
+                                  ? 'bg-amber-50/80 border-amber-300'
+                                  : 'bg-white border-slate-200'
+                              }`}
+                            >
+                              <div>
+                                <span className="font-bold text-[#0F2D52]">
+                                  {hint.anonymous && roleView !== 'teacher'
+                                    ? 'Bạn học gợi mở (Ẩn danh)'
+                                    : hint.authorName}
+                                </span>
+                                <span className="text-slate-400 mx-1">·</span>
+                                <span className="text-slate-500">{hint.grade}:</span>{' '}
+                                <span>{hint.text}</span>
+                                {isPendingApproval && roleView === 'teacher' && (
+                                  <span className="ml-2 font-mono text-[10px] font-bold text-amber-800">
+                                    [Chờ Thầy duyệt Micro-MKO]
+                                  </span>
+                                )}
+                              </div>
+                              {roleView === 'teacher' && onApprovePeerHint && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onApprovePeerHint(q.id, hint.id, isPendingApproval)
+                                    }
+                                    className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                                      isPendingApproval
+                                        ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                                        : 'border border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                                    }`}
+                                  >
+                                    {isPendingApproval ? 'Duyệt gợi mở' : 'Ẩn gợi ý'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
 
                       {onAddPeerHint && (roleView === 'student' || roleView === 'teacher') && (
                         <div className="flex items-center gap-1.5 pt-1">

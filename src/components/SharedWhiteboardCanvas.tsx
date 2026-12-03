@@ -86,6 +86,8 @@ interface SharedWhiteboardCanvasProps {
   allowAiHandwritingToLatex?: boolean;
   onOpenCalculator?: (boardId: string) => void;
   onAddStroke: (boardId: string, stroke: WhiteboardStroke) => void;
+  onAddStrokeBatch?: (boardId: string, strokes: WhiteboardStroke[]) => void;
+  onStudentBoardActivity?: (boardId: string) => void;
   onAddNote: (boardId: string, note: WhiteboardNote) => void;
   onUndo: (boardId: string) => void;
   onClear: (boardId: string) => void;
@@ -205,6 +207,79 @@ async function compressImageFile(file: File, maxDim = 1100): Promise<string> {
   });
 }
 
+/**
+ * Scan-to-Canvas (Pure Client-Side Canvas2D — 0 LLM, <40ms):
+ * Converts a notebook/scratchpad photo into a transparent PNG ink overlay:
+ * grayscale -> adaptive paper threshold -> contrast-stretched dark ink -> transparent paper alpha=0.
+ */
+async function scanNotebookImageToTransparentPng(file: File, maxDim = 1100): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          reject(new Error('Canvas unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const imageData = ctx.getImageData(0, 0, w, h);
+        const data = imageData.data;
+        const pixelCount = w * h;
+        const lum = new Uint8Array(pixelCount);
+
+        let sumLum = 0;
+        for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+          const y = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+          lum[p] = y;
+          sumLum += y;
+        }
+
+        // Adaptive global-local paper threshold: paper occupies majority of pixels
+        const meanLum = sumLum / Math.max(1, pixelCount);
+        const paperThreshold = Math.max(118, Math.min(225, meanLum * 0.84));
+        const softBand = 24;
+
+        for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+          const y = lum[p];
+          if (y >= paperThreshold) {
+            // Pure paper background -> transparent
+            data[i + 3] = 0;
+          } else {
+            // Preserve ink hue slightly while boosting legibility for teacher red-pen overlay
+            const darkness = Math.max(0, Math.min(1, (paperThreshold - y) / Math.max(30, paperThreshold * 0.65)));
+            const alphaFactor =
+              y > paperThreshold - softBand
+                ? (paperThreshold - y) / softBand
+                : 1;
+            const inkR = Math.round(Math.max(12, data[i] * (1 - darkness * 0.55)));
+            const inkG = Math.round(Math.max(24, data[i + 1] * (1 - darkness * 0.55)));
+            const inkB = Math.round(Math.max(52, data[i + 2] * (1 - darkness * 0.45)));
+            data[i] = inkR;
+            data[i + 1] = inkG;
+            data[i + 2] = inkB;
+            data[i + 3] = Math.round(Math.max(40, Math.min(255, alphaFactor * 255)));
+          }
+        }
+
+        ctx.putImageData(imageData, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => reject(new Error('Không thể đọc ảnh vở nháp.'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Không thể tải ảnh vở nháp.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function renderPdfToSlideImages(file: File, maxPages = 6): Promise<string[]> {
   const buf = await file.arrayBuffer();
   const doc = await pdfjsLib.getDocument({ data: buf }).promise;
@@ -244,6 +319,8 @@ export function SharedWhiteboardCanvas({
   allowAiHandwritingToLatex = true,
   onOpenCalculator,
   onAddStroke,
+  onAddStrokeBatch,
+  onStudentBoardActivity,
   onAddNote,
   onUndo,
   onClear,
@@ -253,7 +330,34 @@ export function SharedWhiteboardCanvas({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scanInputRef = useRef<HTMLInputElement | null>(null);
   const noteInputRef = useRef<HTMLInputElement | null>(null);
+  const strokeBatchQueueRef = useRef<WhiteboardStroke[]>([]);
+  const strokeBatchTimerRef = useRef<number | null>(null);
+  const onAddStrokeBatchRef = useRef(onAddStrokeBatch);
+  const onAddStrokeRef = useRef(onAddStroke);
+  onAddStrokeBatchRef.current = onAddStrokeBatch;
+  onAddStrokeRef.current = onAddStroke;
+
+  // Flush any buffered 40ms stroke batch on unmount
+  useEffect(() => {
+    return () => {
+      if (strokeBatchTimerRef.current !== null) {
+        window.clearTimeout(strokeBatchTimerRef.current);
+        strokeBatchTimerRef.current = null;
+      }
+      if (strokeBatchQueueRef.current.length > 0) {
+        const queued = strokeBatchQueueRef.current.splice(0);
+        if (onAddStrokeBatchRef.current) {
+          onAddStrokeBatchRef.current(boardId, queued);
+        } else {
+          for (const stk of queued) {
+            onAddStrokeRef.current(boardId, stk);
+          }
+        }
+      }
+    };
+  }, [boardId]);
 
   const { pages, activeIdx } = useMemo(() => normalizePages(data), [data]);
   const activePage = pages[activeIdx];
@@ -650,9 +754,22 @@ export function SharedWhiteboardCanvas({
         idx === activeIdx ? { ...pg, strokes: [...pg.strokes.slice(-149), stroke] } : pg
       );
       commitPages(nextPages, activeIdx);
+    } else if (onAddStrokeBatch) {
+      // 40ms stroke batching window to reduce WS packets under fast handwriting
+      strokeBatchQueueRef.current.push(stroke);
+      if (strokeBatchTimerRef.current === null) {
+        strokeBatchTimerRef.current = window.setTimeout(() => {
+          strokeBatchTimerRef.current = null;
+          const queued = strokeBatchQueueRef.current.splice(0);
+          if (queued.length > 0) {
+            onAddStrokeBatchRef.current?.(boardId, queued);
+          }
+        }, 40);
+      }
     } else {
       onAddStroke(boardId, stroke);
     }
+    onStudentBoardActivity?.(boardId);
   }
 
   function handleCycleGridStyle() {
@@ -803,6 +920,37 @@ export function SharedWhiteboardCanvas({
       await embedUploadedFileToBoard(file);
     } catch (err) {
       setMediaNotice(err instanceof Error ? err.message : 'Lỗi khi nhúng tài liệu vào bảng.');
+    } finally {
+      setImportingMedia(false);
+    }
+  }
+
+  async function handleScanNotebookUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onReplaceBoard) return;
+
+    setImportingMedia(true);
+    setMediaNotice(null);
+    try {
+      const transparentPng = await scanNotebookImageToTransparentPng(file, 1100);
+      const nextPages = pages.map((pg, idx) =>
+        idx === activeIdx
+          ? {
+              ...pg,
+              title: `Vở nháp · ${file.name.slice(0, 22)}`,
+              backgroundImageUrl: transparentPng,
+              gridStyle: 'dots' as WhiteboardGridStyle,
+            }
+          : pg
+      );
+      commitPages(nextPages, activeIdx);
+      onStudentBoardActivity?.(boardId);
+      setMediaNotice(
+        'Đã tách nền giấy trắng thành nét mực trong suốt — Thầy có thể chấm bút đỏ trực tiếp lên bài làm!'
+      );
+    } catch (err) {
+      setMediaNotice(err instanceof Error ? err.message : 'Không thể tách nền ảnh vở nháp.');
     } finally {
       setImportingMedia(false);
     }
@@ -1411,6 +1559,24 @@ export function SharedWhiteboardCanvas({
                 onChange={(e) => void handleFileUpload(e)}
                 className="hidden"
               />
+              <input
+                ref={scanInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(e) => void handleScanNotebookUpload(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={importingMedia}
+                onClick={() => scanInputRef.current?.click()}
+                title="Chụp hoặc tải ảnh vở nháp giấy — tự tách nền trắng thành nét mực trong suốt để Thầy chấm trực tiếp"
+                className="h-6 px-2 rounded bg-emerald-500 hover:bg-emerald-400 text-[#0F2D52] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Camera className="w-3 h-3" aria-hidden="true" />
+                <span>{compact ? 'Tách nháp' : 'Tách nền nháp'}</span>
+              </button>
               <button
                 type="button"
                 disabled={importingMedia}

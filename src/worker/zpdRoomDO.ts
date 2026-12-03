@@ -1,13 +1,42 @@
 /**
- * Cloudflare Durable Object: ZpdRoomDO (WebSocket Hibernation API)
+ * Cloudflare Durable Object: ZpdRoomDO (WebSocket Hibernation API · v2.0)
  * Authoritative edge room state for the 4-Board ZPD Classroom:
- *  - Real-time 4-grade whiteboard strokes & notes
- *  - Synchronized 3D Spatial Geometry Lab
- *  - ZPD 4-Grade Audio Routing (all 4 grades / individual board / bridge rescue group)
- *  - Cloudflare Realtime SFU Track Directory & Hand-Raise Queue
+ *  - Real-time 4-grade whiteboard strokes (40ms batching + single stroke backward compatibility)
+ *  - Live ZPD Radar Transition Engine (RED / GREEN / BLUE / OFFLINE + Grace Period 60s + Hysteresis)
+ *  - Deterministic Twin Problem Generator (Yellow -> Blue TL0 autonomy proof)
+ *  - Strictly isolated `principal:whisper` (ONLY delivered to verified `teacher` sockets, never hydrated)
+ *  - Strictly silent `parent` observer (never exposed in `peers` sent to `student` sockets)
+ *  - Synchronized 3D Spatial Geometry Lab, ZPD 4-Grade Audio Routing, Cloudflare SFU Track Directory
+ *  - Periodic whiteboard checkpointing every 50 operations (storage + optional R2 archival)
  *
  * 100% Web Standard / Cloudflare Workers runtime compatible (zero Node.js imports).
  */
+
+import {
+  DEFAULT_ZPD_THRESHOLDS,
+  evaluateStudentRadarStatus,
+  sortRadarSnapshotItems,
+  type RadarStatus,
+  type ScaffoldLevel,
+  type SelfFeel,
+  type SkillMasteryState,
+  type StudentRadarSnapshotItem,
+  type StudentTelemetry,
+  type TwinStatus,
+  type ZpdThresholds,
+} from '../core/domain/zpdTransitionEngine';
+import {
+  evaluateTwinTransition,
+  generateTwinProblem,
+  pickTwinTemplateForBoard,
+  verifyTwinAnswerDeterministic,
+  type TwinProblemInstance,
+  type TwinTemplateId,
+} from '../core/domain/twinProblemGenerator';
+import {
+  validateClientWsMessage,
+  type ZpdTeacherActionType,
+} from '../core/contracts/wsProtocol';
 
 interface DurableObjectStorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -20,12 +49,22 @@ interface DurableObjectStateLike {
   getWebSockets(tag?: string): WebSocket[];
 }
 
+interface R2BucketLike {
+  put(key: string, value: string, options?: Record<string, unknown>): Promise<unknown>;
+}
+
+interface ZpdRoomEnvLike {
+  R2?: R2BucketLike;
+  FIREBASE_PROJECT_ID?: string;
+}
+
 interface PeerAttachment {
   peerId: string;
   role: string;
   displayName: string;
   studentId?: string;
   clusterId?: string;
+  verifiedEdgeAuth?: boolean;
   joinedAt: string;
 }
 
@@ -76,6 +115,12 @@ interface RoomSnapshotState {
   audioRoute: ZpdAudioRouteState;
   sfuTracks: Record<string, SfuPublishedTrackEntry>;
   raisedHands: RaisedHandEntry[];
+  radarThresholds: ZpdThresholds;
+  studentTelemetry: Record<string, StudentTelemetry>;
+  activeTwins: Record<string, TwinProblemInstance | null>;
+  twinFailCounts: Record<string, number>;
+  skillMastery: Record<string, SkillMasteryState>;
+  whiteboardOpsSinceCheckpoint: number;
   updatedAt: string;
 }
 
@@ -99,7 +144,7 @@ const AUDIO_ROUTE_LABELS: Record<ZpdAudioRouteTarget, string> = {
   'cluster-2': 'Tách riêng Bảng 2 (Khối 2)',
   'cluster-3': 'Tách riêng Bảng 3 (Khối 3)',
   'cluster-4': 'Tách riêng Bảng 4 (Khối 4)',
-  bridge: 'Hướng dẫn riêng Nhóm Cứu trợ ZPD',
+  bridge: 'Hướng dẫn riêng Trạm Khởi động (Đường băng)',
 };
 
 function sanitizeAudioTarget(raw: unknown): ZpdAudioRouteTarget {
@@ -116,12 +161,30 @@ function sanitizeAudioTarget(raw: unknown): ZpdAudioRouteTarget {
   return 'all';
 }
 
+function clampScaffold(raw: unknown, fallback: ScaffoldLevel = 0): ScaffoldLevel {
+  if (raw === 0 || raw === 1 || raw === 2 || raw === 3) return raw;
+  return fallback;
+}
+
+function sanitizeSelfFeel(raw: unknown, fallback: SelfFeel = null): SelfFeel {
+  if (raw === 'EASY' || raw === 'JUST_RIGHT' || raw === 'OVERLOADED' || raw === null) return raw;
+  return fallback;
+}
+
+function sanitizeTwinStatus(raw: unknown, fallback: TwinStatus = 'NONE'): TwinStatus {
+  if (raw === 'NONE' || raw === 'PENDING' || raw === 'PASSED') return raw;
+  return fallback;
+}
+
 export class ZpdRoomDO {
   private readonly ctx: DurableObjectStateLike;
+  private readonly env?: ZpdRoomEnvLike;
   private roomState: RoomSnapshotState | null = null;
+  private lastRadarBroadcastMs = 0;
 
-  constructor(ctx: DurableObjectStateLike) {
+  constructor(ctx: DurableObjectStateLike, env?: ZpdRoomEnvLike) {
     this.ctx = ctx;
+    this.env = env;
   }
 
   private async loadState(roomId: string): Promise<RoomSnapshotState> {
@@ -133,6 +196,12 @@ export class ZpdRoomDO {
         audioRoute: stored.audioRoute || { ...DEFAULT_AUDIO_ROUTE, updatedAt: stored.updatedAt },
         sfuTracks: stored.sfuTracks || {},
         raisedHands: Array.isArray(stored.raisedHands) ? stored.raisedHands : [],
+        radarThresholds: { ...DEFAULT_ZPD_THRESHOLDS, ...(stored.radarThresholds || {}) },
+        studentTelemetry: stored.studentTelemetry || {},
+        activeTwins: stored.activeTwins || {},
+        twinFailCounts: stored.twinFailCounts || {},
+        skillMastery: stored.skillMastery || {},
+        whiteboardOpsSinceCheckpoint: stored.whiteboardOpsSinceCheckpoint || 0,
       };
       return this.roomState;
     }
@@ -146,33 +215,94 @@ export class ZpdRoomDO {
       audioRoute: { ...DEFAULT_AUDIO_ROUTE, updatedAt: nowIso },
       sfuTracks: {},
       raisedHands: [],
+      radarThresholds: { ...DEFAULT_ZPD_THRESHOLDS },
+      studentTelemetry: {},
+      activeTwins: {},
+      twinFailCounts: {},
+      skillMastery: {},
+      whiteboardOpsSinceCheckpoint: 0,
       updatedAt: nowIso,
     };
     return this.roomState;
   }
 
-  private async persistState(): Promise<void> {
+  private async persistState(forceCheckpoint = false): Promise<void> {
     if (!this.roomState) return;
     await this.ctx.storage.put('room_state', this.roomState);
+
+    if (forceCheckpoint || this.roomState.whiteboardOpsSinceCheckpoint >= 50) {
+      this.roomState.whiteboardOpsSinceCheckpoint = 0;
+      if (this.env?.R2) {
+        const key = `zpd-checkpoints/${this.roomState.roomId}/v${this.roomState.version}.json`;
+        const snapshotPayload = JSON.stringify({
+          roomId: this.roomState.roomId,
+          version: this.roomState.version,
+          whiteboards: this.roomState.whiteboards,
+          skillMastery: this.roomState.skillMastery,
+          updatedAt: this.roomState.updatedAt,
+        });
+        void this.env.R2.put(key, snapshotPayload, {
+          httpMetadata: { contentType: 'application/json' },
+        }).catch(() => {});
+      }
+    }
   }
 
-  private getConnectedPeers(): Array<Record<string, unknown>> {
+  private getAttachment(ws: WebSocket): PeerAttachment | null {
+    return (
+      (ws as unknown as { deserializeAttachment?: () => PeerAttachment | null }).deserializeAttachment?.() ??
+      null
+    );
+  }
+
+  private setAttachment(ws: WebSocket, att: PeerAttachment): void {
+    (ws as unknown as { serializeAttachment?: (a: PeerAttachment) => void }).serializeAttachment?.(att);
+  }
+
+  /**
+   * Parent Silent Observer rule:
+   * Students NEVER receive parent peers in `session:init` or `presence:update`.
+   */
+  private getConnectedPeers(forRole?: string): Array<Record<string, unknown>> {
     const sockets = this.ctx.getWebSockets();
     const peers: Array<Record<string, unknown>> = [];
     for (const ws of sockets) {
-      const att = (ws as unknown as { deserializeAttachment?: () => PeerAttachment | null }).deserializeAttachment?.();
-      if (att) {
-        peers.push({
-          peerId: att.peerId,
-          role: att.role,
-          displayName: att.displayName,
-          studentId: att.studentId,
-          clusterId: att.clusterId,
-          joinedAt: att.joinedAt,
-        });
+      const att = this.getAttachment(ws);
+      if (!att) continue;
+      if (forRole === 'student' && att.role === 'parent') {
+        continue;
       }
+      peers.push({
+        peerId: att.peerId,
+        role: att.role,
+        displayName: att.displayName,
+        studentId: att.studentId,
+        clusterId: att.clusterId,
+        silentObserver: att.role === 'parent',
+        joinedAt: att.joinedAt,
+      });
     }
     return peers;
+  }
+
+  private broadcastPresence(exclude?: WebSocket): void {
+    const fullPeers = this.getConnectedPeers('teacher');
+    const studentSafePeers = this.getConnectedPeers('student');
+    const fullPayload = JSON.stringify({ type: 'presence:update', payload: { peers: fullPeers } });
+    const studentPayload = JSON.stringify({
+      type: 'presence:update',
+      payload: { peers: studentSafePeers },
+    });
+
+    for (const ws of this.ctx.getWebSockets()) {
+      if (exclude && ws === exclude) continue;
+      const att = this.getAttachment(ws);
+      try {
+        ws.send(att?.role === 'student' ? studentPayload : fullPayload);
+      } catch {
+        // Closed socket will be cleaned up on close/error
+      }
+    }
   }
 
   private broadcast(message: Record<string, unknown>, exclude?: WebSocket): void {
@@ -187,14 +317,115 @@ export class ZpdRoomDO {
     }
   }
 
+  private broadcastToRoles(
+    allowedRoles: readonly string[],
+    message: Record<string, unknown>,
+    exclude?: WebSocket
+  ): void {
+    const payload = JSON.stringify(message);
+    const roleSet = new Set(allowedRoles);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (exclude && ws === exclude) continue;
+      const att = this.getAttachment(ws);
+      if (!att || !roleSet.has(att.role)) continue;
+      try {
+        ws.send(payload);
+      } catch {
+        // Ignore closed socket
+      }
+    }
+  }
+
+  private sendToStudentAndTeachers(studentId: string, message: Record<string, unknown>): void {
+    const payload = JSON.stringify(message);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = this.getAttachment(ws);
+      if (!att) continue;
+      if (att.role === 'teacher' || att.role === 'principal' || att.studentId === studentId) {
+        try {
+          ws.send(payload);
+        } catch {
+          // Ignore closed socket
+        }
+      }
+    }
+  }
+
+  private buildRadarSnapshot(state: RoomSnapshotState, nowMs: number): {
+    roomId: string;
+    thresholds: ZpdThresholds;
+    students: StudentRadarSnapshotItem[];
+    counts: { RED: number; GREEN: number; BLUE: number; OFFLINE: number };
+    updatedAt: string;
+  } {
+    const items: StudentRadarSnapshotItem[] = [];
+    const counts = { RED: 0, GREEN: 0, BLUE: 0, OFFLINE: 0 };
+
+    for (const telemetry of Object.values(state.studentTelemetry)) {
+      const evaluation = evaluateStudentRadarStatus(
+        telemetry,
+        nowMs,
+        state.radarThresholds,
+        telemetry.previousStatus
+      );
+      telemetry.previousStatus = evaluation.status;
+      counts[evaluation.status] += 1;
+      items.push({
+        studentId: telemetry.studentId,
+        displayName: telemetry.displayName,
+        groupId: telemetry.groupId,
+        stepIndex: telemetry.stepIndex,
+        totalSteps: telemetry.totalSteps,
+        scaffoldLevel: telemetry.scaffoldLevel,
+        twinStatus: telemetry.twinStatus,
+        consecutiveErrors: telemetry.consecutiveErrors,
+        idleSec: Math.max(0, Math.floor((nowMs - telemetry.lastActiveAt) / 1000)),
+        graceUntil: telemetry.graceUntil,
+        pairedPeerId: telemetry.pairedPeerId,
+        selfFeel: telemetry.selfFeel,
+        helpRequested: telemetry.helpRequested,
+        evaluation,
+      });
+    }
+
+    return {
+      roomId: state.roomId,
+      thresholds: state.radarThresholds,
+      students: sortRadarSnapshotItems(items),
+      counts,
+      updatedAt: new Date(nowMs).toISOString(),
+    };
+  }
+
+  private broadcastRadarSnapshot(state: RoomSnapshotState, forceImmediate = false): void {
+    const nowMs = Date.now();
+    if (!forceImmediate && nowMs - this.lastRadarBroadcastMs < 3000) {
+      return;
+    }
+    this.lastRadarBroadcastMs = nowMs;
+    const snapshot = this.buildRadarSnapshot(state, nowMs);
+    this.broadcastToRoles(['teacher', 'principal'], {
+      type: 'zpd:radar_snapshot',
+      payload: snapshot,
+    });
+  }
+
+  private sendWsError(ws: WebSocket, code: string, message: string): void {
+    try {
+      ws.send(JSON.stringify({ type: 'ws:error', payload: { code, message } }));
+    } catch {
+      // Ignore send error
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const roomId = (url.searchParams.get('roomId') || 'tks-zpd-room-1').replace(/[^\w-]/g, '').slice(0, 64);
 
-    // Internal HTTP snapshot read for D1/R2 persistence or live viewer count
+    // Public/internal HTTP snapshot read — NEVER includes principal whispers or silent parent details
     if (url.pathname.endsWith('/snapshot')) {
       const state = await this.loadState(roomId);
-      const peers = this.getConnectedPeers();
+      const peers = this.getConnectedPeers('student');
       return new Response(
         JSON.stringify({
           ok: true,
@@ -205,7 +436,16 @@ export class ZpdRoomDO {
           audioRoute: state.audioRoute,
           sfuTracks: Object.values(state.sfuTracks),
           raisedHands: state.raisedHands,
-          state,
+          state: {
+            roomId: state.roomId,
+            version: state.version,
+            patch: state.patch,
+            whiteboards: state.whiteboards,
+            geometry3d: state.geometry3d,
+            audioRoute: state.audioRoute,
+            skillMastery: state.skillMastery,
+            updatedAt: state.updatedAt,
+          },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
@@ -225,23 +465,25 @@ export class ZpdRoomDO {
     const displayName = (url.searchParams.get('name') || 'Thành viên TKS').slice(0, 80);
     const studentId = url.searchParams.get('studentId')?.slice(0, 64) || undefined;
     const clusterId = url.searchParams.get('clusterId')?.slice(0, 32) || undefined;
+    const verifiedEdgeAuth = request.headers.get('X-TKS-Verified-Role') === role;
 
-    this.ctx.acceptWebSocket(server);
+    this.ctx.acceptWebSocket(server, [`role:${role}`]);
     const attachment: PeerAttachment = {
       peerId,
       role,
       displayName,
       studentId,
       clusterId,
+      verifiedEdgeAuth,
       joinedAt: new Date().toISOString(),
     };
-    (server as unknown as { serializeAttachment?: (a: PeerAttachment) => void }).serializeAttachment?.(attachment);
+    this.setAttachment(server, attachment);
 
     const state = await this.loadState(roomId);
-    const peers = this.getConnectedPeers();
+    const allPeers = this.getConnectedPeers('teacher');
 
     // Prune orphaned SFU tracks whose peerId is no longer connected
-    const activePeerIds = new Set(peers.map((p) => String(p.peerId)));
+    const activePeerIds = new Set(allPeers.map((p) => String(p.peerId)));
     let pruned = false;
     for (const trackPeerId of Object.keys(state.sfuTracks)) {
       if (!activePeerIds.has(trackPeerId)) {
@@ -258,13 +500,15 @@ export class ZpdRoomDO {
       await this.persistState();
     }
 
+    const visiblePeers = this.getConnectedPeers(role);
+
     try {
       server.send(
         JSON.stringify({
           type: 'session:init',
           payload: {
             peerId,
-            peers,
+            peers: visiblePeers,
             audioRoute: state.audioRoute,
             sfuTracks: Object.values(state.sfuTracks),
             raisedHands: state.raisedHands,
@@ -275,57 +519,128 @@ export class ZpdRoomDO {
               boardWhiteboards: state.whiteboards,
               geometry3d: state.geometry3d,
               audioRoute: state.audioRoute,
+              radarThresholds: state.radarThresholds,
+              activeTwinByStudent: state.activeTwins,
+              skillMasteryByStudent: state.skillMastery,
               updatedAt: state.updatedAt,
             },
           },
         })
       );
+
+      // Immediately push current Radar snapshot to connecting teacher/principal
+      if (role === 'teacher' || role === 'principal') {
+        server.send(
+          JSON.stringify({
+            type: 'zpd:radar_snapshot',
+            payload: this.buildRadarSnapshot(state, Date.now()),
+          })
+        );
+      }
     } catch {
       // Ignore send failure on immediate disconnect
     }
 
-    this.broadcast({ type: 'presence:update', payload: { peers } }, server);
+    // Silent parent observer never triggers presence updates to students
+    if (role !== 'parent') {
+      this.broadcastPresence(server);
+    } else {
+      this.broadcastToRoles(
+        ['teacher', 'principal'],
+        { type: 'presence:update', payload: { peers: allPeers } },
+        server
+      );
+    }
 
     return new Response(null, { status: 101, webSocket: client } as ResponseInit & { webSocket: WebSocket });
   }
 
   async webSocketMessage(ws: WebSocket, rawMessage: string | ArrayBuffer): Promise<void> {
     const text = typeof rawMessage === 'string' ? rawMessage : new TextDecoder().decode(rawMessage);
-    let event: { type?: string; payload?: Record<string, unknown> };
-    try {
-      event = JSON.parse(text) as { type?: string; payload?: Record<string, unknown> };
-    } catch {
+    const validated = validateClientWsMessage(text);
+    if (!validated.ok) {
+      this.sendWsError(ws, validated.code, validated.message);
       return;
     }
 
-    const type = event.type || '';
-    const payload = event.payload || {};
+    const { type, payload } = validated;
 
-    if (type === 'ws:ping') {
-      ws.send(JSON.stringify({ type: 'ws:pong', payload: { sentAtMs: Number(payload.sentAtMs || Date.now()) } }));
+    if (type === 'ws:ping' || type === 'ping') {
+      ws.send(
+        JSON.stringify({
+          type: 'ws:pong',
+          payload: {
+            sentAtMs: Number(payload.sentAtMs || Date.now()),
+            serverTimeMs: Date.now(),
+            connectedPeers: this.getConnectedPeers('student').length,
+          },
+        })
+      );
       return;
     }
 
-    const att = (ws as unknown as { deserializeAttachment?: () => PeerAttachment | null }).deserializeAttachment?.();
+    const att = this.getAttachment(ws);
+    if (!att) return;
 
-    if (type === 'presence:identify' && att) {
+    if (type === 'presence:identify') {
+      const requestedRole = typeof payload.role === 'string' ? payload.role.slice(0, 24) : att.role;
       const updated: PeerAttachment = {
         ...att,
-        displayName: typeof payload.displayName === 'string' ? payload.displayName.slice(0, 80) : att.displayName,
-        role: typeof payload.role === 'string' ? payload.role.slice(0, 24) : att.role,
+        displayName:
+          typeof payload.displayName === 'string' ? payload.displayName.slice(0, 80) : att.displayName,
+        role: requestedRole,
         studentId: typeof payload.studentId === 'string' ? payload.studentId.slice(0, 64) : att.studentId,
         clusterId: typeof payload.clusterId === 'string' ? payload.clusterId.slice(0, 32) : att.clusterId,
       };
-      (ws as unknown as { serializeAttachment?: (a: PeerAttachment) => void }).serializeAttachment?.(updated);
-      this.broadcast({ type: 'presence:update', payload: { peers: this.getConnectedPeers() } });
+      this.setAttachment(ws, updated);
+      this.broadcastPresence();
       return;
     }
 
     const state = await this.loadState(this.roomState?.roomId || 'tks-zpd-room-1');
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
 
-    if (type === 'whiteboard:stroke_add') {
-      const boardId = String(payload.boardId || 'board-1');
+    // ------------------------------------------------------------------------
+    // STRICT ISOLATION: `principal:whisper` (ONLY Principal -> verified Teacher)
+    // NEVER stored in room_state, NEVER broadcast to students/parents.
+    // ------------------------------------------------------------------------
+    if (type === 'principal:whisper' || type === 'principal:whisper_send') {
+      if (att.role !== 'principal') {
+        this.sendWsError(
+          ws,
+          'FORBIDDEN_WHISPER',
+          'Chỉ Ban Giám Hiệu / Hiệu trưởng dự giờ mới được gửi kênh góp ý riêng tới Giáo viên.'
+        );
+        return;
+      }
+      const whisperText = String(payload.text || '').trim().slice(0, 500);
+      if (!whisperText) return;
+      const whisperMessage = {
+        id: `wh-${nowMs}-${crypto.randomUUID().slice(0, 6)}`,
+        fromName: att.displayName,
+        fromTitle:
+          typeof payload.fromTitle === 'string' && payload.fromTitle.trim()
+            ? payload.fromTitle.trim().slice(0, 80)
+            : 'Ban Giám Hiệu Dự giờ',
+        text: whisperText,
+        targetBoardId:
+          typeof payload.targetBoardId === 'string' ? payload.targetBoardId.slice(0, 32) : undefined,
+        createdAt: nowIso,
+      };
+      this.broadcastToRoles(['teacher'], {
+        type: 'principal:whisper_received',
+        payload: whisperMessage,
+      });
+      return;
+    }
+
+    // ------------------------------------------------------------------------
+    // WHITEBOARD: Single stroke (backward compatible) + 40ms Batching
+    // ------------------------------------------------------------------------
+    if (type === 'whiteboard:add_stroke' || type === 'whiteboard:stroke_add') {
+      if (att.role === 'parent' || att.role === 'principal') return;
+      const boardId = String(payload.boardId || 'board-1').slice(0, 32);
       const stroke = payload.stroke as { id?: string } | undefined;
       if (!stroke?.id) return;
       const wb = state.whiteboards[boardId] || { strokes: [], notes: [] };
@@ -333,6 +648,7 @@ export class ZpdRoomDO {
         wb.strokes = [...wb.strokes.slice(-149), stroke];
       }
       state.whiteboards[boardId] = wb;
+      state.whiteboardOpsSinceCheckpoint += 1;
       state.version += 1;
       state.updatedAt = nowIso;
       await this.persistState();
@@ -343,8 +659,39 @@ export class ZpdRoomDO {
       return;
     }
 
-    if (type === 'whiteboard:note_add') {
-      const boardId = String(payload.boardId || 'board-1');
+    if (type === 'whiteboard:add_stroke_batch') {
+      if (att.role === 'parent' || att.role === 'principal') return;
+      const boardId = String(payload.boardId || 'board-1').slice(0, 32);
+      const strokes = Array.isArray(payload.strokes) ? (payload.strokes as Array<{ id?: string }>) : [];
+      if (strokes.length === 0) return;
+
+      const wb = state.whiteboards[boardId] || { strokes: [], notes: [] };
+      const existingIds = new Set(wb.strokes.map((s) => (s as { id?: string }).id));
+      const added: Array<{ id?: string }> = [];
+      for (const stroke of strokes) {
+        if (stroke?.id && !existingIds.has(stroke.id)) {
+          existingIds.add(stroke.id);
+          added.push(stroke);
+        }
+      }
+      if (added.length === 0) return;
+
+      wb.strokes = [...wb.strokes, ...added].slice(-150);
+      state.whiteboards[boardId] = wb;
+      state.whiteboardOpsSinceCheckpoint += added.length;
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+      this.broadcast({
+        type: 'whiteboard:strokes_batched',
+        payload: { boardId, strokes: added, version: state.version, updatedAt: nowIso },
+      });
+      return;
+    }
+
+    if (type === 'whiteboard:add_note' || type === 'whiteboard:note_add') {
+      if (att.role === 'parent' || att.role === 'principal') return;
+      const boardId = String(payload.boardId || 'board-1').slice(0, 32);
       const note = payload.note as { id?: string } | undefined;
       if (!note?.id) return;
       const wb = state.whiteboards[boardId] || { strokes: [], notes: [] };
@@ -352,6 +699,7 @@ export class ZpdRoomDO {
         wb.notes = [...wb.notes.slice(-29), note];
       }
       state.whiteboards[boardId] = wb;
+      state.whiteboardOpsSinceCheckpoint += 1;
       state.version += 1;
       state.updatedAt = nowIso;
       await this.persistState();
@@ -362,8 +710,9 @@ export class ZpdRoomDO {
       return;
     }
 
-    if (type === 'whiteboard:board_replace') {
-      const boardId = String(payload.boardId || 'board-1');
+    if (type === 'whiteboard:replace_board' || type === 'whiteboard:board_replace') {
+      if (att.role === 'parent' || att.role === 'principal') return;
+      const boardId = String(payload.boardId || 'board-1').slice(0, 32);
       const board = payload.board as { strokes?: unknown[]; notes?: unknown[] } | undefined;
       if (!board) return;
       state.whiteboards[boardId] = {
@@ -373,7 +722,7 @@ export class ZpdRoomDO {
       };
       state.version += 1;
       state.updatedAt = nowIso;
-      await this.persistState();
+      await this.persistState(true); // Checkpoint on page switch / replace
       this.broadcast({
         type: 'whiteboard:board_replaced',
         payload: { boardId, board, version: state.version, updatedAt: nowIso },
@@ -381,8 +730,307 @@ export class ZpdRoomDO {
       return;
     }
 
+    // ------------------------------------------------------------------------
+    // ZPD LIVE RADAR ENGINE (Telemetry + Teacher 1-Click Interventions)
+    // ------------------------------------------------------------------------
+    if (type === 'zpd:telemetry') {
+      const studentId = String(payload.studentId || att.studentId || att.peerId).slice(0, 64);
+      const prev = state.studentTelemetry[studentId];
+      const prevStatus: RadarStatus | null = prev?.previousStatus ?? null;
+      const nextScaffold = clampScaffold(payload.scaffoldLevel, prev?.scaffoldLevel ?? 0);
+      const prevHintAt = prev?.lastHintAt ?? null;
+      const incomingHintAt =
+        typeof payload.lastHintAt === 'number'
+          ? payload.lastHintAt
+          : nextScaffold > (prev?.scaffoldLevel ?? 0)
+            ? nowMs
+            : prevHintAt;
+
+      const updatedTelemetry: StudentTelemetry = {
+        studentId,
+        displayName:
+          typeof payload.displayName === 'string' && payload.displayName.trim()
+            ? payload.displayName.trim().slice(0, 80)
+            : prev?.displayName || att.displayName,
+        groupId:
+          typeof payload.groupId === 'string' && payload.groupId.trim()
+            ? payload.groupId.trim().slice(0, 32)
+            : prev?.groupId || att.clusterId || 'board-1',
+        online: typeof payload.online === 'boolean' ? payload.online : true,
+        disconnectedSec:
+          typeof payload.disconnectedSec === 'number' ? Math.max(0, payload.disconnectedSec) : 0,
+        tabBlurredSec:
+          typeof payload.tabBlurredSec === 'number' ? Math.max(0, payload.tabBlurredSec) : 0,
+        currentProblemId:
+          typeof payload.currentProblemId === 'string'
+            ? payload.currentProblemId.slice(0, 64)
+            : prev?.currentProblemId || 'prob-1',
+        stepIndex:
+          typeof payload.stepIndex === 'number' ? Math.max(0, payload.stepIndex) : prev?.stepIndex ?? 1,
+        totalSteps:
+          typeof payload.totalSteps === 'number' ? Math.max(1, payload.totalSteps) : prev?.totalSteps ?? 4,
+        targetStepDurationSec:
+          typeof payload.targetStepDurationSec === 'number'
+            ? Math.max(30, payload.targetStepDurationSec)
+            : prev?.targetStepDurationSec ?? 180,
+        scaffoldLevel: nextScaffold,
+        hintsUsedInStep:
+          typeof payload.hintsUsedInStep === 'number'
+            ? Math.max(0, payload.hintsUsedInStep)
+            : nextScaffold > (prev?.scaffoldLevel ?? 0)
+              ? (prev?.hintsUsedInStep ?? 0) + 1
+              : prev?.hintsUsedInStep ?? 0,
+        previousHintAt:
+          incomingHintAt !== prevHintAt ? prevHintAt : prev?.previousHintAt ?? null,
+        lastHintAt: incomingHintAt,
+        lastScratchpadEditAt:
+          typeof payload.lastScratchpadEditAt === 'number'
+            ? payload.lastScratchpadEditAt
+            : prev?.lastScratchpadEditAt ?? null,
+        lastActiveAt:
+          typeof payload.lastActiveAt === 'number' ? payload.lastActiveAt : nowMs,
+        stepStartedAt:
+          typeof payload.stepStartedAt === 'number'
+            ? payload.stepStartedAt
+            : prev?.stepStartedAt ?? nowMs,
+        consecutiveErrors:
+          typeof payload.consecutiveErrors === 'number'
+            ? Math.max(0, payload.consecutiveErrors)
+            : prev?.consecutiveErrors ?? 0,
+        selfFeel:
+          payload.selfFeel !== undefined
+            ? sanitizeSelfFeel(payload.selfFeel, prev?.selfFeel ?? null)
+            : prev?.selfFeel ?? null,
+        helpRequested:
+          typeof payload.helpRequested === 'boolean'
+            ? payload.helpRequested
+            : prev?.helpRequested ?? false,
+        twinStatus:
+          payload.twinStatus !== undefined
+            ? sanitizeTwinStatus(payload.twinStatus, prev?.twinStatus ?? 'NONE')
+            : prev?.twinStatus ?? 'NONE',
+        completionRatioToTarget:
+          typeof payload.completionRatioToTarget === 'number'
+            ? payload.completionRatioToTarget
+            : prev?.completionRatioToTarget ?? null,
+        graceUntil: prev?.graceUntil ?? null,
+        pairedPeerId: prev?.pairedPeerId ?? null,
+        previousStatus: prevStatus,
+        lastStepPassedAt:
+          typeof payload.lastStepPassedAt === 'number'
+            ? payload.lastStepPassedAt
+            : prev?.lastStepPassedAt ?? null,
+      };
+
+      const evaluated = evaluateStudentRadarStatus(
+        updatedTelemetry,
+        nowMs,
+        state.radarThresholds,
+        prevStatus
+      );
+      const escalatedToRed = prevStatus !== 'RED' && evaluated.status === 'RED';
+      updatedTelemetry.previousStatus = evaluated.status;
+      state.studentTelemetry[studentId] = updatedTelemetry;
+      await this.persistState();
+      this.broadcastRadarSnapshot(state, escalatedToRed);
+      return;
+    }
+
+    if (type === 'zpd:teacher_action') {
+      if (att.role !== 'teacher' && att.role !== 'principal') {
+        this.sendWsError(ws, 'FORBIDDEN_ACTION', 'Chỉ Giáo viên mới được điều phối Radar ZPD.');
+        return;
+      }
+      const action = payload.action as ZpdTeacherActionType;
+      const targetStudentId = typeof payload.studentId === 'string' ? payload.studentId.slice(0, 64) : '';
+
+      if (action === 'UPDATE_THRESHOLDS' && payload.thresholds && typeof payload.thresholds === 'object') {
+        const incoming = payload.thresholds as Partial<ZpdThresholds>;
+        state.radarThresholds = {
+          ...state.radarThresholds,
+          ...(typeof incoming.idleWarningSec === 'number'
+            ? { idleWarningSec: Math.max(60, Math.min(180, Math.round(incoming.idleWarningSec))) }
+            : {}),
+          ...(typeof incoming.maxConsecutiveErrors === 'number'
+            ? { maxConsecutiveErrors: Math.max(2, Math.min(4, Math.round(incoming.maxConsecutiveErrors))) }
+            : {}),
+        };
+      } else if (targetStudentId) {
+        const existing = state.studentTelemetry[targetStudentId] || {
+          studentId: targetStudentId,
+          displayName: targetStudentId,
+          groupId: 'board-1',
+          online: true,
+          disconnectedSec: 0,
+          tabBlurredSec: 0,
+          currentProblemId: 'prob-1',
+          stepIndex: 1,
+          totalSteps: 4,
+          targetStepDurationSec: 180,
+          scaffoldLevel: 1 as ScaffoldLevel,
+          hintsUsedInStep: 0,
+          lastHintAt: null,
+          lastScratchpadEditAt: null,
+          lastActiveAt: nowMs,
+          stepStartedAt: nowMs,
+          consecutiveErrors: 0,
+          selfFeel: null,
+          helpRequested: false,
+          twinStatus: 'NONE' as TwinStatus,
+          completionRatioToTarget: null,
+          graceUntil: null,
+          pairedPeerId: null,
+        };
+
+        if (action === 'MARK_HELPED') {
+          const graceSec =
+            typeof payload.graceDurationSec === 'number'
+              ? Math.max(15, Math.min(180, payload.graceDurationSec))
+              : state.radarThresholds.gracePeriodSec;
+          existing.graceUntil = nowMs + graceSec * 1000;
+          existing.helpRequested = false;
+          existing.selfFeel = existing.selfFeel === 'OVERLOADED' ? 'JUST_RIGHT' : existing.selfFeel;
+          existing.lastActiveAt = nowMs;
+          existing.previousStatus = 'GREEN';
+        } else if (action === 'PUSH_REMEDIAL') {
+          existing.groupId = 'bridge';
+          existing.scaffoldLevel = Math.max(existing.scaffoldLevel, 1) as ScaffoldLevel;
+          existing.graceUntil = nowMs + state.radarThresholds.gracePeriodSec * 1000;
+          existing.helpRequested = false;
+          existing.lastActiveAt = nowMs;
+        } else if (action === 'PAIR_PEER') {
+          existing.pairedPeerId =
+            typeof payload.peerStudentId === 'string' ? payload.peerStudentId.slice(0, 64) : null;
+          existing.graceUntil = nowMs + state.radarThresholds.gracePeriodSec * 1000;
+          existing.helpRequested = false;
+        } else if (action === 'MOVE_GROUP' && typeof payload.targetGroupId === 'string') {
+          existing.groupId = payload.targetGroupId.slice(0, 32);
+        }
+
+        state.studentTelemetry[targetStudentId] = existing;
+      }
+
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+      this.broadcastRadarSnapshot(state, true);
+      return;
+    }
+
+    // ------------------------------------------------------------------------
+    // TWIN PROBLEM LOOP (Scaffold Fading -> TL0 Autonomy Verification)
+    // ------------------------------------------------------------------------
+    if (type === 'twin:assign') {
+      const studentId = String(payload.studentId || att.studentId || '').slice(0, 64);
+      if (!studentId) return;
+      const templateId =
+        typeof payload.sourceTemplateId === 'string'
+          ? (payload.sourceTemplateId as TwinTemplateId)
+          : pickTwinTemplateForBoard(String(payload.boardId || state.studentTelemetry[studentId]?.groupId || 'board-2'));
+      const seed = typeof payload.seed === 'number' ? payload.seed : nowMs;
+      const twin = generateTwinProblem(templateId, seed);
+
+      state.activeTwins[studentId] = twin;
+      state.twinFailCounts[studentId] = 0;
+      state.skillMastery[studentId] = 'ASSISTED_YELLOW';
+      if (state.studentTelemetry[studentId]) {
+        state.studentTelemetry[studentId].twinStatus = 'PENDING';
+        state.studentTelemetry[studentId].scaffoldLevel = 0;
+        state.studentTelemetry[studentId].lastActiveAt = nowMs;
+      }
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+
+      this.sendToStudentAndTeachers(studentId, {
+        type: 'twin:assigned',
+        payload: {
+          studentId,
+          problem: twin,
+          masteryState: 'ASSISTED_YELLOW',
+          updatedAt: nowIso,
+        },
+      });
+      this.broadcastRadarSnapshot(state, true);
+      return;
+    }
+
+    if (type === 'twin:submit') {
+      const studentId = String(payload.studentId || att.studentId || '').slice(0, 64);
+      const problemId = String(payload.problemId || '').slice(0, 128);
+      const answerLatex = String(payload.answerLatex || '');
+      const twin = state.activeTwins[studentId];
+      if (!twin || twin.id !== problemId) {
+        this.sendWsError(ws, 'TWIN_NOT_FOUND', 'Không tìm thấy bài toán Song sinh đang mở cho học sinh này.');
+        return;
+      }
+
+      const passed =
+        Boolean(payload.verifiedByComputeEngine) ||
+        verifyTwinAnswerDeterministic(twin, answerLatex);
+      const prevFails = state.twinFailCounts[studentId] || 0;
+      const transition = evaluateTwinTransition({
+        usedScaffoldLevel: clampScaffold(payload.usedScaffoldLevel, 2),
+        twinStatus: 'PENDING',
+        submittedCorrect: passed,
+        twinConsecutiveFails: prevFails,
+      });
+
+      state.skillMastery[studentId] = transition.masteryState;
+      if (passed) {
+        state.activeTwins[studentId] = null;
+        state.twinFailCounts[studentId] = 0;
+      } else {
+        state.twinFailCounts[studentId] = prevFails + 1;
+      }
+
+      const stuTel = state.studentTelemetry[studentId];
+      if (stuTel) {
+        stuTel.twinStatus = transition.nextTwinStatus;
+        stuTel.lastActiveAt = nowMs;
+        if (passed) {
+          stuTel.consecutiveErrors = 0;
+          stuTel.lastStepPassedAt = nowMs;
+          stuTel.helpRequested = false;
+        } else {
+          stuTel.consecutiveErrors += 1;
+          if (transition.unlockFallbackTL1) {
+            stuTel.scaffoldLevel = 1;
+          }
+          if (transition.alertTeacherRadar) {
+            stuTel.helpRequested = true;
+          }
+        }
+      }
+
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+
+      this.sendToStudentAndTeachers(studentId, {
+        type: 'twin:result',
+        payload: {
+          studentId,
+          problemId,
+          passed,
+          masteryState: transition.masteryState,
+          unlockFallbackTL1: transition.unlockFallbackTL1,
+          feedbackVi: transition.studentFeedbackVi,
+          updatedAt: nowIso,
+        },
+      });
+      this.broadcastRadarSnapshot(state, transition.alertTeacherRadar || passed);
+      return;
+    }
+
     if (type === 'classroom:patch') {
       state.patch = { ...state.patch, ...payload };
+      if (payload.radarThresholds && typeof payload.radarThresholds === 'object') {
+        state.radarThresholds = {
+          ...state.radarThresholds,
+          ...(payload.radarThresholds as Partial<ZpdThresholds>),
+        };
+      }
       state.version += 1;
       state.updatedAt = nowIso;
       await this.persistState();
@@ -400,7 +1048,7 @@ export class ZpdRoomDO {
         elevation: typeof payload.elevation === 'number' ? payload.elevation : state.geometry3d?.elevation,
         sliceRatio: typeof payload.sliceRatio === 'number' ? payload.sliceRatio : state.geometry3d?.sliceRatio,
         showLabels: typeof payload.showLabels === 'boolean' ? payload.showLabels : state.geometry3d?.showLabels,
-        updatedBy: att?.displayName || 'Giáo viên',
+        updatedBy: att.displayName || 'Giáo viên',
         updatedAt: nowIso,
       };
       state.version += 1;
@@ -416,7 +1064,7 @@ export class ZpdRoomDO {
       return;
     }
 
-    // ZPD 4-Grade Audio Routing (Teacher broadcasts to all 4 grades OR isolates 1 grade / bridge group)
+    // ZPD 4-Grade Audio Routing
     if (type === 'audio:route') {
       const target = sanitizeAudioTarget(payload.target);
       const customLabel =
@@ -433,7 +1081,7 @@ export class ZpdRoomDO {
         target,
         label: customLabel,
         allowedSpeakerPeerIds,
-        updatedBy: att?.displayName || 'Giáo viên',
+        updatedBy: att.displayName || 'Giáo viên',
         updatedAt: nowIso,
       };
       state.version += 1;
@@ -446,8 +1094,8 @@ export class ZpdRoomDO {
       return;
     }
 
-    // Cloudflare Realtime SFU Track Directory (Idempotent announce & remove)
-    if (type === 'sfu:track_announce' && att) {
+    // Cloudflare Realtime SFU Track Directory
+    if (type === 'sfu:track_announce') {
       const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim().slice(0, 128) : '';
       const trackNames = Array.isArray(payload.trackNames)
         ? payload.trackNames.filter((t): t is string => typeof t === 'string' && t.length <= 128).slice(0, 8)
@@ -475,7 +1123,7 @@ export class ZpdRoomDO {
       return;
     }
 
-    if (type === 'sfu:track_remove' && att) {
+    if (type === 'sfu:track_remove') {
       if (state.sfuTracks[att.peerId]) {
         delete state.sfuTracks[att.peerId];
         state.version += 1;
@@ -489,8 +1137,8 @@ export class ZpdRoomDO {
       return;
     }
 
-    // Student 1-tap Raise Hand for ZPD Voice Question
-    if (type === 'hand:toggle' && att) {
+    // Student 1-tap Raise Hand
+    if (type === 'hand:toggle') {
       const raised = Boolean(payload.raised);
       const existingIdx = state.raisedHands.findIndex((h) => h.peerId === att.peerId);
       if (raised && existingIdx === -1) {
@@ -517,13 +1165,14 @@ export class ZpdRoomDO {
       return;
     }
 
-    if (type === 'webrtc:signal' || type === 'calc:keystroke' || type === 'principal:whisper_send') {
+    // Safe pass-through for WebRTC signaling, Casio mirror, and spotlight (never principal:whisper)
+    if (type === 'webrtc:signal' || type === 'calc:keystroke' || type === 'workspace:spotlight') {
       this.broadcast({ type, payload }, ws);
     }
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
-    const att = (ws as unknown as { deserializeAttachment?: () => PeerAttachment | null }).deserializeAttachment?.();
+    const att = this.getAttachment(ws);
     try {
       ws.close();
     } catch {
@@ -538,6 +1187,11 @@ export class ZpdRoomDO {
       const nextHands = this.roomState.raisedHands.filter((h) => h.peerId !== att.peerId);
       if (nextHands.length !== this.roomState.raisedHands.length) {
         this.roomState.raisedHands = nextHands;
+        dirty = true;
+      }
+      if (att.studentId && this.roomState.studentTelemetry[att.studentId]) {
+        this.roomState.studentTelemetry[att.studentId].online = false;
+        this.roomState.studentTelemetry[att.studentId].disconnectedSec = 25;
         dirty = true;
       }
       if (dirty) {
@@ -560,9 +1214,12 @@ export class ZpdRoomDO {
             updatedAt: this.roomState.updatedAt,
           },
         });
+        this.broadcastRadarSnapshot(this.roomState, true);
       }
     }
-    this.broadcast({ type: 'presence:update', payload: { peers: this.getConnectedPeers() } });
+    if (att?.role !== 'parent') {
+      this.broadcastPresence();
+    }
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {

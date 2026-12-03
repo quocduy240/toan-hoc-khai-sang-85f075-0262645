@@ -945,7 +945,7 @@ export function ClassroomSmartCultureDock({
                     }
                     className="h-8 px-3 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
                   >
-                    {loupeMode.showAnswer ? 'Ẩn Đáp án / Gợi mở' : 'Hiện Đáp án & Giàn giáo'}
+                    {loupeMode.showAnswer ? 'Ẩn Đáp án / Gợi mở' : 'Hiện Đáp án & Trợ lực'}
                   </button>
                 )}
 
@@ -1022,7 +1022,7 @@ export function ClassroomSmartCultureDock({
 
                         <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
                           <p className="text-xs font-bold uppercase text-amber-900">
-                            Giàn giáo 3 nấc (Scaffolding Vygotsky)
+                            Trợ lực — Hạ trợ lực 3 nấc (ZPD)
                           </p>
                           {currentProblem.scaffoldsVi.map((step, i) => (
                             <p key={i} className="text-amber-950">

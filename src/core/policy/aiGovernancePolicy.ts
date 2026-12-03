@@ -55,7 +55,7 @@ export const AI_MODULE_DESCRIPTORS: readonly AiModuleDescriptor[] = [
   {
     key: 'tutor',
     labelVi: 'Gia sư Toán & Gợi mở ZPD 3 bước',
-    deterministicEngineVi: 'Bộ giải Đại số / Đạo hàm / Biểu thức + Giàn giáo ZPD thuần',
+    deterministicEngineVi: 'Bộ giải Đại số / Đạo hàm / Biểu thức + Trợ lực — Hạ trợ lực ZPD thuần',
     apiEndpoint: 'POST /api/tutor',
     descriptionVi:
       'Giải phương trình bậc 1–2, tính đạo hàm đa thức, kiểm chứng biểu thức & dẫn dắt ZPD 3 nấc < 5ms.',

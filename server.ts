@@ -1,3 +1,8 @@
+/**
+ * @deprecated Legacy Node/Express local preview server kept for AI Studio preview compatibility.
+ * Production & recommended local Cloudflare development runs on `src/worker.ts` + `src/worker/honoApp.ts`
+ * via `npx wrangler dev` with `.dev.vars` (see `docs/CLOUDFLARE_LOCAL_DEV.md`).
+ */
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -8,6 +13,24 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  DEFAULT_ZPD_THRESHOLDS,
+  evaluateStudentRadarStatus,
+  sortRadarSnapshotItems,
+  type ScaffoldLevel,
+  type SelfFeel,
+  type StudentRadarSnapshotItem,
+  type StudentTelemetry,
+  type TwinStatus,
+  type ZpdThresholds,
+} from './src/core/domain/zpdTransitionEngine.ts';
+import {
+  evaluateTwinTransition,
+  generateTwinProblem,
+  pickTwinTemplateForBoard,
+  verifyTwinAnswerDeterministic,
+  type TwinTemplateId,
+} from './src/core/domain/twinProblemGenerator.ts';
 import {
   buildCloudflareD1MigrationSql,
   buildCloudflareKvBulkPayload,
@@ -2517,6 +2540,8 @@ interface ZpdRoomRuntime {
   audioRoute: ZpdAudioRouteState;
   sfuTracks: Map<string, SfuPublishedTrackEntry>;
   raisedHands: Map<string, RaisedHandEntry>;
+  studentTelemetry?: Record<string, StudentTelemetry>;
+  twinFailCounts?: Record<string, number>;
   wsBackpressureDrops: number;
   lastActivityMs: number;
   emergencyTimer?: ReturnType<typeof setTimeout>;
@@ -2962,8 +2987,86 @@ function broadcastToRoom(room: ZpdRoomRuntime, event: ServerWsEvent) {
   }
 }
 
-function getRoomPeers(room: ZpdRoomRuntime): ClassroomPeer[] {
-  return Array.from(room.connections.values()).map((c) => c.peer);
+function getRoomPeers(room: ZpdRoomRuntime, viewerRole?: ClassroomRole): ClassroomPeer[] {
+  const all = Array.from(room.connections.values()).map((c) => c.peer);
+  if (viewerRole === 'student') {
+    return all.filter((p) => p.role !== 'parent');
+  }
+  return all;
+}
+
+function broadcastPresenceSafe(room: ZpdRoomRuntime) {
+  const fullEncoded = JSON.stringify({
+    type: 'presence:update',
+    payload: { peers: getRoomPeers(room, 'teacher') },
+  } satisfies ServerWsEvent);
+  const studentEncoded = JSON.stringify({
+    type: 'presence:update',
+    payload: { peers: getRoomPeers(room, 'student') },
+  } satisfies ServerWsEvent);
+  for (const conn of room.connections.values()) {
+    if (conn.ws.readyState === WebSocket.OPEN) {
+      try {
+        conn.ws.send(conn.peer.role === 'student' ? studentEncoded : fullEncoded);
+      } catch {
+        // Ignore send errors
+      }
+    }
+  }
+}
+
+function broadcastRadarToStaff(room: ZpdRoomRuntime) {
+  const nowMs = Date.now();
+  const thresholds: ZpdThresholds = {
+    ...DEFAULT_ZPD_THRESHOLDS,
+    ...(room.state.radarThresholds || {}),
+  };
+  const telMap = room.studentTelemetry || {};
+  const counts = { RED: 0, GREEN: 0, BLUE: 0, OFFLINE: 0 };
+  const items: StudentRadarSnapshotItem[] = [];
+  for (const tel of Object.values(telMap)) {
+    const evaluation = evaluateStudentRadarStatus(tel, nowMs, thresholds, tel.previousStatus);
+    tel.previousStatus = evaluation.status;
+    counts[evaluation.status] += 1;
+    items.push({
+      studentId: tel.studentId,
+      displayName: tel.displayName,
+      groupId: tel.groupId,
+      stepIndex: tel.stepIndex,
+      totalSteps: tel.totalSteps,
+      scaffoldLevel: tel.scaffoldLevel,
+      twinStatus: tel.twinStatus,
+      consecutiveErrors: tel.consecutiveErrors,
+      idleSec: Math.max(0, Math.floor((nowMs - tel.lastActiveAt) / 1000)),
+      graceUntil: tel.graceUntil,
+      pairedPeerId: tel.pairedPeerId,
+      selfFeel: tel.selfFeel,
+      helpRequested: tel.helpRequested,
+      evaluation,
+    });
+  }
+  const encoded = JSON.stringify({
+    type: 'zpd:radar_snapshot',
+    payload: {
+      roomId: room.state.roomId,
+      thresholds,
+      students: sortRadarSnapshotItems(items),
+      counts,
+      updatedAt: new Date(nowMs).toISOString(),
+    },
+  } satisfies ServerWsEvent);
+  for (const targetConn of room.connections.values()) {
+    if (
+      (targetConn.peer.role === 'teacher' || targetConn.peer.role === 'principal') &&
+      targetConn.ws.readyState === WebSocket.OPEN
+    ) {
+      try {
+        targetConn.ws.send(encoded);
+      } catch {
+        // Ignore
+      }
+    }
+  }
 }
 
 // ============================================================================
@@ -11407,13 +11510,13 @@ async function startServer() {
       msgTimestamps: [],
     });
 
-    // Send full authoritative initial state to connecting client
+    // Send full authoritative initial state to connecting client (filter parent peers for students)
     const initEvent: ServerWsEvent = {
       type: 'session:init',
       payload: {
         peerId,
         state: room.state,
-        peers: getRoomPeers(room),
+        peers: getRoomPeers(room, effectiveInitialRole),
         audioRoute: room.audioRoute,
         sfuTracks: Array.from(room.sfuTracks.values()),
         raisedHands: Array.from(room.raisedHands.values()),
@@ -11421,11 +11524,10 @@ async function startServer() {
     };
     ws.send(JSON.stringify(initEvent));
 
-    // Notify all peers of updated presence
-    broadcastToRoom(room, {
-      type: 'presence:update',
-      payload: { peers: getRoomPeers(room) },
-    });
+    // Silent parent observer never notifies students
+    if (effectiveInitialRole !== 'parent') {
+      broadcastPresenceSafe(room);
+    }
 
     ws.on('message', async (rawData) => {
       let msg: ClientWsEvent | null = null;
@@ -11753,6 +11855,31 @@ async function startServer() {
             safePatch.boardMetaOverrides = nextOverrides;
             room.state.boardMetaOverrides = nextOverrides;
           }
+          if (
+            patch.calculatorGateMode === 'FREE' ||
+            patch.calculatorGateMode === 'AFTER_ALGEBRA_STEP' ||
+            patch.calculatorGateMode === 'LOCKED'
+          ) {
+            safePatch.calculatorGateMode = patch.calculatorGateMode;
+            room.state.calculatorGateMode = patch.calculatorGateMode;
+          }
+          if (
+            patch.classroomPhase === 'warmup' ||
+            patch.classroomPhase === 'practice' ||
+            patch.classroomPhase === 'wrapup'
+          ) {
+            safePatch.classroomPhase = patch.classroomPhase;
+            room.state.classroomPhase = patch.classroomPhase;
+          }
+          if (patch.radarThresholds && typeof patch.radarThresholds === 'object') {
+            const mergedThresholds: ZpdThresholds = {
+              ...DEFAULT_ZPD_THRESHOLDS,
+              ...(room.state.radarThresholds || {}),
+              ...patch.radarThresholds,
+            };
+            safePatch.radarThresholds = mergedThresholds;
+            room.state.radarThresholds = mergedThresholds;
+          }
           if (patch.spatialGeometry && typeof patch.spatialGeometry === 'object') {
             try {
               const serialized = JSON.stringify(patch.spatialGeometry);
@@ -11988,10 +12115,12 @@ async function startServer() {
           const newHint: PeerQuestionHint = {
             id: `ph-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
             authorId,
-            authorName,
+            authorName: msg.payload?.anonymous ? 'Bạn học ẩn danh (Micro-MKO)' : authorName,
             authorRole: conn.peer.role === 'teacher' ? 'teacher' : 'student',
             grade,
             text: hintText,
+            anonymous: Boolean(msg.payload?.anonymous),
+            approved: conn.peer.role === 'teacher',
             createdAt: nowIso,
           };
           let changed = false;
@@ -12006,6 +12135,37 @@ async function startServer() {
             };
           });
           if (!changed) return;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'questions:updated',
+            payload: {
+              version: room.state.version,
+              mediaQuestions: room.state.mediaQuestions,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'question:peer_hint_approve': {
+          if (conn.peer.role !== 'teacher') return;
+          const qId = cleanText(msg.payload?.questionId, 64);
+          const hintId = cleanText(msg.payload?.hintId, 64);
+          const approved = Boolean(msg.payload?.approved);
+          if (!qId || !hintId) return;
+          room.state.mediaQuestions = room.state.mediaQuestions.map((q) => {
+            if (q.id !== qId) return q;
+            const prevHints = Array.isArray(q.peerHints) ? q.peerHints : [];
+            return {
+              ...q,
+              peerHints: approved
+                ? prevHints.map((h) =>
+                    h.id === hintId ? { ...h, approved: true, approvedBy: conn.peer.displayName } : h
+                  )
+                : prevHints.filter((h) => h.id !== hintId),
+            };
+          });
           room.state.version += 1;
           room.state.updatedAt = nowIso;
           broadcastToRoom(room, {
@@ -12059,8 +12219,8 @@ async function startServer() {
         }
 
         case 'principal:whisper': {
-          // STRICTLY private coaching channel: ONLY Principal & Teacher sockets ever receive this!
-          if (conn.peer.role !== 'principal' && conn.peer.role !== 'teacher') return;
+          // STRICTLY private coaching channel: ONLY Principal may send, ONLY Teacher sockets receive!
+          if (conn.peer.role !== 'principal') return;
           const text = cleanText(msg.payload?.text, 400);
           if (!text) return;
           const whisperMsg: PrincipalWhisperMessage = {
@@ -12076,10 +12236,7 @@ async function startServer() {
             payload: whisperMsg,
           } satisfies ServerWsEvent);
           for (const targetConn of room.connections.values()) {
-            if (
-              (targetConn.peer.role === 'teacher' || targetConn.peer.role === 'principal') &&
-              targetConn.ws.readyState === WebSocket.OPEN
-            ) {
+            if (targetConn.peer.role === 'teacher' && targetConn.ws.readyState === WebSocket.OPEN) {
               targetConn.ws.send(wireFrame);
             }
           }
@@ -12480,6 +12637,208 @@ async function startServer() {
               version: room.state.version,
               boardId,
               stroke,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'whiteboard:add_stroke_batch': {
+          if (conn.peer.role === 'parent' || conn.peer.role === 'principal') return;
+          const boardId = cleanText(msg.payload?.boardId, 24);
+          if (!ALLOWED_BOARD_IDS.has(boardId)) return;
+          if (conn.peer.role === 'student') {
+            const stu = room.state.students.find((s) => s.id === conn.peer.studentId);
+            const zpdLvl = stu?.zpdState || conn.peer.zpdLevel || 'in_zpd';
+            if (!room.state.zpdDistribution[zpdLvl]?.allowStudentDraw) return;
+          }
+          const rawStrokes = Array.isArray(msg.payload?.strokes) ? msg.payload.strokes.slice(0, 100) : [];
+          const board: BoardWhiteboardData = room.state.boardWhiteboards[boardId] || {
+            strokes: [],
+            notes: [],
+          };
+          const existingIds = new Set(board.strokes.map((s) => s.id));
+          const addedStrokes: WhiteboardStroke[] = [];
+          for (const rawS of rawStrokes) {
+            const stroke = sanitizeStroke(rawS, conn.peer.role, conn.peer.displayName);
+            if (stroke && !existingIds.has(stroke.id)) {
+              existingIds.add(stroke.id);
+              addedStrokes.push(stroke);
+            }
+          }
+          if (addedStrokes.length === 0) return;
+          board.strokes = [...board.strokes, ...addedStrokes].slice(-150);
+          if (Array.isArray(board.pages) && board.pages.length > 0) {
+            const pIdx = Math.max(0, Math.min(board.pages.length - 1, board.activePageIndex ?? 0));
+            board.pages = board.pages.map((pg, i) =>
+              i === pIdx ? { ...pg, strokes: [...pg.strokes, ...addedStrokes].slice(-150) } : pg
+            );
+          }
+          room.state.boardWhiteboards[boardId] = board;
+          room.state.version += 1;
+          room.state.updatedAt = nowIso;
+          broadcastToRoom(room, {
+            type: 'whiteboard:strokes_batched',
+            payload: {
+              version: room.state.version,
+              boardId,
+              strokes: addedStrokes,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'zpd:telemetry': {
+          const p = msg.payload;
+          const studentId = cleanText(p?.studentId, 64) || conn.peer.studentId || conn.peer.peerId;
+          if (!room.studentTelemetry) room.studentTelemetry = {};
+          const prev = room.studentTelemetry[studentId];
+          const nextScaffold = (
+            p.scaffoldLevel === 0 || p.scaffoldLevel === 1 || p.scaffoldLevel === 2 || p.scaffoldLevel === 3
+              ? p.scaffoldLevel
+              : prev?.scaffoldLevel ?? 0
+          ) as ScaffoldLevel;
+          room.studentTelemetry[studentId] = {
+            studentId,
+            displayName: cleanText(p.displayName, 80) || prev?.displayName || conn.peer.displayName,
+            groupId: cleanText(p.groupId, 32) || prev?.groupId || 'board-1',
+            online: typeof p.online === 'boolean' ? p.online : true,
+            disconnectedSec: typeof p.disconnectedSec === 'number' ? Math.max(0, p.disconnectedSec) : 0,
+            tabBlurredSec: typeof p.tabBlurredSec === 'number' ? Math.max(0, p.tabBlurredSec) : 0,
+            currentProblemId: cleanText(p.currentProblemId, 64) || prev?.currentProblemId || 'prob-1',
+            stepIndex: typeof p.stepIndex === 'number' ? p.stepIndex : prev?.stepIndex ?? 1,
+            totalSteps: typeof p.totalSteps === 'number' ? p.totalSteps : prev?.totalSteps ?? 4,
+            targetStepDurationSec:
+              typeof p.targetStepDurationSec === 'number' ? p.targetStepDurationSec : prev?.targetStepDurationSec ?? 180,
+            scaffoldLevel: nextScaffold,
+            hintsUsedInStep:
+              typeof p.hintsUsedInStep === 'number' ? p.hintsUsedInStep : prev?.hintsUsedInStep ?? 0,
+            previousHintAt: p.lastHintAt !== undefined ? prev?.lastHintAt ?? null : prev?.previousHintAt ?? null,
+            lastHintAt: typeof p.lastHintAt === 'number' ? p.lastHintAt : prev?.lastHintAt ?? null,
+            lastScratchpadEditAt:
+              typeof p.lastScratchpadEditAt === 'number'
+                ? p.lastScratchpadEditAt
+                : prev?.lastScratchpadEditAt ?? null,
+            lastActiveAt: typeof p.lastActiveAt === 'number' ? p.lastActiveAt : nowMs,
+            stepStartedAt: typeof p.stepStartedAt === 'number' ? p.stepStartedAt : prev?.stepStartedAt ?? nowMs,
+            consecutiveErrors:
+              typeof p.consecutiveErrors === 'number' ? p.consecutiveErrors : prev?.consecutiveErrors ?? 0,
+            selfFeel: (p.selfFeel !== undefined ? p.selfFeel : prev?.selfFeel ?? null) as SelfFeel,
+            helpRequested: typeof p.helpRequested === 'boolean' ? p.helpRequested : prev?.helpRequested ?? false,
+            twinStatus: (p.twinStatus !== undefined ? p.twinStatus : prev?.twinStatus ?? 'NONE') as TwinStatus,
+            completionRatioToTarget:
+              typeof p.completionRatioToTarget === 'number'
+                ? p.completionRatioToTarget
+                : prev?.completionRatioToTarget ?? null,
+            graceUntil: prev?.graceUntil ?? null,
+            pairedPeerId: prev?.pairedPeerId ?? null,
+            previousStatus: prev?.previousStatus ?? null,
+            lastStepPassedAt:
+              typeof p.lastStepPassedAt === 'number' ? p.lastStepPassedAt : prev?.lastStepPassedAt ?? null,
+          };
+          broadcastRadarToStaff(room);
+          break;
+        }
+
+        case 'zpd:teacher_action': {
+          if (conn.peer.role !== 'teacher' && conn.peer.role !== 'principal') return;
+          const p = msg.payload;
+          if (!room.studentTelemetry) room.studentTelemetry = {};
+          if (p.action === 'UPDATE_THRESHOLDS' && p.thresholds) {
+            room.state.radarThresholds = {
+              ...DEFAULT_ZPD_THRESHOLDS,
+              ...(room.state.radarThresholds || {}),
+              ...p.thresholds,
+            };
+          } else if (p.studentId) {
+            const stuId = cleanText(p.studentId, 64);
+            const cur = room.studentTelemetry[stuId];
+            if (cur) {
+              if (p.action === 'MARK_HELPED') {
+                cur.graceUntil = nowMs + (p.graceDurationSec ?? 60) * 1000;
+                cur.helpRequested = false;
+                cur.selfFeel = cur.selfFeel === 'OVERLOADED' ? 'JUST_RIGHT' : cur.selfFeel;
+                cur.lastActiveAt = nowMs;
+                cur.previousStatus = 'GREEN';
+              } else if (p.action === 'PUSH_REMEDIAL') {
+                cur.groupId = 'bridge';
+                cur.graceUntil = nowMs + 60_000;
+                cur.helpRequested = false;
+              } else if (p.action === 'PAIR_PEER') {
+                cur.pairedPeerId = cleanText(p.peerStudentId, 64) || null;
+                cur.graceUntil = nowMs + 60_000;
+                cur.helpRequested = false;
+              } else if (p.action === 'MOVE_GROUP' && p.targetGroupId) {
+                cur.groupId = cleanText(p.targetGroupId, 32);
+              }
+            }
+          }
+          broadcastRadarToStaff(room);
+          break;
+        }
+
+        case 'twin:assign': {
+          const studentId = cleanText(msg.payload?.studentId, 64) || conn.peer.studentId || '';
+          if (!studentId) return;
+          const templateId = (msg.payload?.sourceTemplateId ||
+            pickTwinTemplateForBoard(cleanText(msg.payload?.boardId, 32) || 'board-2')) as TwinTemplateId;
+          const twin = generateTwinProblem(templateId, msg.payload?.seed ?? nowMs);
+          room.state.activeTwinByStudent = {
+            ...(room.state.activeTwinByStudent || {}),
+            [studentId]: twin,
+          };
+          room.state.skillMasteryByStudent = {
+            ...(room.state.skillMasteryByStudent || {}),
+            [studentId]: 'ASSISTED_YELLOW',
+          };
+          if (!room.twinFailCounts) room.twinFailCounts = {};
+          room.twinFailCounts[studentId] = 0;
+          broadcastToRoom(room, {
+            type: 'twin:assigned',
+            payload: {
+              studentId,
+              problem: twin,
+              masteryState: 'ASSISTED_YELLOW',
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'twin:submit': {
+          const studentId = cleanText(msg.payload?.studentId, 64) || conn.peer.studentId || '';
+          const problemId = cleanText(msg.payload?.problemId, 128);
+          const twin = room.state.activeTwinByStudent?.[studentId];
+          if (!twin || twin.id !== problemId) return;
+          const passed =
+            Boolean(msg.payload?.verifiedByComputeEngine) ||
+            verifyTwinAnswerDeterministic(twin, String(msg.payload?.answerLatex || ''));
+          if (!room.twinFailCounts) room.twinFailCounts = {};
+          const prevFails = room.twinFailCounts[studentId] || 0;
+          const transition = evaluateTwinTransition({
+            usedScaffoldLevel: (msg.payload?.usedScaffoldLevel ?? 2) as ScaffoldLevel,
+            twinStatus: 'PENDING',
+            submittedCorrect: passed,
+            twinConsecutiveFails: prevFails,
+          });
+          room.twinFailCounts[studentId] = passed ? 0 : prevFails + 1;
+          room.state.skillMasteryByStudent = {
+            ...(room.state.skillMasteryByStudent || {}),
+            [studentId]: transition.masteryState,
+          };
+          if (passed && room.state.activeTwinByStudent) {
+            room.state.activeTwinByStudent[studentId] = null;
+          }
+          broadcastToRoom(room, {
+            type: 'twin:result',
+            payload: {
+              studentId,
+              problemId,
+              passed,
+              masteryState: transition.masteryState,
+              unlockFallbackTL1: transition.unlockFallbackTL1,
+              feedbackVi: transition.studentFeedbackVi,
               updatedAt: nowIso,
             },
           });

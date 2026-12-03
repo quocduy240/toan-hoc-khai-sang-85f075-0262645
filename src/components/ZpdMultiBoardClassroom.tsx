@@ -47,6 +47,7 @@ import {
   Ungroup,
   Check,
   Box,
+  Volume2,
 } from 'lucide-react';
 import { Mafs, Coordinates, Plot, Point, Line, useMovablePoint } from 'mafs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
@@ -141,6 +142,29 @@ import { PrincipalLiveObservationBar } from './PrincipalLiveObservationBar';
 import { DraggableFloatingSurface } from './DraggableFloatingSurface';
 import { WhipLiveStudioModal } from './WhipLiveStudioModal';
 import { SpatialGeometry3DStudio } from './SpatialGeometry3DStudio';
+import { ZpdLiveRadarDrawer } from './ZpdLiveRadarDrawer';
+import { ZpdPhaseCockpitBar } from './ZpdPhaseCockpitBar';
+import { ZpdStudentAutonomyBar } from './ZpdStudentAutonomyBar';
+import {
+  DEFAULT_ZPD_THRESHOLDS,
+  computeScaffoldUnlockCountdownSec,
+  evaluateStudentRadarStatus,
+  getAntiStigmaStationInfo,
+  type SelfFeel,
+  type StudentRadarSnapshotItem,
+  type ZpdThresholds,
+} from '../core/domain/zpdTransitionEngine';
+import {
+  generateTwinProblem,
+  pickTwinTemplateForBoard,
+  type TwinProblemInstance,
+} from '../core/domain/twinProblemGenerator';
+import type {
+  CalculatorGateMode,
+  ClassroomPhase,
+  ZpdTeacherActionPayload,
+} from '../core/contracts/wsProtocol';
+import { zpdClassroomStore } from '../stores/zpdClassroomSlices';
 import {
   DEFAULT_SPATIAL_GEOMETRY_STATE,
   type SpatialGeometrySyncState,
@@ -224,7 +248,7 @@ function verifyAlgebraicAnswer(
       : {
           valid: false,
           simplified: simpLatex,
-          messageVi: `Chưa khớp về đại số (biểu thức rút gọn: ${simpLatex}). Hãy mở thêm 1 nấc Giàn giáo ZPD hoặc hỏi Gia sư AI!`,
+          messageVi: `Chưa khớp về đại số (biểu thức rút gọn: ${simpLatex}). Hãy mở thêm 1 nấc Trợ lực ZPD hoặc thử nháp lại nhé!`,
           messageEn: `Not algebraically equivalent yet (simplified: ${simpLatex}). Try unlocking the next ZPD scaffold!`,
         };
   } catch {
@@ -364,18 +388,18 @@ function InteractiveBoardMafs({
 
 const ZPD_STATE_META: Record<StudentZpdState, { vi: string; en: string; cls: string }> = {
   independent: {
-    vi: 'Độc lập (Vùng hiện tại)',
-    en: 'Independent (Current)',
+    vi: 'Trạm Thử thách (Tự chủ)',
+    en: 'Challenge Station (Independent)',
     cls: 'text-emerald-800 bg-emerald-50 border-emerald-200',
   },
   in_zpd: {
-    vi: 'Đang trong ZPD',
-    en: 'In ZPD',
+    vi: 'Trạm Chinh phục (Vùng ZPD)',
+    en: 'Conquest Station (In ZPD)',
     cls: 'text-amber-900 bg-amber-50 border-amber-200',
   },
   stuck: {
-    vi: 'Đang bế tắc · Cần hỗ trợ',
-    en: 'Stuck · Needs Bridge',
+    vi: 'Trạm Khởi động (Đường băng)',
+    en: 'Warm-up Runway (Support)',
     cls: 'text-[#C8102E] bg-red-50 border-red-200',
   },
 };
@@ -523,6 +547,27 @@ export function ZpdMultiBoardClassroom({
 
   // Private whispers from Principal -> Teacher ONLY
   const [incomingWhispers, setIncomingWhispers] = useState<PrincipalWhisperMessage[]>([]);
+
+  // ZPD v2.0 Live Radar Drawer, Push-to-Talk & Student Autonomy / Anti-Hint-Gaming state
+  const [showRadarDrawer, setShowRadarDrawer] = useState<boolean>(false);
+  const [serverRadarStudents, setServerRadarStudents] = useState<StudentRadarSnapshotItem[]>([]);
+  const [pushToTalkActive, setPushToTalkActive] = useState<boolean>(false);
+  const [studentFeel, setStudentFeel] = useState<SelfFeel>(null);
+  const [studentProblemStartedAt, setStudentProblemStartedAt] = useState<number>(() => Date.now());
+  const [studentNowMs, setStudentNowMs] = useState<number>(() => Date.now());
+  const [studentScratchpadEdited, setStudentScratchpadEdited] = useState<boolean>(false);
+  const [studentConsecutiveErrors, setStudentConsecutiveErrors] = useState<number>(0);
+  const [studentAlgebraVerified, setStudentAlgebraVerified] = useState<boolean>(false);
+  const [activeTwinProblem, setActiveTwinProblem] = useState<TwinProblemInstance | null>(null);
+  const [twinFeedbackVi, setTwinFeedbackVi] = useState<string | null>(null);
+  const [twinFallbackUnlocked, setTwinFallbackUnlocked] = useState<boolean>(false);
+
+  // 1-second ticker for Anti-Hint-Gaming 20s initial think-time countdown (only active in student view)
+  useEffect(() => {
+    if (roleView !== 'student') return;
+    const timer = window.setInterval(() => setStudentNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [roleView]);
 
   // Principal Live Drop-In Observation Mode
   const [principalObservingClass, setPrincipalObservingClass] =
@@ -821,12 +866,39 @@ export function ZpdMultiBoardClassroom({
         },
         onAudioRoute: (route) => {
           setAudioRoute(route);
+          zpdClassroomStore.clusterAudio.set((prev) => ({ ...prev, audioRoute: route }));
         },
         onSfuTracks: (tracks) => {
           setSfuTracks(tracks);
+          zpdClassroomStore.liveMedia.set((prev) => ({ ...prev, sfuTracks: tracks }));
         },
         onRaisedHands: (hands) => {
           setRaisedHands(hands);
+          zpdClassroomStore.liveMedia.set((prev) => ({ ...prev, raisedHands: hands }));
+        },
+        onRadarSnapshot: (payload) => {
+          setServerRadarStudents(payload.students);
+          zpdClassroomStore.radar.set({
+            students: payload.students,
+            thresholds: payload.thresholds,
+            counts: payload.counts,
+            updatedAt: payload.updatedAt,
+          });
+        },
+        onTwinAssigned: (payload) => {
+          if (payload.studentId === activeStudent.id || roleViewRef.current === 'student') {
+            setActiveTwinProblem(payload.problem);
+            setTwinFallbackUnlocked(false);
+            setTwinFeedbackVi(null);
+          }
+        },
+        onTwinResult: (payload) => {
+          if (payload.studentId === activeStudent.id || roleViewRef.current === 'student') {
+            setTwinFeedbackVi(payload.feedbackVi);
+            if (payload.unlockFallbackTL1) {
+              setTwinFallbackUnlocked(true);
+            }
+          }
         },
         onGeometry3dSync: (geoEvt) => {
           if (roleViewRef.current !== 'teacher' && !followTeacher3dRef.current) {
@@ -912,6 +984,11 @@ export function ZpdMultiBoardClassroom({
           | 'boardMetaOverrides'
           | 'students'
           | 'spatialGeometry'
+          | 'calculatorGateMode'
+          | 'classroomPhase'
+          | 'radarThresholds'
+          | 'activeTwinByStudent'
+          | 'skillMasteryByStudent'
         >
       >
     ) => {
@@ -920,6 +997,18 @@ export function ZpdMultiBoardClassroom({
         ...patch,
         updatedAt: new Date().toISOString(),
       }));
+      if (patch.calculatorGateMode) {
+        zpdClassroomStore.tools.set((prev) => ({
+          ...prev,
+          calculatorGateMode: patch.calculatorGateMode!,
+        }));
+      }
+      if (patch.classroomPhase) {
+        zpdClassroomStore.clusterAudio.set((prev) => ({
+          ...prev,
+          classroomPhase: patch.classroomPhase!,
+        }));
+      }
       clientRef.current?.send({
         type: 'classroom:patch',
         payload: patch,
@@ -1228,6 +1317,46 @@ export function ZpdMultiBoardClassroom({
     []
   );
 
+  // 40ms Batched Stroke Handler (ZPD v2.0 — reduces WS packets & isolates board slice)
+  const handleAddWhiteboardStrokeBatch = useCallback(
+    (boardId: string, strokes: WhiteboardStroke[]) => {
+      if (!strokes.length) return;
+      setSharedState((prev) => {
+        const cur = prev.boardWhiteboards[boardId] || EMPTY_WHITEBOARD;
+        const existingIds = new Set(cur.strokes.map((s) => s.id));
+        const fresh = strokes.filter((s) => !existingIds.has(s.id));
+        if (fresh.length === 0) return prev;
+        const mergedStrokes = [...cur.strokes, ...fresh].slice(-150);
+        const nextPages =
+          Array.isArray(cur.pages) && cur.pages.length > 0
+            ? cur.pages.map((pg, idx) =>
+                idx === Math.max(0, Math.min(cur.pages!.length - 1, cur.activePageIndex ?? 0))
+                  ? { ...pg, strokes: [...pg.strokes, ...fresh].slice(-150) }
+                  : pg
+              )
+            : cur.pages;
+        const nextBoard: BoardWhiteboardData = {
+          ...cur,
+          strokes: mergedStrokes,
+          pages: nextPages,
+        };
+        zpdClassroomStore.syncWhiteboardBoard(boardId, nextBoard);
+        return {
+          ...prev,
+          boardWhiteboards: {
+            ...prev.boardWhiteboards,
+            [boardId]: nextBoard,
+          },
+        };
+      });
+      clientRef.current?.send({
+        type: 'whiteboard:add_stroke_batch',
+        payload: { boardId, strokes },
+      });
+    },
+    []
+  );
+
   const handleAddWhiteboardNote = useCallback((boardId: string, note: WhiteboardNote) => {
     setSharedState((prev) => {
       const cur = prev.boardWhiteboards[boardId] || EMPTY_WHITEBOARD;
@@ -1436,6 +1565,7 @@ export function ZpdMultiBoardClassroom({
       authorName: string;
       grade: string;
       text: string;
+      anonymous?: boolean;
     }) => {
       clientRef.current?.send({
         type: 'question:peer_hint',
@@ -1443,6 +1573,28 @@ export function ZpdMultiBoardClassroom({
       });
     },
     []
+  );
+
+  const handleApprovePeerHint = useCallback(
+    (questionId: string, hintId: string, approved: boolean) => {
+      setSharedState((prev) => ({
+        ...prev,
+        mediaQuestions: prev.mediaQuestions.map((q) => {
+          if (q.id !== questionId) return q;
+          return {
+            ...q,
+            peerHints: (q.peerHints || []).map((h) =>
+              h.id === hintId ? { ...h, approved, approvedBy: currentDisplayName } : h
+            ),
+          };
+        }),
+      }));
+      clientRef.current?.send({
+        type: 'question:peer_hint_approve',
+        payload: { questionId, hintId, approved },
+      });
+    },
+    [currentDisplayName]
   );
 
   // Teacher Workspace Layout Presets, Save & Spotlight Sync Handlers
@@ -1930,34 +2082,406 @@ export function ZpdMultiBoardClassroom({
     const prob = studentResolvedBoard.tiers[studentResolvedTier];
     const res = verifyAlgebraicAnswer(studentInput, prob.expectedCanonical);
     setVerificationResult(res);
+    setStudentScratchpadEdited(true);
+
+    const nextConsecErrors = res.valid ? 0 : studentConsecutiveErrors + 1;
+    setStudentConsecutiveErrors(nextConsecErrors);
+
+    if (res.valid) {
+      setStudentAlgebraVerified(true);
+      zpdClassroomStore.tools.set((prev) => ({ ...prev, algebraStepVerified: true }));
+    }
+
+    const nowMs = Date.now();
+    clientRef.current?.send({
+      type: 'zpd:telemetry',
+      payload: {
+        studentId: activeStudent.id,
+        displayName: activeStudent.name,
+        groupId: activeStudent.inBridgeGroup ? 'bridge' : activeStudent.boardId,
+        consecutiveErrors: nextConsecErrors,
+        scaffoldLevel: studentEffectiveScaffold,
+        lastActiveAt: nowMs,
+        lastScratchpadEditAt: studentScratchpadEdited ? nowMs : null,
+        lastStepPassedAt: res.valid ? nowMs : null,
+      },
+    });
+
+    // If student solved WITH scaffold (TL >= 1), trigger TL0 Twin Problem verification!
+    const needsTwinCheck = res.valid && studentEffectiveScaffold >= 1;
+    if (needsTwinCheck) {
+      const templateId = pickTwinTemplateForBoard(studentResolvedBoard.id, activeStudent.grade);
+      const twinProb = generateTwinProblem(templateId, nowMs);
+      setActiveTwinProblem(twinProb);
+      setTwinFallbackUnlocked(false);
+      setTwinFeedbackVi(null);
+      clientRef.current?.send({
+        type: 'twin:assign',
+        payload: {
+          studentId: activeStudent.id,
+          sourceTemplateId: templateId,
+          boardId: studentResolvedBoard.id,
+          seed: nowMs,
+        },
+      });
+    }
+
+    const nextMasteryMap = {
+      ...(sharedState.skillMasteryByStudent || {}),
+      [activeStudent.id]: res.valid
+        ? needsTwinCheck
+          ? ('ASSISTED_YELLOW' as const)
+          : ('MASTERED_BLUE' as const)
+        : (sharedState.skillMasteryByStudent?.[activeStudent.id] || ('LOCKED' as const)),
+    };
+
     const nextStudents = students.map((s) =>
       s.id === activeStudent.id
         ? {
             ...s,
             lastAttempt: studentInput.trim() || s.lastAttempt,
-            zpdState: (res.valid ? 'independent' : 'in_zpd') as StudentZpdState,
+            zpdState: (res.valid
+              ? needsTwinCheck
+                ? 'in_zpd'
+                : 'independent'
+              : nextConsecErrors >= 3
+                ? 'stuck'
+                : 'in_zpd') as StudentZpdState,
             stuckReasonVi: res.valid
-              ? 'Đã tự kiểm chứng chính xác bằng ComputeEngine!'
+              ? needsTwinCheck
+                ? 'Đã hiểu với trợ lực — đang xác thực tự chủ bằng bài tương tự (TL0).'
+                : 'Đã tự kiểm chứng chính xác ở mức Tự chủ TL0!'
               : res.messageVi,
           }
         : s
     );
-    dispatchClassroomPatch({ students: nextStudents });
+    dispatchClassroomPatch({
+      students: nextStudents,
+      skillMasteryByStudent: nextMasteryMap,
+    });
+  }
+
+  function handleStudentSubmitTwin(answerLatex: string) {
+    if (!activeTwinProblem) return;
+    const check = verifyAlgebraicAnswer(answerLatex, activeTwinProblem.expectedCanonical);
+    if (check.valid) {
+      setTwinFeedbackVi(
+        'Xuất sắc! Em đã tự giải bài tương tự không cần trợ lực — Mở khóa Tự chủ Xanh (TL0)!'
+      );
+      setTwinFallbackUnlocked(false);
+      const nextStudents = students.map((s) =>
+        s.id === activeStudent.id
+          ? {
+              ...s,
+              scaffoldLevel: 0 as const,
+              zpdState: 'independent' as StudentZpdState,
+              stuckReasonVi: 'Đã vượt qua bài tương tự TL0 — Đạt mức Tự chủ Xanh!',
+            }
+          : s
+      );
+      dispatchClassroomPatch({
+        students: nextStudents,
+        skillMasteryByStudent: {
+          ...(sharedState.skillMasteryByStudent || {}),
+          [activeStudent.id]: 'MASTERED_BLUE',
+        },
+      });
+    } else {
+      setTwinFeedbackVi(
+        'Chưa khớp kết quả ở bài tương tự — hệ thống đã mở Trợ lực 1 để em xem lại bước then chốt nhé.'
+      );
+      setTwinFallbackUnlocked(true);
+    }
+    clientRef.current?.send({
+      type: 'twin:submit',
+      payload: {
+        studentId: activeStudent.id,
+        problemId: activeTwinProblem.id,
+        answerLatex,
+        verifiedByComputeEngine: check.valid,
+        usedScaffoldLevel: 0,
+      },
+    });
+  }
+
+  function handleStudentSelectFeel(feel: NonNullable<SelfFeel>) {
+    setStudentFeel(feel);
+    clientRef.current?.send({
+      type: 'zpd:telemetry',
+      payload: {
+        studentId: activeStudent.id,
+        displayName: activeStudent.name,
+        groupId: activeStudent.inBridgeGroup ? 'bridge' : activeStudent.boardId,
+        selfFeel: feel,
+        helpRequested: feel === 'OVERLOADED',
+        scaffoldLevel: studentEffectiveScaffold,
+        lastActiveAt: Date.now(),
+      },
+    });
+    if (feel === 'OVERLOADED') {
+      const nextStudents = students.map((s) =>
+        s.id === activeStudent.id
+          ? {
+              ...s,
+              zpdState: 'stuck' as StudentZpdState,
+              stuckReasonVi: 'Học sinh tự báo "Hơi rối" — ưu tiên Thầy gợi mở ngay.',
+            }
+          : s
+      );
+      dispatchClassroomPatch({ students: nextStudents });
+    }
   }
 
   function handleStudentSignalStuck() {
+    setStudentFeel('OVERLOADED');
+    clientRef.current?.send({
+      type: 'zpd:telemetry',
+      payload: {
+        studentId: activeStudent.id,
+        displayName: activeStudent.name,
+        groupId: activeStudent.inBridgeGroup ? 'bridge' : activeStudent.boardId,
+        selfFeel: 'OVERLOADED',
+        helpRequested: true,
+        scaffoldLevel: studentEffectiveScaffold,
+        lastActiveAt: Date.now(),
+      },
+    });
     const nextStudents = students.map((s) =>
       s.id === activeStudent.id
         ? {
             ...s,
             zpdState: 'stuck' as StudentZpdState,
             stuckReasonVi:
-              'Học sinh vừa bấm nút Báo bế tắc — tự động kích hoạt quy tắc phân phối nhóm Đang bế tắc.',
+              'Học sinh vừa bấm Cần Thầy gợi mở — chuyển sang Trạm Khởi động (Đường băng).',
           }
         : s
     );
     dispatchClassroomPatch({ students: nextStudents });
   }
+
+  // ZPD v2.0 Teacher Radar Thresholds, Local Fallback Evaluation & 1-Click Teacher Actions
+  const effectiveRadarThresholds: ZpdThresholds =
+    sharedState.radarThresholds || DEFAULT_ZPD_THRESHOLDS;
+
+  const effectiveRadarStudents: StudentRadarSnapshotItem[] = useMemo(() => {
+    if (serverRadarStudents.length > 0) return serverRadarStudents;
+    const now = Date.now();
+    return students.map((stu) => {
+      const idleSec = stu.zpdState === 'stuck' ? 145 : 18;
+      const twinStatus =
+        sharedState.skillMasteryByStudent?.[stu.id] === 'MASTERED_BLUE'
+          ? ('PASSED' as const)
+          : sharedState.skillMasteryByStudent?.[stu.id] === 'ASSISTED_YELLOW'
+            ? ('PENDING' as const)
+            : ('NONE' as const);
+      const selfFeel: SelfFeel =
+        stu.zpdState === 'stuck'
+          ? 'OVERLOADED'
+          : stu.zpdState === 'independent'
+            ? 'EASY'
+            : 'JUST_RIGHT';
+      const evalRes = evaluateStudentRadarStatus(
+        {
+          studentId: stu.id,
+          displayName: stu.name,
+          groupId: stu.inBridgeGroup ? 'bridge' : stu.boardId,
+          online: true,
+          disconnectedSec: 0,
+          tabBlurredSec: 0,
+          currentProblemId: stu.boardId,
+          stepIndex: stu.zpdState === 'independent' ? 3 : stu.zpdState === 'in_zpd' ? 2 : 1,
+          totalSteps: 3,
+          targetStepDurationSec: 180,
+          scaffoldLevel: stu.scaffoldLevel,
+          hintsUsedInStep: stu.scaffoldLevel,
+          lastHintAt: stu.scaffoldLevel > 0 ? now - 45_000 : null,
+          previousHintAt: null,
+          lastScratchpadEditAt: now - 30_000,
+          lastActiveAt: now - idleSec * 1000,
+          stepStartedAt: now - 180_000,
+          consecutiveErrors: stu.zpdState === 'stuck' ? 3 : 0,
+          selfFeel,
+          helpRequested: stu.zpdState === 'stuck',
+          twinStatus,
+          completionRatioToTarget: stu.zpdState === 'independent' ? 0.65 : null,
+          graceUntil: null,
+          pairedPeerId: null,
+          previousStatus: null,
+          lastStepPassedAt: stu.zpdState === 'independent' ? now - 20_000 : null,
+        },
+        now,
+        effectiveRadarThresholds
+      );
+      return {
+        studentId: stu.id,
+        displayName: stu.name,
+        groupId: stu.inBridgeGroup ? 'bridge' : stu.boardId,
+        stepIndex: stu.zpdState === 'independent' ? 3 : stu.zpdState === 'in_zpd' ? 2 : 1,
+        totalSteps: 3,
+        scaffoldLevel: stu.scaffoldLevel,
+        twinStatus,
+        consecutiveErrors: stu.zpdState === 'stuck' ? 3 : 0,
+        idleSec,
+        graceUntil: null,
+        pairedPeerId: null,
+        selfFeel,
+        helpRequested: stu.zpdState === 'stuck',
+        evaluation: evalRes,
+      };
+    });
+  }, [serverRadarStudents, students, sharedState.skillMasteryByStudent, effectiveRadarThresholds]);
+
+  const radarRedCount = useMemo(
+    () => effectiveRadarStudents.filter((s) => s.evaluation.status === 'RED').length,
+    [effectiveRadarStudents]
+  );
+
+  const handleRadarTeacherAction = useCallback(
+    (action: ZpdTeacherActionPayload) => {
+      clientRef.current?.send({
+        type: 'zpd:teacher_action',
+        payload: action,
+      });
+
+      if (action.action === 'UPDATE_THRESHOLDS' && action.thresholds) {
+        dispatchClassroomPatch({
+          radarThresholds: { ...effectiveRadarThresholds, ...action.thresholds },
+        });
+        setSyncNotice({ type: 'ok', text: 'Đã cập nhật ngưỡng Radar ZPD realtime.' });
+        return;
+      }
+
+      if (!action.studentId) return;
+      const stu = students.find((s) => s.id === action.studentId);
+      const stuName = stu?.name || action.studentId;
+
+      if (action.action === 'PUSH_REMEDIAL') {
+        handlePushScaffoldToStudent(action.studentId);
+        setSyncNotice({
+          type: 'ok',
+          text: `Đã mở thêm 1 nấc Trợ lực đường băng cho ${stuName} (ân hạn Radar 60 giây).`,
+        });
+      } else if (action.action === 'MOVE_GROUP' && action.targetGroupId) {
+        const isBridge = action.targetGroupId === 'bridge';
+        const nextStudents = students.map((s) =>
+          s.id === action.studentId
+            ? {
+                ...s,
+                inBridgeGroup: isBridge,
+                boardId: isBridge ? s.boardId : action.targetGroupId!,
+              }
+            : s
+        );
+        dispatchClassroomPatch({
+          students: nextStudents,
+          ...(isBridge ? { bridgeActive: true } : {}),
+        });
+        setSyncNotice({
+          type: 'ok',
+          text: `Đã chuyển ${stuName} sang ${isBridge ? 'Trạm Khởi động (Cầu nối)' : action.targetGroupId.toUpperCase()}.`,
+        });
+      } else if (action.action === 'PAIR_PEER') {
+        const templateId = pickTwinTemplateForBoard(stu?.boardId || 'board-2', stu?.grade || 'Lớp 8');
+        clientRef.current?.send({
+          type: 'twin:assign',
+          payload: {
+            studentId: action.studentId,
+            sourceTemplateId: templateId,
+            boardId: stu?.boardId || 'board-2',
+            seed: Date.now(),
+          },
+        });
+        setSyncNotice({
+          type: 'ok',
+          text: `Đã ghép Bạn đồng hành (Micro-MKO) & gửi bài tự kiểm chứng cho ${stuName}.`,
+        });
+      } else if (action.action === 'MARK_HELPED') {
+        const nextStudents = students.map((s) =>
+          s.id === action.studentId
+            ? {
+                ...s,
+                zpdState: 'in_zpd' as StudentZpdState,
+                stuckReasonVi: 'Thầy đã trực tiếp hỗ trợ gỡ nút thắt.',
+              }
+            : s
+        );
+        dispatchClassroomPatch({ students: nextStudents });
+        setSyncNotice({ type: 'ok', text: `Đã đánh dấu gỡ xong cho ${stuName} (ân hạn 60s).` });
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [students, effectiveRadarThresholds, dispatchClassroomPatch]
+  );
+
+  // Teacher 1-Hand Global Keyboard Shortcuts (Alt+0/1..4/B, Alt+S Spotlight, Hold Space Push-to-Talk)
+  useEffect(() => {
+    if (roleView !== 'teacher') return;
+
+    function isEditableTarget(target: EventTarget | null): boolean {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    }
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (isEditableTarget(e.target)) return;
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        const routeMap: Record<string, { target: ZpdAudioRouteTarget; label: string }> = {
+          '0': { target: 'all', label: 'Phát cả 4 khối (Tất cả)' },
+          '1': { target: 'cluster-1', label: 'Kênh âm thanh Cụm 1 (Lớp 5)' },
+          '2': { target: 'cluster-2', label: 'Kênh âm thanh Cụm 2 (Lớp 8)' },
+          '3': { target: 'cluster-3', label: 'Kênh âm thanh Cụm 3 (Lớp 9)' },
+          '4': { target: 'cluster-4', label: 'Kênh âm thanh Cụm 4 (Lớp 11)' },
+          b: { target: 'bridge', label: 'Kênh âm thanh Trạm Khởi động (Cầu nối)' },
+        };
+        if (routeMap[k]) {
+          e.preventDefault();
+          const chosen = routeMap[k];
+          clientRef.current?.send({
+            type: 'audio:route',
+            payload: { target: chosen.target },
+          });
+          setAudioRoute((prev) => ({
+            ...prev,
+            target: chosen.target,
+            label: chosen.label,
+            updatedAt: new Date().toISOString(),
+          }));
+          setSyncNotice({ type: 'ok', text: `Phím tắt 1 tay: ${chosen.label}` });
+          return;
+        }
+        if (k === 's') {
+          e.preventDefault();
+          const targetBoard = focusedBoardId || 'board-1';
+          handleToggleSpotlight(targetBoard, 'whiteboard', `Bảng tâm điểm ${targetBoard.toUpperCase()}`);
+          return;
+        }
+      }
+
+      if (e.code === 'Space' && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setPushToTalkActive(true);
+        zpdClassroomStore.clusterAudio.set((prev) => ({ ...prev, pushToTalkActive: true }));
+      }
+    }
+
+    function onKeyUp(e: KeyboardEvent) {
+      if (e.code === 'Space') {
+        setPushToTalkActive(false);
+        zpdClassroomStore.clusterAudio.set((prev) => ({ ...prev, pushToTalkActive: false }));
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [roleView, focusedBoardId, handleToggleSpotlight]);
 
   async function handleSendAiQuestion(e?: React.FormEvent, presetPrompt?: string) {
     if (e) e.preventDefault();
@@ -3112,7 +3636,56 @@ export function ZpdMultiBoardClassroom({
           {/* ================================================================= */}
           {roleView === 'teacher' && (
             <>
-              {/* Multimodal Question Triage Queue (with 1-Click Popup Board Trigger + Peer Discussion) */}
+              {/* ZPD v2.0 3-Phase Teacher Cockpit Bar (Warmup 3p / Practice / Wrapup + Live Radar + Casio Gate + Audio-Visual Lock) */}
+              <ZpdPhaseCockpitBar
+                phase={sharedState.classroomPhase || 'practice'}
+                onChangePhase={(nextPhase: ClassroomPhase) =>
+                  dispatchClassroomPatch({ classroomPhase: nextPhase })
+                }
+                showRadarDrawer={showRadarDrawer}
+                onToggleRadarDrawer={() => setShowRadarDrawer((v) => !v)}
+                redAlertCount={radarRedCount}
+                activeAudioLabel={audioRoute.label}
+                pushToTalkActive={pushToTalkActive}
+                calculatorGateMode={sharedState.calculatorGateMode || 'FREE'}
+                onChangeCalculatorGateMode={(nextMode: CalculatorGateMode) => {
+                  dispatchClassroomPatch({ calculatorGateMode: nextMode });
+                  setSyncNotice({
+                    type: 'ok',
+                    text:
+                      nextMode === 'FREE'
+                        ? 'Cổng Casio: Đã mở tự do cho học sinh.'
+                        : nextMode === 'AFTER_ALGEBRA_STEP'
+                          ? 'Cổng Casio: Khóa trước khi học sinh hoàn thành bước biến đổi đại số.'
+                          : 'Cổng Casio: Đã khóa máy tính cầm tay trong bài này.',
+                  });
+                }}
+                onApplyWarmupAutoGrouping={(groups, summaryVi) => {
+                  handleApplyClusterGroups(groups, summaryVi);
+                  dispatchClassroomPatch({ classroomPhase: 'practice' });
+                }}
+                onOpenWrapupDigest={() => setShowTier3Engagement(true)}
+              />
+
+              {/* ZPD v2.0 Live Multi-Grade Radar Drawer (3-Zone Sorted RED -> GREEN -> BLUE) */}
+              {showRadarDrawer && (
+                <ZpdLiveRadarDrawer
+                  students={effectiveRadarStudents}
+                  thresholds={effectiveRadarThresholds}
+                  activeAudioTarget={audioRoute.target}
+                  onTeacherAction={handleRadarTeacherAction}
+                  onFocusStudentBoard={(_studentId, groupId) => {
+                    if (groupId === 'bridge') {
+                      dispatchClassroomPatch({ bridgeActive: true, focusedBoardId: null });
+                    } else {
+                      dispatchClassroomPatch({ focusedBoardId: groupId });
+                    }
+                  }}
+                  onClose={() => setShowRadarDrawer(false)}
+                />
+              )}
+
+              {/* Multimodal Question Triage Queue (with 1-Click Popup Board Trigger + Peer Discussion Approval) */}
               {teacherLayout.showQuestionQueue && (
                 <MultimodalQuestionHub
                   roleView="teacher"
@@ -3124,6 +3697,7 @@ export function ZpdMultiBoardClassroom({
                   onOpenPopupForQuestion={handleOpenQuestionPopup}
                   onUpvoteQuestion={handleUpvoteQuestion}
                   onAddPeerHint={handleAddPeerHint}
+                  onApprovePeerHint={handleApprovePeerHint}
                 />
               )}
 
@@ -3219,7 +3793,7 @@ export function ZpdMultiBoardClassroom({
                         className="h-8 px-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
                         <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Phát Giàn giáo chung ({bridgeScaffoldStep}/3)</span>
+                        <span>Phát Trợ lực chung ({bridgeScaffoldStep}/3)</span>
                       </button>
                       <button
                         type="button"
@@ -3279,6 +3853,7 @@ export function ZpdMultiBoardClassroom({
                         }
                         onOpenCalculator={handleOpenCalculatorFromBoard}
                         onAddStroke={handleAddWhiteboardStroke}
+                        onAddStrokeBatch={handleAddWhiteboardStrokeBatch}
                         onAddNote={handleAddWhiteboardNote}
                         onUndo={handleUndoWhiteboard}
                         onClear={handleClearWhiteboard}
@@ -3345,7 +3920,7 @@ export function ZpdMultiBoardClassroom({
 
                       <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200 space-y-1.5 text-xs">
                         <p className="font-bold text-amber-900">
-                          Giàn giáo ZPD đang phát cho nhóm ({bridgeScaffoldStep}/3):
+                          Trợ lực — Hạ trợ lực ZPD đang phát cho nhóm ({bridgeScaffoldStep}/3):
                         </p>
                         {activeBridge.sharedScaffoldsVi
                           .slice(0, Math.max(1, bridgeScaffoldStep))
@@ -3371,6 +3946,7 @@ export function ZpdMultiBoardClassroom({
                 undoCount={clusterUndoStack.length}
                 aiSuggestion={aiClusterSuggestion}
                 aiLoading={aiClusterLoading}
+                activeAudioTarget={audioRoute.target}
                 onToggleSelectBoard={handleToggleSelectClusterBoard}
                 onClearSelection={() => setSelectedClusterBoards([])}
                 onMergeSelected={handleMergeSelectedClusterBoards}
@@ -3430,19 +4006,31 @@ export function ZpdMultiBoardClassroom({
                   const tone = CLUSTER_TONE_STYLES[cluster.colorTone];
                   const isSingleSelected =
                     !isMerged && selectedClusterBoards.includes(board.id as BaseBoardId);
+                  const isAudioTargeted =
+                    audioRoute.target !== 'all' &&
+                    audioRoute.target !== 'bridge' &&
+                    cluster.boardIds.some(
+                      (bid) => bid.replace('board-', 'cluster-') === audioRoute.target
+                    );
+                  const isAudioDimmed =
+                    audioRoute.target !== 'all' &&
+                    audioRoute.target !== 'bridge' &&
+                    !isAudioTargeted;
 
                   return (
                     <article
                       key={cluster.id}
-                      className={`bg-white rounded-xl overflow-hidden flex flex-col ${
-                        boardPendingQuestions.length > 0
-                          ? 'border-2 border-[#C8102E]'
-                          : isMerged
-                            ? `border-2 ${tone.border}`
-                            : isSingleSelected
-                              ? 'border-2 border-[#C8102E]'
-                              : 'border border-slate-200'
-                      }`}
+                      className={`bg-white rounded-xl overflow-hidden flex flex-col transition-all ${
+                        isAudioTargeted
+                          ? 'border-2 border-[#0F2D52] ring-2 ring-amber-400/60'
+                          : boardPendingQuestions.length > 0
+                            ? 'border-2 border-[#C8102E]'
+                            : isMerged
+                              ? `border-2 ${tone.border}`
+                              : isSingleSelected
+                                ? 'border-2 border-[#C8102E]'
+                                : 'border border-slate-200'
+                      } ${isAudioDimmed ? 'opacity-85' : ''}`}
                     >
                       {/* Cluster / Board Header */}
                       <div
@@ -3559,6 +4147,15 @@ export function ZpdMultiBoardClassroom({
                                       {boardPendingQuestions.length} tin mới · Mở Popup
                                     </span>
                                   </button>
+                                )}
+                                {isAudioTargeted && (
+                                  <span
+                                    title="Đang khóa luồng nói tới bảng này"
+                                    className="px-1.5 py-0.5 rounded bg-amber-100 text-[#0F2D52] font-sans text-[10px] font-bold inline-flex items-center gap-1"
+                                  >
+                                    <Volume2 className="w-3 h-3 text-[#C8102E]" aria-hidden="true" />
+                                    <span>Đang nói nhóm này</span>
+                                  </span>
                                 )}
                               </div>
                               <h3 className="font-display text-sm font-bold text-[#0F2D52] truncate mt-0.5">
@@ -3966,6 +4563,7 @@ export function ZpdMultiBoardClassroom({
                                       }
                                       onOpenCalculator={handleOpenCalculatorFromBoard}
                                       onAddStroke={handleAddWhiteboardStroke}
+                                      onAddStrokeBatch={handleAddWhiteboardStrokeBatch}
                                       onAddNote={handleAddWhiteboardNote}
                                       onUndo={handleUndoWhiteboard}
                                       onClear={handleClearWhiteboard}
@@ -4144,7 +4742,7 @@ export function ZpdMultiBoardClassroom({
 
                                 <div className="flex items-center justify-between gap-2 pt-1">
                                   <span className="font-mono text-[10px] text-slate-500 tabular-nums">
-                                    Giàn giáo:{' '}
+                                    Trợ lực:{' '}
                                     {Math.max(stu.scaffoldLevel, stuRule.minScaffoldLevel)}/3
                                   </span>
                                   <div className="flex items-center gap-1.5">
@@ -4154,7 +4752,7 @@ export function ZpdMultiBoardClassroom({
                                       onClick={() => handlePushScaffoldToStudent(stu.id)}
                                       className="h-7 px-2.5 rounded border border-slate-300 hover:border-[#0F2D52] disabled:opacity-40 text-[11px] font-semibold text-[#0F2D52] cursor-pointer"
                                     >
-                                      +1 Giàn giáo
+                                      +1 Trợ lực
                                     </button>
                                     <button
                                       type="button"
@@ -4225,6 +4823,10 @@ export function ZpdMultiBoardClassroom({
                     setActiveStudentId(e.target.value);
                     setStudentInput('');
                     setVerificationResult(null);
+                    setStudentProblemStartedAt(Date.now());
+                    setStudentScratchpadEdited(false);
+                    setStudentAlgebraVerified(false);
+                    setActiveTwinProblem(null);
                   }}
                   className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#0F2D52]"
                 >
@@ -4263,16 +4865,85 @@ export function ZpdMultiBoardClassroom({
                 </p>
               </div>
 
+              {/* ZPD v2.0 Student Dual Autonomy Progress, 1-Click Feel & TL0 Twin Verification */}
+              <ZpdStudentAutonomyBar
+                stepProgressPercent={
+                  verificationResult?.valid
+                    ? 100
+                    : studentScratchpadEdited || studentInput.trim().length > 0
+                      ? 55
+                      : 20
+                }
+                autonomyPercent={
+                  sharedState.skillMasteryByStudent?.[activeStudent.id] === 'MASTERED_BLUE'
+                    ? 100
+                    : Math.max(25, 100 - studentEffectiveScaffold * 25)
+                }
+                masteryState={
+                  sharedState.skillMasteryByStudent?.[activeStudent.id] ||
+                  (activeStudent.zpdState === 'independent'
+                    ? 'MASTERED_BLUE'
+                    : studentEffectiveScaffold > 0
+                      ? 'ASSISTED_YELLOW'
+                      : 'LOCKED')
+                }
+                currentFeel={studentFeel}
+                onSelectFeel={handleStudentSelectFeel}
+                activeTwinProblem={activeTwinProblem}
+                twinFallbackUnlocked={twinFallbackUnlocked}
+                twinFeedbackVi={twinFeedbackVi}
+                onSubmitTwinAnswer={handleStudentSubmitTwin}
+              />
+
               {/* Student Active Board Card (Bridge, Merged Cluster, or Assigned Grade Board) */}
               {(() => {
                 const prob = studentDisplayedProblemBoard.tiers[studentResolvedTier];
                 const wbData = boardWhiteboards[studentWhiteboardId] || EMPTY_WHITEBOARD;
+                const stationMeta = getAntiStigmaStationInfo(
+                  studentShowingBridge ? 'bridge' : activeStudent.zpdState
+                );
+                const tl1CountdownSec = computeScaffoldUnlockCountdownSec(
+                  {
+                    studentId: activeStudent.id,
+                    displayName: activeStudent.name,
+                    groupId: activeStudent.inBridgeGroup ? 'bridge' : activeStudent.boardId,
+                    online: true,
+                    disconnectedSec: 0,
+                    tabBlurredSec: 0,
+                    currentProblemId: studentDisplayedProblemBoard.id,
+                    stepIndex: 1,
+                    totalSteps: 3,
+                    targetStepDurationSec: 180,
+                    scaffoldLevel: studentEffectiveScaffold,
+                    hintsUsedInStep: studentEffectiveScaffold,
+                    lastHintAt: null,
+                    lastScratchpadEditAt: studentScratchpadEdited ? studentNowMs : null,
+                    lastActiveAt: studentNowMs,
+                    stepStartedAt: studentProblemStartedAt,
+                    consecutiveErrors: studentConsecutiveErrors,
+                    selfFeel: studentFeel,
+                    helpRequested: false,
+                    twinStatus: activeTwinProblem ? 'PENDING' : 'NONE',
+                    completionRatioToTarget: null,
+                    graceUntil: null,
+                    pairedPeerId: null,
+                  },
+                  studentNowMs,
+                  effectiveRadarThresholds
+                );
+                const needsBoardEditBeforeTl2 =
+                  studentEffectiveScaffold >= 1 && !studentScratchpadEdited && !studentInput.trim();
+                const studentNeeds3D =
+                  Boolean(sharedState.spatialGeometry) ||
+                  /3d|không gian|chóp|lăng trụ|oxyz/i.test(studentDisplayedProblemBoard.topicVi);
+                const calcLockedForStudent = sharedState.calculatorGateMode === 'LOCKED';
 
                 return (
                   <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
                       <div>
                         <p className="font-mono text-xs font-bold text-[#C8102E]">
+                          {stationMeta.stationNameVi.toUpperCase()} ·{' '}
                           {studentShowingBridge
                             ? `BẢNG LIÊN THÔNG XUYÊN CẤP · Kết nối từ ${activeStudent.grade}`
                             : studentInMergedCluster && studentActiveCluster
@@ -4288,10 +4959,10 @@ export function ZpdMultiBoardClassroom({
                       <button
                         type="button"
                         onClick={handleStudentSignalStuck}
-                        className="h-9 px-3.5 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-[#C8102E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        className="h-9 px-3.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[#0F2D52] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Em đang bế tắc (Báo Thầy/Cô)</span>
+                        <Lightbulb className="w-3.5 h-3.5 text-[#C8102E]" aria-hidden="true" />
+                        <span>Em cần Thầy gợi mở (Xin hỗ trợ)</span>
                       </button>
                     </div>
 
@@ -4448,9 +5119,9 @@ export function ZpdMultiBoardClassroom({
                           )}
                         </form>
 
-                        {/* 3-Tier ZPD Scaffolding Ladder (Independently Zoomable) */}
+                        {/* 3-Tier ZPD Trợ lực — Hạ trợ lực Ladder with Anti-Hint-Gaming Lock */}
                         <ZoomableClassroomBlock
-                          title={`Giàn giáo Nhận thức ZPD (${studentEffectiveScaffold}/3)`}
+                          title={`Trợ lực — Hạ trợ lực ZPD (${studentEffectiveScaffold}/3)`}
                           zoomPercent={studentComponentZooms.scaffold || 100}
                           onZoomChange={(z) =>
                             setStudentComponentZooms((p) => ({ ...p, scaffold: z }))
@@ -4458,31 +5129,69 @@ export function ZpdMultiBoardClassroom({
                           headerActions={
                             <button
                               type="button"
-                              disabled={studentEffectiveScaffold >= 3}
-                              onClick={() => handlePushScaffoldToStudent(activeStudent.id)}
-                              className="h-6 px-2 rounded bg-amber-700 hover:bg-amber-800 disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                              disabled={
+                                studentEffectiveScaffold >= 3 ||
+                                (studentEffectiveScaffold === 0 && tl1CountdownSec > 0) ||
+                                needsBoardEditBeforeTl2
+                              }
+                              onClick={() => {
+                                handlePushScaffoldToStudent(activeStudent.id);
+                                clientRef.current?.send({
+                                  type: 'zpd:telemetry',
+                                  payload: {
+                                    studentId: activeStudent.id,
+                                    displayName: activeStudent.name,
+                                    groupId: activeStudent.inBridgeGroup ? 'bridge' : activeStudent.boardId,
+                                    scaffoldLevel: Math.min(3, studentEffectiveScaffold + 1) as 0 | 1 | 2 | 3,
+                                    hintsUsedInStep: Math.min(3, studentEffectiveScaffold + 1),
+                                    lastHintAt: Date.now(),
+                                    lastScratchpadEditAt: studentScratchpadEdited ? Date.now() : null,
+                                    lastActiveAt: Date.now(),
+                                  },
+                                });
+                              }}
+                              title={
+                                studentEffectiveScaffold === 0 && tl1CountdownSec > 0
+                                  ? `Hãy tự suy nghĩ trước ${tl1CountdownSec} giây rồi mới mở Trợ lực 1`
+                                  : needsBoardEditBeforeTl2
+                                    ? 'Em hãy thử viết 1 bước nháp lên bảng hoặc gõ hướng biến đổi trước khi mở Trợ lực 2'
+                                    : 'Mở thêm 1 nấc Trợ lực gợi mở'
+                              }
+                              className="h-6 px-2 rounded bg-amber-700 hover:bg-amber-800 disabled:opacity-45 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap tabular-nums"
                             >
-                              +1 Nấc gợi ý
+                              {studentEffectiveScaffold === 0 && tl1CountdownSec > 0
+                                ? `Tự nghĩ (${tl1CountdownSec}s)`
+                                : needsBoardEditBeforeTl2
+                                  ? 'Thử nháp trước để mở TL2'
+                                  : `+1 Nấc Trợ lực (TL${Math.min(3, studentEffectiveScaffold + 1)})`}
                             </button>
                           }
                         >
                           <div className="p-4 bg-amber-50/60 space-y-2 text-xs">
                             {studentEffectiveScaffold === 0 ? (
-                              <p className="text-amber-900">
-                                Hãy tự suy nghĩ 30 giây trước. Nếu cần điểm tựa, bấm &ldquo;+1 Nấc
-                                gợi ý&rdquo;.
+                              <p className="text-amber-900 leading-relaxed">
+                                {tl1CountdownSec > 0
+                                  ? `Dành ${tl1CountdownSec} giây tự suy nghĩ ở mức Tự chủ TL0 trước nhé — sau đó nút Mở Trợ lực 1 sẽ tự động mở.`
+                                  : 'Em đã sẵn sàng! Nếu cần điểm tựa khơi gợi hướng đi, hãy bấm "+1 Nấc Trợ lực (TL1)".'}
                               </p>
                             ) : (
-                              (studentShowingBridge
-                                ? activeBridge.sharedScaffoldsVi
-                                : prob.scaffoldsVi
-                              )
-                                .slice(0, studentEffectiveScaffold)
-                                .map((sc, idx) => (
-                                  <p key={idx} className="text-amber-950 leading-relaxed">
-                                    • {sc}
+                              <>
+                                {(studentShowingBridge
+                                  ? activeBridge.sharedScaffoldsVi
+                                  : prob.scaffoldsVi
+                                )
+                                  .slice(0, studentEffectiveScaffold)
+                                  .map((sc, idx) => (
+                                    <p key={idx} className="text-amber-950 leading-relaxed">
+                                      • <strong className="font-mono">TL{idx + 1}:</strong> {sc}
+                                    </p>
+                                  ))}
+                                {needsBoardEditBeforeTl2 && (
+                                  <p className="text-[11px] text-amber-800 pt-1 border-t border-amber-200/80">
+                                    Gợi ý rèn tự chủ: Hãy vẽ ít nhất 1 nét nháp lên bảng hoặc thử nhập hướng làm để mở khóa Trợ lực 2 nhé.
                                   </p>
-                                ))
+                                )}
+                              </>
                             )}
                           </div>
                         </ZoomableClassroomBlock>
@@ -4511,26 +5220,28 @@ export function ZpdMultiBoardClassroom({
                                   Boolean(sharedState.spatialGeometry));
                               return (
                                 <>
-                                  <div className="flex items-center justify-end">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setStudentView3DMode(showingStudent3D ? '2d' : '3d')
-                                      }
-                                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
-                                        showingStudent3D
-                                          ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
-                                          : 'bg-white text-[#0F2D52] border-slate-300 hover:bg-slate-50'
-                                      }`}
-                                    >
-                                      <Box className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>
-                                        {showingStudent3D
-                                          ? 'Chuyển về Đồ thị 2D Mafs'
-                                          : 'Mở Không gian 3D (Đồng bộ Thầy)'}
-                                      </span>
-                                    </button>
-                                  </div>
+                                  {(studentNeeds3D || showingStudent3D) && (
+                                    <div className="flex items-center justify-end">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setStudentView3DMode(showingStudent3D ? '2d' : '3d')
+                                        }
+                                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                                          showingStudent3D
+                                            ? 'bg-[#0F2D52] text-white border-[#0F2D52]'
+                                            : 'bg-white text-[#0F2D52] border-slate-300 hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        <Box className="w-3.5 h-3.5" aria-hidden="true" />
+                                        <span>
+                                          {showingStudent3D
+                                            ? 'Chuyển về Đồ thị 2D Mafs'
+                                            : 'Mở Không gian 3D (Đồng bộ Thầy)'}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  )}
                                   {showingStudent3D ? (
                                     <div className="space-y-2">
                                       <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
@@ -4632,8 +5343,24 @@ export function ZpdMultiBoardClassroom({
                               allowAiHandwritingToLatex={
                                 governanceConfig.classroomControlPolicy.allowAiHandwritingToLatex
                               }
-                              onOpenCalculator={handleOpenCalculatorFromBoard}
+                              onOpenCalculator={
+                                calcLockedForStudent ? undefined : handleOpenCalculatorFromBoard
+                              }
                               onAddStroke={handleAddWhiteboardStroke}
+                              onAddStrokeBatch={handleAddWhiteboardStrokeBatch}
+                              onStudentBoardActivity={() => {
+                                setStudentScratchpadEdited(true);
+                                clientRef.current?.send({
+                                  type: 'zpd:telemetry',
+                                  payload: {
+                                    studentId: activeStudent.id,
+                                    displayName: activeStudent.name,
+                                    groupId: activeStudent.inBridgeGroup ? 'bridge' : activeStudent.boardId,
+                                    lastScratchpadEditAt: Date.now(),
+                                    lastActiveAt: Date.now(),
+                                  },
+                                });
+                              }}
                               onAddNote={handleAddWhiteboardNote}
                               onUndo={handleUndoWhiteboard}
                               onClear={handleClearWhiteboard}
@@ -5141,6 +5868,12 @@ export function ZpdMultiBoardClassroom({
         restoreSignal={calcRestoreSignal}
         governanceConfig={governanceConfig}
         role={roleView}
+        calculatorGateMode={sharedState.calculatorGateMode || 'FREE'}
+        algebraStepVerified={studentAlgebraVerified}
+        onAlgebraStepUnlocked={() => {
+          setStudentAlgebraVerified(true);
+          zpdClassroomStore.tools.set((prev) => ({ ...prev, algebraStepVerified: true }));
+        }}
         incomingMirror={calcMirrorState}
         onBroadcastKeystroke={(payload) => {
           clientRef.current?.send({

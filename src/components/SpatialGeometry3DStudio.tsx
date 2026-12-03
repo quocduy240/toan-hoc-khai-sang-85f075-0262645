@@ -1400,7 +1400,7 @@ export function SpatialGeometry3DStudio({
           {/* === TAB 4: PHASE 3 — AI PROBLEM PARSER & INTERACTIVE ZPD CHALLENGES === */}
           {state.activeTab === 'ai_practice' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {/* Left: AI Đọc Đề -> Dựng Mô Hình 3D + 3 Tầng Giàn Giáo ZPD */}
+              {/* Left: Đọc Đề -> Dựng Mô Hình 3D + 3 Nấc Trợ lực ZPD */}
               <div className="bg-white p-3 rounded-lg border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[#0F2D52] inline-flex items-center gap-1.5">

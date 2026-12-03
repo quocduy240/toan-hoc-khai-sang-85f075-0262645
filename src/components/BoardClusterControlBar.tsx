@@ -10,6 +10,7 @@ import {
   Sparkles,
   Trash2,
   Ungroup,
+  Volume2,
   X,
 } from 'lucide-react';
 import type { ZpdBoardConfig, ZpdClassroomStudent } from '../data/zpdClassroomData';
@@ -50,6 +51,7 @@ interface BoardClusterControlBarProps {
   onSaveBoardMetaOverrides: (overrides: Record<string, BoardMetaOverride>) => void;
   onRequestAiSuggestion: () => void;
   onDismissAiSuggestion: () => void;
+  activeAudioTarget?: string;
 }
 
 const QUICK_PRESETS: Array<{ id: string; label: string; groups: BaseBoardId[][] }> = [
@@ -105,6 +107,7 @@ export const BoardClusterControlBar: React.FC<BoardClusterControlBarProps> = ({
   onSaveBoardMetaOverrides,
   onRequestAiSuggestion,
   onDismissAiSuggestion,
+  activeAudioTarget,
 }) => {
   const [openDrawer, setOpenDrawer] = useState<'none' | 'presets' | 'labels'>('none');
   const [presetNameInput, setPresetNameInput] = useState('');
@@ -276,16 +279,23 @@ export const BoardClusterControlBar: React.FC<BoardClusterControlBarProps> = ({
               (s) => s.boardId === bid && s.zpdState === 'stuck'
             ).length;
 
+            const isAudioTargeted =
+              activeAudioTarget === 'all' ||
+              activeAudioTarget === bid.replace('board-', 'cluster-') ||
+              activeAudioTarget === bid;
+
             return (
               <button
                 key={bid}
                 type="button"
                 onClick={() => onToggleSelectBoard(bid)}
                 aria-pressed={isSelected}
-                className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 transition-all cursor-pointer ${
                   isSelected
                     ? 'border-[#C8102E] bg-red-50 text-[#C8102E]'
-                    : 'border-slate-200 bg-[#F8FAFC] hover:border-[#0F2D52] text-[#0F2D52]'
+                    : isAudioTargeted
+                      ? 'border-[#0F2D52] bg-sky-50/70 text-[#0F2D52] ring-1 ring-[#0F2D52]/25'
+                      : 'border-slate-200 bg-[#F8FAFC] opacity-75 hover:opacity-100 hover:border-[#0F2D52] text-[#0F2D52]'
                 }`}
               >
                 <span
@@ -301,6 +311,12 @@ export const BoardClusterControlBar: React.FC<BoardClusterControlBarProps> = ({
                 <span className="text-[11px] font-medium text-slate-600 max-w-[96px] truncate">
                   {board?.gradeLabel || bid}
                 </span>
+                {isAudioTargeted && (
+                  <Volume2
+                    className="w-3.5 h-3.5 text-[#0F2D52] shrink-0"
+                    aria-label="Đang nhận âm thanh giảng trực tiếp"
+                  />
+                )}
                 {isInMergedCluster && (
                   <span
                     title={`Đang nằm trong ${cluster?.name}`}
@@ -309,7 +325,7 @@ export const BoardClusterControlBar: React.FC<BoardClusterControlBarProps> = ({
                 )}
                 {stuckCount > 0 && (
                   <span
-                    title={`${stuckCount} học sinh đang bế tắc`}
+                    title={`${stuckCount} học sinh cần hỗ trợ Trạm Khởi động`}
                     className="font-mono text-[10px] font-bold text-[#C8102E] tabular-nums"
                   >
                     !{stuckCount}

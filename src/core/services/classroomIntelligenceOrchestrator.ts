@@ -43,6 +43,15 @@ import {
   buildDeterministicZaloDigestContent,
   explainHandbookTermDeterministic,
 } from '../domain/handbookAndDigestEngine';
+import {
+  DEFAULT_ZPD_THRESHOLDS,
+  evaluateStudentRadarStatus,
+} from '../domain/zpdTransitionEngine';
+import {
+  evaluateTwinTransition,
+  generateTwinProblem,
+  verifyTwinAnswerDeterministic,
+} from '../domain/twinProblemGenerator';
 
 export interface OrchestratorContext {
   policy: AiGovernancePolicy;
@@ -241,7 +250,7 @@ export async function orchestrateZaloDigestGenerate(
 /* -------------------------------------------------------------------------- */
 
 export interface SelfTestCheckItem {
-  moduleKey: AiModuleKey;
+  moduleKey: AiModuleKey | 'zpdTransition' | 'twinProblem';
   labelVi: string;
   passed: boolean;
   latencyMs: number;
@@ -386,6 +395,124 @@ export function runDeterministicSelfTestSuite(): DeterministicSelfTestReport {
       summaryVi: passed
         ? 'Tách đúng mốc 04:15 (255s) thành 3 Clip 9:16 & dựng trọn bản tin Zalo gắn link R2.'
         : 'Sai định dạng clip hoặc bản tin Zalo.',
+    });
+  }
+
+  // 6. ZPD Transition Engine (RED priority + Hint Gaming + Grace Period 60s + BLUE)
+  {
+    const t0 = nowMs();
+    const now = 1_750_000_000_000;
+    const redEval = evaluateStudentRadarStatus(
+      {
+        studentId: 'stu-test-1',
+        displayName: 'HS Kiểm chuẩn',
+        groupId: 'board-2',
+        online: true,
+        disconnectedSec: 0,
+        tabBlurredSec: 0,
+        currentProblemId: 'prob-1',
+        stepIndex: 1,
+        totalSteps: 4,
+        targetStepDurationSec: 180,
+        scaffoldLevel: 3,
+        hintsUsedInStep: 2,
+        previousHintAt: now - 8000,
+        lastHintAt: now - 2000,
+        lastScratchpadEditAt: now - 25000,
+        lastActiveAt: now - 90_000,
+        stepStartedAt: now - 100_000,
+        consecutiveErrors: 1,
+        selfFeel: null,
+        helpRequested: true,
+        twinStatus: 'NONE',
+        completionRatioToTarget: null,
+        graceUntil: null,
+        pairedPeerId: null,
+      },
+      now,
+      DEFAULT_ZPD_THRESHOLDS
+    );
+    const graceEval = evaluateStudentRadarStatus(
+      {
+        studentId: 'stu-test-1',
+        displayName: 'HS Kiểm chuẩn',
+        groupId: 'board-2',
+        online: true,
+        disconnectedSec: 0,
+        tabBlurredSec: 0,
+        currentProblemId: 'prob-1',
+        stepIndex: 1,
+        totalSteps: 4,
+        targetStepDurationSec: 180,
+        scaffoldLevel: 3,
+        hintsUsedInStep: 2,
+        lastHintAt: now - 2000,
+        lastScratchpadEditAt: null,
+        lastActiveAt: now - 90_000,
+        stepStartedAt: now - 100_000,
+        consecutiveErrors: 2,
+        selfFeel: null,
+        helpRequested: false,
+        twinStatus: 'NONE',
+        completionRatioToTarget: null,
+        graceUntil: now + 60_000,
+        pairedPeerId: null,
+        previousStatus: 'RED',
+      },
+      now,
+      DEFAULT_ZPD_THRESHOLDS
+    );
+    const passed =
+      redEval.status === 'RED' &&
+      redEval.hintGamingFlag === true &&
+      redEval.priorityScore === 90 &&
+      graceEval.status === 'GREEN' &&
+      graceEval.reasonCode === 'GRACE_PERIOD';
+    checks.push({
+      moduleKey: 'zpdTransition',
+      labelVi: 'Động cơ Phân loại Radar ZPD (Ưu tiên Đỏ · Hint Gaming · Ân hạn 60s)',
+      passed,
+      latencyMs: roundLatency(t0),
+      summaryVi: passed
+        ? `Chấm đúng RED (P = ${redEval.priorityScore}/100, Hint Gaming = true) và giữ GREEN trong 60s ân hạn.`
+        : 'Sai kết quả phân loại Radar ZPD hoặc cơ chế ân hạn.',
+    });
+  }
+
+  // 7. Twin Problem Generator (Deterministic TL0 Lock + Yellow -> Blue Transition)
+  {
+    const t0 = nowMs();
+    const twinA = generateTwinProblem('grade9_quadratic_vieta', 202605);
+    const twinB = generateTwinProblem('grade9_quadratic_vieta', 202605);
+    const answerOk = verifyTwinAnswerDeterministic(twinA, twinA.expectedCanonical);
+    const yellowTransition = evaluateTwinTransition({
+      usedScaffoldLevel: 2,
+      twinStatus: 'NONE',
+      submittedCorrect: true,
+      twinConsecutiveFails: 0,
+    });
+    const blueTransition = evaluateTwinTransition({
+      usedScaffoldLevel: 2,
+      twinStatus: 'PENDING',
+      submittedCorrect: true,
+      twinConsecutiveFails: 0,
+    });
+    const passed =
+      twinA.scaffoldLocked === true &&
+      twinA.maxScaffoldLevel === 0 &&
+      twinA.expectedCanonical === twinB.expectedCanonical &&
+      answerOk &&
+      yellowTransition.masteryState === 'ASSISTED_YELLOW' &&
+      yellowTransition.nextTwinStatus === 'PENDING' &&
+      blueTransition.masteryState === 'MASTERED_BLUE';
+    checks.push({
+      moduleKey: 'twinProblem',
+      labelVi: 'Bộ sinh Bài toán Song sinh (Khóa TL0 · Chuyển Vàng → Xanh)',
+      passed,
+      latencyMs: roundLatency(t0),
+      summaryVi: passed
+        ? `Sinh ổn định theo seed (đáp số ${twinA.expectedCanonical}), khóa TL0 cứng và chốt chuyển Vàng → Xanh.`
+        : 'Sai trạng thái chuyển đổi Bài toán Song sinh.',
     });
   }
 

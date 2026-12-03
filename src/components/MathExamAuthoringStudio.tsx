@@ -1063,7 +1063,7 @@ export const MathExamAuthoringStudio: React.FC<MathExamAuthoringStudioProps> = (
                         <option value="all">Đa vùng ZPD</option>
                         <option value="actual">Vùng Hiện Tại</option>
                         <option value="zpd">Vùng ZPD</option>
-                        <option value="scaffold">Vùng Giàn Giáo</option>
+                        <option value="scaffold">Trợ lực — Hạ trợ lực</option>
                       </select>
                     </label>
                     <label className="block">

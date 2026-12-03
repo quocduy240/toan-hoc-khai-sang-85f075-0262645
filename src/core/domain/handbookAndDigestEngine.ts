@@ -45,16 +45,16 @@ function stripDiacritics(input: string): string {
 
 const HANDBOOK_GLOSSARY: GlossaryEntry[] = [
   {
-    keywords: ['zpd', 'vung phat trien gan', 'vygotsky', 'gian giao', 'scaffolding'],
+    keywords: ['zpd', 'vung phat trien gan', 'vygotsky', 'tro luc', 'ha tro luc', 'scaffolding'],
     level1Simple:
       'Vùng Phát Triển Gần (ZPD) là khoảng cách giữa những gì học sinh tự làm được và những gì em làm được khi có Thầy gợi mở đúng lúc.',
     level2ZpdDeep:
-      'Toán Học Khai Sáng thiết kế hệ thống 3 nấc giàn giáo (Nhận diện dữ kiện → Chiến lược & đường phụ → Tự chốt và kiểm chứng) giúp học sinh không bị quá dễ (chán) và không quá khó (nản).',
+      'Toán Học Khai Sáng thiết kế hệ thống 3 nấc Trợ lực — Hạ trợ lực (Nhận diện dữ kiện → Chiến lược & đường phụ → Tự chốt và kiểm chứng) giúp học sinh không bị quá dễ (chán) và không quá khó (nản).',
     level3MasteryTips:
-      'Chỉ mở Nấc 2 sau khi học sinh đã tự viết được bước đầu tiên; khi học sinh đạt ≥ 82% mức làm chủ, hệ thống tự động rút dần giàn giáo để chuyển sang Vùng Độc Lập.',
+      'Chỉ mở Trợ lực 2 sau khi học sinh đã tự viết được bước đầu tiên; khi học sinh đạt ≥ 82% mức làm chủ và vượt qua Bài tương tự TL0, hệ thống tự động hạ trợ lực để chuyển sang Vùng Tự chủ Xanh.',
     practicalExample:
       'Trong Lớp 4 Bảng ZPD, em học sinh Lớp 9 khựng ở bước tách bình phương đỉnh Parabol sẽ chỉ nhận 1 gợi ý trục đối xứng x = -b/(2a) thay vì lời giải sẵn.',
-    relatedConcepts: ['Giàn giáo 3 nấc', 'Bản đồ làm chủ ZPD', 'Phiếu bài tập thích ứng', 'Lớp học 4 Bảng'],
+    relatedConcepts: ['Trợ lực — Hạ trợ lực 3 nấc', 'Bản đồ làm chủ ZPD', 'Bài tương tự TL0', 'Lớp học 4 Bảng'],
   },
   {
     keywords: ['dao ham', 'cuc tri', 'dong bien', 'nghich bien', 'khao sat ham so'],
@@ -301,7 +301,7 @@ export function buildDeterministicShortClips(input: DeterministicClipsInput): De
     {
       hookTitle: m1
         ? `Mẹo tư duy nhanh: ${m1.cleanDesc.slice(0, 64)}`
-        : `3 bước giàn giáo ZPD làm chủ "${topic.slice(0, 44)}" không học vẹt`,
+        : `3 nấc Trợ lực — Hạ trợ lực ZPD làm chủ "${topic.slice(0, 40)}" không học vẹt`,
       startSec: start1,
       endSec: start1 + 48,
       mathLatexHighlight: latex,
@@ -337,6 +337,12 @@ export function buildDeterministicShortClips(input: DeterministicClipsInput): De
 /* 3. Deterministic Zalo 3-Tier Parent Digest Formatter                       */
 /* -------------------------------------------------------------------------- */
 
+export interface AutonomyGrowthMetrics {
+  startAvgScaffold?: number;
+  endAvgScaffold?: number;
+  tl0SolvedCount?: number;
+}
+
 export interface DeterministicZaloDigestInput {
   classTitle: string;
   teacherName: string;
@@ -344,12 +350,14 @@ export interface DeterministicZaloDigestInput {
   lessonSummaryNotes?: string;
   r2VideoUrl: string;
   r2WorksheetPdfUrl: string;
+  autonomyGrowth?: AutonomyGrowthMetrics;
 }
 
 export interface DeterministicZaloDigestContent {
   coreTakeaways: string[];
   commonPitfalls: string[];
   nextZpdAction: string;
+  autonomyGrowthSummaryVi: string;
   zaloMessageText: string;
 }
 
@@ -361,6 +369,21 @@ export function buildDeterministicZaloDigestContent(
   const studentName = (input.studentName || 'Học sinh TKS').trim();
   const notes = (input.lessonSummaryNotes || '').trim();
 
+  const startTl =
+    typeof input.autonomyGrowth?.startAvgScaffold === 'number'
+      ? Math.max(0, Math.min(3, Math.round(input.autonomyGrowth.startAvgScaffold * 10) / 10))
+      : 2.0;
+  const endTl =
+    typeof input.autonomyGrowth?.endAvgScaffold === 'number'
+      ? Math.max(0, Math.min(3, Math.round(input.autonomyGrowth.endAvgScaffold * 10) / 10))
+      : 0.4;
+  const tl0Solved =
+    typeof input.autonomyGrowth?.tl0SolvedCount === 'number'
+      ? Math.max(0, Math.round(input.autonomyGrowth.tl0SolvedCount))
+      : 2;
+
+  const autonomyGrowthSummaryVi = `Đầu buổi con cần Trợ lực TL${startTl} → Cuối buổi hạ xuống TL${endTl} và tự giải vững ${tl0Solved} bài ở mức Tự chủ TL0 (không cần gợi ý).`;
+
   // Extract explicit bullet lines from teacher's lesson notes if provided
   const rawNoteBullets = notes
     .split(/\n|;|•|- /)
@@ -371,11 +394,11 @@ export function buildDeterministicZaloDigestContent(
     rawNoteBullets.length >= 2
       ? rawNoteBullets.slice(0, 4).map((line) => line.slice(0, 210))
       : [
-          `Nắm vững bản chất kiến thức cốt lõi chuyên đề "${classTitle}" thông qua phương pháp dẫn dắt 3 nấc ZPD.`,
+          `Nắm vững bản chất kiến thức cốt lõi chuyên đề "${classTitle}" thông qua phương pháp Trợ lực — Hạ trợ lực ZPD.`,
           notes
             ? `Trọng tâm buổi học: ${notes.slice(0, 180)}`
             : 'Thực hành trực quan hóa đồ thị / hình khối và rèn cách trình bày mạch lạc chuẩn GDPT 2018.',
-          'Biết cách tự kiểm chứng đáp án bằng máy tính Casio fx-580VN X trước khi chốt kết quả.',
+          'Biết cách tự kiểm chứng đáp án bằng máy tính Casio fx-580VN X sau khi hoàn thành bước biến đổi đại số.',
         ];
 
   const normText = stripDiacritics(`${classTitle} ${notes}`).toLowerCase();
@@ -394,17 +417,18 @@ export function buildDeterministicZaloDigestContent(
     commonPitfalls.push('Luôn đặt điều kiện xác định và kiểm tra chế độ DEG/RAD trên máy tính cầm tay.');
   }
 
-  const nextZpdAction = `Con dành 15 phút làm trọn 3 câu trên Phiếu ZPD đính kèm (Nấc 1 củng cố → Nấc 2 vận dụng → Nấc 3 thử thách) và xem lại đoạn highlight chính trong video R2 trước buổi học kế tiếp.`;
+  const nextZpdAction = `Con dành 15 phút làm trọn 3 câu trên Phiếu ZPD đính kèm (Trạm Khởi động → Trạm Chinh phục → Trạm Thử thách TL0) và xem lại đoạn highlight chính trong video R2 trước buổi học kế tiếp.`;
 
   const zaloMessageText = [
     `[TOÁN HỌC KHAI SÁNG · BÁO CÁO ZALO 3 TẦNG]`,
     `Kính gửi Quý Phụ huynh em ${studentName},`,
     `• Buổi học: ${classTitle} (${teacherName})`,
+    `• Chỉ số Tăng trưởng Tự chủ: ${autonomyGrowthSummaryVi}`,
     `• Trọng tâm đã nắm vững:`,
     ...coreTakeaways.map((t, i) => `  ${i + 1}. ${t}`),
-    `• Lưu ý tránh mất điểm:`,
+    `• Điểm cần lưu ý để tránh mất điểm:`,
     ...commonPitfalls.map((p) => `  - ${p}`),
-    `• Lộ trình ZPD 15 phút tại nhà: ${nextZpdAction}`,
+    `• Lộ trình rèn tự chủ 15 phút tại nhà: ${nextZpdAction}`,
     `• Video xem lại tốc độ cao (Cloudflare R2 · 0đ lưu lượng): ${input.r2VideoUrl}`,
     `• Phiếu bài tập PDF: ${input.r2WorksheetPdfUrl}`,
   ].join('\n');
@@ -413,6 +437,7 @@ export function buildDeterministicZaloDigestContent(
     coreTakeaways,
     commonPitfalls,
     nextZpdAction,
+    autonomyGrowthSummaryVi,
     zaloMessageText,
   };
 }

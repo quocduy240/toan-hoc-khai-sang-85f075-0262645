@@ -327,7 +327,7 @@ function tryAnalyzeZpdClassroomState(userText: string, lang: 'vi' | 'en'): Deter
           .map(
             (b, i) =>
               `• Bảng ${i + 1} (${String(b.grade || b.label || `Cụm ${i + 1}`)}): ${String(b.topic || b.title || 'Đang luyện ZPD')}${
-                b.stuck || b.needsHelp ? ' [Cần mở giàn giáo ZPD]' : ''
+                b.stuck || b.needsHelp ? ' [Cần mở Trợ lực ZPD]' : ''
               }`
           )
           .join('\n')
@@ -348,7 +348,7 @@ function tryAnalyzeZpdClassroomState(userText: string, lang: 'vi' | 'en'): Deter
           'Phân tích Trạng thái Lớp học ZPD 4 Bảng (Động cơ Thuật toán Thuần):',
           boardSummary,
           stuckBoards.length > 0
-            ? `1. Ưu tiên mở giàn giáo: Có ${stuckBoards.length} cụm bảng đang khựng (stuck). Thầy chuyển luồng âm thanh về cụm đó và mở Gợi ý Nấc 1 (nhận diện dữ kiện & điều kiện xác định).`
+            ? `1. Ưu tiên mở Trợ lực: Có ${stuckBoards.length} cụm bảng đang cần hỗ trợ. Thầy chuyển luồng âm thanh về cụm đó và mở Trợ lực Nấc 1 (nhận diện dữ kiện & điều kiện xác định).`
             : '1. Nhịp độ lớp học: Các cụm bảng đang giữ nhịp tốt trong Vùng Phát Triển Gần mục tiêu.',
           '2. Cầu nối tri thức xuyên cấp: Chiếu song song mối liên hệ từ nền tảng THCS (hệ thức, trục đối xứng) lên THPT (đạo hàm, cực trị, tọa độ 3D).',
           '3. Bước chốt 3 phút: Cho học sinh tự đối chiếu bằng Casio fx-580VN X trước khi mở khóa Nấc 3/3.',

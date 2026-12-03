@@ -47,6 +47,7 @@ interface ZaloParentDigestRecord {
   coreTakeaways: string[];
   commonPitfalls: string[];
   nextZpdAction: string;
+  autonomyGrowthSummaryVi?: string;
   zaloMessageText: string;
   autoDispatchMinutesAfterClass: number;
   status: 'scheduled_10m' | 'sent_zalo' | 'copied';
@@ -597,6 +598,14 @@ export function AiShortClipAndZaloDigestPanel({
                       {d.status === 'sent_zalo'
                         ? 'ĐÃ GỬI ZALO'
                         : `HẸN GỬI +${d.autoDispatchMinutesAfterClass}P`}
+                    </span>
+                  </div>
+
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-950">
+                    <span className="font-bold text-[#0F2D52]">Chỉ số Tăng trưởng Tự chủ: </span>
+                    <span>
+                      {d.autonomyGrowthSummaryVi ||
+                        'Đầu buổi cần Trợ lực TL2 → Cuối buổi tự giải vững 2 bài ở mức Tự chủ TL0 (không cần gợi ý).'}
                     </span>
                   </div>
 

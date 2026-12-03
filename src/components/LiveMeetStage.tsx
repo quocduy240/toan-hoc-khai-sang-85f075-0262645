@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Video,
   VideoOff,
@@ -144,7 +144,7 @@ function formatCountdown(ms: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export function LiveMeetStage({
+function LiveMeetStageInner({
   roomId = 'tks-zpd-room-1',
   roleView,
   displayName,
@@ -2137,6 +2137,8 @@ export function LiveMeetStage({
     </section>
   );
 }
+
+export const LiveMeetStage = memo(LiveMeetStageInner);
 
 function RemoteVideoTile({
   name,

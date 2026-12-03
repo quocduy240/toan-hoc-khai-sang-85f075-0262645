@@ -1,5 +1,19 @@
 import type { StudentZpdState, ZpdClassroomStudent, ZpdZone } from '../data/zpdClassroomData';
 import type { SpatialGeometrySyncState } from './spatialGeometry';
+import type {
+  SkillMasteryState,
+  StudentRadarSnapshotItem,
+  ZpdThresholds,
+} from '../core/domain/zpdTransitionEngine';
+import type { TwinProblemInstance } from '../core/domain/twinProblemGenerator';
+import type {
+  CalculatorGateMode,
+  ClassroomPhase,
+  TwinAssignPayload,
+  TwinSubmitPayload,
+  ZpdTeacherActionPayload,
+  ZpdTelemetryPayload,
+} from '../core/contracts/wsProtocol';
 
 export type ClassroomRole = 'teacher' | 'student' | 'parent' | 'principal';
 
@@ -203,6 +217,9 @@ export interface PeerQuestionHint {
   authorRole: 'student' | 'teacher';
   grade: string;
   text: string;
+  anonymous?: boolean;
+  approved?: boolean;
+  approvedBy?: string;
   createdAt: string;
 }
 
@@ -539,6 +556,11 @@ export interface SharedClassroomState {
   classRequests: ClassEnrollmentRequest[];
   parentReports: Record<string, StudentSessionReport>;
   spatialGeometry?: SpatialGeometrySyncState;
+  calculatorGateMode?: CalculatorGateMode;
+  classroomPhase?: ClassroomPhase;
+  radarThresholds?: ZpdThresholds;
+  activeTwinByStudent?: Record<string, TwinProblemInstance | null>;
+  skillMasteryByStudent?: Record<string, SkillMasteryState>;
   updatedAt: string;
 }
 
@@ -551,7 +573,7 @@ export const DEFAULT_ZPD_DISTRIBUTION: ZpdDistributionMap = {
     syncMode: 'independent',
     allowStudentDraw: true,
     broadcastNote:
-      'Nhóm Độc lập (Vùng hiện tại): Thử sức tầng Bước đệm mở rộng trên bảng lớp riêng và ghi lập luận lên bảng trắng.',
+      'Trạm Thử thách (Tự chủ TL0): Thử sức tầng Bước đệm mở rộng trên bảng lớp riêng và ghi lập luận lên bảng trắng.',
   },
   in_zpd: {
     zpdLevel: 'in_zpd',
@@ -561,7 +583,7 @@ export const DEFAULT_ZPD_DISTRIBUTION: ZpdDistributionMap = {
     syncMode: 'follow-teacher',
     allowStudentDraw: true,
     broadcastNote:
-      'Nhóm Vùng Phát Triển Gần (ZPD): Đồng bộ đồ thị & bảng viết cùng Giáo viên, mở sẵn Giàn giáo nấc 1/3.',
+      'Trạm Chinh phục (Vùng ZPD): Đồng bộ đồ thị & bảng viết cùng Giáo viên, mở sẵn Trợ lực nấc 1/3.',
   },
   stuck: {
     zpdLevel: 'stuck',
@@ -571,7 +593,7 @@ export const DEFAULT_ZPD_DISTRIBUTION: ZpdDistributionMap = {
     syncMode: 'follow-teacher',
     allowStudentDraw: false,
     broadcastNote:
-      'Nhóm Đang bế tắc: Đã đồng bộ sang Bảng Cầu nối Tri thức Xuyên cấp — theo dõi nét giảng trực tiếp của Thầy/Cô.',
+      'Trạm Khởi động (Đường băng): Đã đồng bộ sang Bảng Cầu nối Tri thức Xuyên cấp — theo dõi nét giảng trực tiếp của Thầy/Cô.',
   },
 };
 
@@ -774,6 +796,11 @@ export type ClientWsEvent =
           | 'boardMetaOverrides'
           | 'students'
           | 'spatialGeometry'
+          | 'calculatorGateMode'
+          | 'classroomPhase'
+          | 'radarThresholds'
+          | 'activeTwinByStudent'
+          | 'skillMasteryByStudent'
         >
       >;
     }
@@ -848,6 +875,13 @@ export type ClientWsEvent =
       payload: {
         boardId: string;
         stroke: WhiteboardStroke;
+      };
+    }
+  | {
+      type: 'whiteboard:add_stroke_batch';
+      payload: {
+        boardId: string;
+        strokes: WhiteboardStroke[];
       };
     }
   | {
@@ -954,6 +988,15 @@ export type ClientWsEvent =
         authorName: string;
         grade: string;
         text: string;
+        anonymous?: boolean;
+      };
+    }
+  | {
+      type: 'question:peer_hint_approve';
+      payload: {
+        questionId: string;
+        hintId: string;
+        approved: boolean;
       };
     }
   | {
@@ -1014,6 +1057,22 @@ export type ClientWsEvent =
         studentId?: string;
         clusterId?: string;
       };
+    }
+  | {
+      type: 'zpd:telemetry';
+      payload: ZpdTelemetryPayload;
+    }
+  | {
+      type: 'zpd:teacher_action';
+      payload: ZpdTeacherActionPayload;
+    }
+  | {
+      type: 'twin:assign';
+      payload: TwinAssignPayload;
+    }
+  | {
+      type: 'twin:submit';
+      payload: TwinSubmitPayload;
     }
   | {
       type: 'ws:ping';
@@ -1104,6 +1163,11 @@ export type ServerWsEvent =
             | 'boardMetaOverrides'
             | 'students'
             | 'spatialGeometry'
+            | 'calculatorGateMode'
+            | 'classroomPhase'
+            | 'radarThresholds'
+            | 'activeTwinByStudent'
+            | 'skillMasteryByStudent'
           >
         >;
         updatedAt: string;
@@ -1261,6 +1325,58 @@ export type ServerWsEvent =
         version: number;
         raisedHands: RaisedHandEntry[];
         updatedAt: string;
+      };
+    }
+  | {
+      type: 'whiteboard:strokes_batched';
+      payload: {
+        version: number;
+        boardId: string;
+        strokes: WhiteboardStroke[];
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'zpd:radar_snapshot';
+      payload: {
+        roomId: string;
+        thresholds: ZpdThresholds;
+        students: StudentRadarSnapshotItem[];
+        counts: {
+          RED: number;
+          GREEN: number;
+          BLUE: number;
+          OFFLINE: number;
+        };
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'twin:assigned';
+      payload: {
+        studentId: string;
+        problem: TwinProblemInstance;
+        masteryState: SkillMasteryState;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'twin:result';
+      payload: {
+        studentId: string;
+        problemId: string;
+        passed: boolean;
+        masteryState: SkillMasteryState;
+        unlockFallbackTL1: boolean;
+        feedbackVi: string;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'ws:error';
+      payload: {
+        code: string;
+        message: string;
       };
     }
   | {

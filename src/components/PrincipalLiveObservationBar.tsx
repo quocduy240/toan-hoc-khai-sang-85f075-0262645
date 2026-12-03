@@ -294,7 +294,7 @@ export const PrincipalLiveObservationBar: React.FC<PrincipalLiveObservationBarPr
               [
                 ['zpdDifferentiation', 'Phân hóa 3 vùng ZPD'],
                 ['studentEngagement', 'Tương tác học sinh'],
-                ['scaffoldClarity', 'Độ rõ Giàn giáo 3 nấc'],
+                ['scaffoldClarity', 'Độ rõ Trợ lực — Hạ trợ lực 3 nấc'],
                 ['newStudentCare', 'Chăm sóc HS mới'],
               ] as const
             ).map(([key, label]) => (

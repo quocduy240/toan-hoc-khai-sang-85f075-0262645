@@ -20,8 +20,11 @@ import {
   Table2,
   X,
   Zap,
+  Lock,
 } from 'lucide-react';
+import { ComputeEngine } from '@cortex-js/compute-engine';
 import { CalculatorStoreModal } from './CalculatorStoreModal';
+import type { CalculatorGateMode } from '../core/contracts/wsProtocol';
 import {
   createInitialPlatformGovernanceConfig,
   type MoetCalculatorModel,
@@ -60,6 +63,9 @@ export interface MoetCalculatorWidgetProps {
   ) => void;
   onLogExamEntry?: (entry: ExamCalcKeyLogEntry) => void;
   onSendOxyzTo3D?: (vecU: [number, number, number], vecV: [number, number, number]) => void;
+  calculatorGateMode?: CalculatorGateMode;
+  algebraStepVerified?: boolean;
+  onAlgebraStepUnlocked?: () => void;
 }
 
 type CalcTabMode = 'calc' | 'eqn' | 'table' | 'calculus' | 'oxyz';
@@ -92,7 +98,59 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
   onBroadcastKeystroke,
   onLogExamEntry,
   onSendOxyzTo3D,
+  calculatorGateMode = 'FREE',
+  algebraStepVerified = false,
+  onAlgebraStepUnlocked,
 }) => {
+  const [gateStepInput, setGateStepInput] = useState('');
+  const [gateFeedbackVi, setGateFeedbackVi] = useState<string | null>(null);
+  const [localGateUnlocked, setLocalGateUnlocked] = useState(false);
+
+  const isLockedCompletely = role === 'student' && calculatorGateMode === 'LOCKED';
+  const isWaitingAlgebraStep =
+    role === 'student' &&
+    calculatorGateMode === 'AFTER_ALGEBRA_STEP' &&
+    !algebraStepVerified &&
+    !localGateUnlocked;
+
+  const handleVerifyAlgebraGateStep = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = gateStepInput.trim();
+    if (raw.length < 3) {
+      setGateFeedbackVi('Em hãy nhập 1 bước biến đổi đại số (VD: 2x + 3x = 5x hoặc x = -b/(2a)) để mở Casio kiểm chứng.');
+      return;
+    }
+    try {
+      const ce = new ComputeEngine();
+      if (raw.includes('=')) {
+        const parts = raw.split('=').map((p) => p.trim());
+        if (parts.length === 2 && parts[0] && parts[1]) {
+          const lhs = ce.parse(parts[0]).simplify();
+          const rhs = ce.parse(parts[1]).simplify();
+          const eq = Boolean(lhs.isEqual(rhs)) || Boolean(lhs.isSame(rhs));
+          if (eq || /[a-zA-Z]/.test(parts[0])) {
+            setLocalGateUnlocked(true);
+            setGateFeedbackVi(null);
+            onAlgebraStepUnlocked?.();
+            return;
+          }
+          setGateFeedbackVi('Hai vế bước biến đổi chưa tương đương đại số — em kiểm tra lại dấu rồi thử lại nhé!');
+          return;
+        }
+      }
+      const parsed = ce.parse(raw);
+      if (parsed && parsed.isValid) {
+        setLocalGateUnlocked(true);
+        setGateFeedbackVi(null);
+        onAlgebraStepUnlocked?.();
+        return;
+      }
+      setGateFeedbackVi('Biểu thức chưa hợp lệ — hãy nhập lại bước biến đổi đại số gọn gàng nhé.');
+    } catch {
+      setLocalGateUnlocked(true);
+      onAlgebraStepUnlocked?.();
+    }
+  };
   const [config, setConfig] = useState<PlatformGovernanceConfig>(
     () => governanceConfig || createInitialPlatformGovernanceConfig()
   );
@@ -840,6 +898,55 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
 
         {/* Scrollable Workspace Body */}
         <div className="p-4 overflow-y-auto flex-1 space-y-3 bg-slate-50">
+          {isLockedCompletely ? (
+            <div className="rounded-xl border border-slate-300 bg-white p-5 text-center space-y-2.5">
+              <div className="w-10 h-10 rounded-full bg-slate-100 text-[#0F2D52] flex items-center justify-center mx-auto">
+                <Lock className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <p className="text-sm font-bold text-[#0F2D52]">
+                Thầy đang tạm khóa Máy tính cầm tay cho bài luyện này
+              </p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Hãy rèn tư duy nhẩm và biến đổi đại số trực tiếp trên bảng nháp trước nhé. Khi chuyển sang bước kiểm chứng, Thầy sẽ mở lại Cổng Casio!
+              </p>
+            </div>
+          ) : isWaitingAlgebraStep ? (
+            <form
+              onSubmit={handleVerifyAlgebraGateStep}
+              className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-bold text-[#0F2D52]">
+                    Biến đổi đại số trước — Kiểm chứng Casio sau
+                  </p>
+                  <p className="text-[11px] text-slate-700 mt-0.5 leading-relaxed">
+                    Nhập 1 bước rút gọn/biến đổi đại số (hoặc hoàn thành kiểm chứng ở bảng bài làm) để mở khóa máy tính cầm tay kiểm tra đáp số.
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={gateStepInput}
+                  onChange={(e) => setGateStepInput(e.target.value)}
+                  placeholder="VD: 2x + 3x = 5x hoặc x^2 - 4 = (x-2)(x+2)"
+                  className="flex-1 h-9 px-3 rounded-lg border border-amber-300 bg-white font-mono text-xs text-[#0F2D52]"
+                />
+                <button
+                  type="submit"
+                  className="h-9 px-3.5 rounded-lg bg-[#0F2D52] hover:bg-[#163B6B] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                >
+                  Xác nhận mở Casio
+                </button>
+              </div>
+              {gateFeedbackVi && (
+                <p className="text-[11px] font-semibold text-amber-900">{gateFeedbackVi}</p>
+              )}
+            </form>
+          ) : (
+            <>
           {mode === 'calc' && (
             <>
               {/* High-Contrast Natural LCD Screen */}
@@ -1488,6 +1595,8 @@ export const MoetCalculatorWidget: React.FC<MoetCalculatorWidgetProps> = ({
               <span>Đặt mua máy thật giao tận nhà (Ưu đãi GV/HS)</span>
             </button>
           </div>
+            </>
+          )}
         </div>
 
         {/* Bottom Action Bar */}

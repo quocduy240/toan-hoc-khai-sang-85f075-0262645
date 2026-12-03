@@ -144,7 +144,7 @@ function zpdZoneLabel(zone: LibraryZpdZone): string {
     case 'zpd':
       return 'Vùng ZPD';
     case 'scaffold':
-      return 'Giàn Giáo';
+      return 'Trợ lực — Hạ trợ lực';
     default:
       return 'Đa vùng ZPD';
   }
@@ -1475,7 +1475,7 @@ export function ResourceLibraryHub({
                       <option value="all">Mọi vùng ZPD</option>
                       <option value="actual">Vùng Hiện Tại (Tự làm)</option>
                       <option value="zpd">Vùng Phát Triển Gần (ZPD)</option>
-                      <option value="scaffold">Vùng Giàn Giáo (Gợi mở)</option>
+                      <option value="scaffold">Trợ lực — Hạ trợ lực (Gợi mở)</option>
                     </select>
                   </label>
                 </div>

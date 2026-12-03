@@ -35,22 +35,22 @@ const GROUP_META: Array<{
 }> = [
   {
     level: 'independent',
-    titleVi: 'Nhóm 1 · Vùng Hiện tại (Độc lập)',
-    subtitleVi: 'Tự giải tốt, sẵn sàng thử thách bước mở rộng',
+    titleVi: 'Trạm Thử thách · Tự chủ (TL0)',
+    subtitleVi: 'Tự giải tốt, sẵn sàng thử thách bước mở rộng & hỗ trợ Micro-MKO',
     accentBar: 'bg-emerald-700',
     badgeCls: 'text-emerald-800 bg-emerald-50 border-emerald-200',
   },
   {
     level: 'in_zpd',
-    titleVi: 'Nhóm 2 · Vùng Phát Triển Gần (ZPD)',
-    subtitleVi: 'Trọng tâm ca học — cần giàn giáo gợi mở vừa đủ',
+    titleVi: 'Trạm Chinh phục · Vùng Phát Triển Gần (ZPD)',
+    subtitleVi: 'Trọng tâm ca học — dùng Trợ lực gợi mở vừa đủ rồi Hạ trợ lực về TL0',
     accentBar: 'bg-[#0F2D52]',
     badgeCls: 'text-[#0F2D52] bg-blue-50 border-blue-200',
   },
   {
     level: 'stuck',
-    titleVi: 'Nhóm 3 · Đang bế tắc (Cần Cầu nối)',
-    subtitleVi: 'Gặp điểm nghẽn — ưu tiên đồng bộ Bảng Liên Thông',
+    titleVi: 'Trạm Khởi động (Đường băng · Cầu nối)',
+    subtitleVi: 'Cần bài đệm trực quan — ưu tiên đồng bộ Bảng Liên Thông cùng Thầy',
     accentBar: 'bg-[#C8102E]',
     badgeCls: 'text-[#C8102E] bg-red-50 border-red-200',
   },
@@ -152,7 +152,7 @@ export function ZpdDistributionMatrix({
           minScaffoldLevel: 2,
           syncMode: 'follow-teacher',
           allowStudentDraw: true,
-          broadcastNote: 'Đã trở về bảng lớp riêng với bài củng cố nền tảng & Giàn giáo 2/3.',
+          broadcastNote: 'Đã trở về bảng lớp riêng với bài đệm trực quan & Trợ lực 2/3.',
         },
       },
       false
@@ -294,7 +294,7 @@ export function ZpdDistributionMatrix({
                   </label>
 
                   <label className="block space-y-1 text-[11px]">
-                    <span className="font-semibold text-slate-600">Giàn giáo tối thiểu:</span>
+                    <span className="font-semibold text-slate-600">Trợ lực tối thiểu (TL):</span>
                     <select
                       value={rule.minScaffoldLevel}
                       onChange={(e) =>
@@ -304,10 +304,10 @@ export function ZpdDistributionMatrix({
                       }
                       className="w-full h-8 px-2 rounded-lg border border-slate-300 bg-white text-[11px] font-mono font-semibold text-[#0F2D52]"
                     >
-                      <option value={0}>0/3 (Tự chủ hoàn toàn)</option>
-                      <option value={1}>1/3 (Gợi mở định hướng)</option>
-                      <option value={2}>2/3 (Cấu trúc / Đường phụ)</option>
-                      <option value={3}>3/3 (Khung kiểm chứng)</option>
+                      <option value={0}>TL0 (Tự chủ hoàn toàn)</option>
+                      <option value={1}>TL1 (Chạm điểm tắc)</option>
+                      <option value={2}>TL2 (Gợi mở từng bước)</option>
+                      <option value={3}>TL3 (Dẫn hướng trực quan)</option>
                     </select>
                   </label>
                 </div>

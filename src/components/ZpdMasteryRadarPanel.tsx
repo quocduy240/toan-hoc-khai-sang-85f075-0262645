@@ -30,25 +30,34 @@ interface ZpdMasteryRadarPanelProps {
 
 const ZONE_META: Record<
   ZpdMasteryItem['zpdZone'],
-  { labelVi: string; labelEn: string; barClass: string; badgeClass: string }
+  {
+    masteryCode: 'LOCKED' | 'ASSISTED_YELLOW' | 'MASTERED_BLUE';
+    labelVi: string;
+    labelEn: string;
+    barClass: string;
+    badgeClass: string;
+  }
 > = {
   frustration: {
-    labelVi: 'Cần gỡ nút thắt (<48%)',
-    labelEn: 'Needs Scaffolding (<48%)',
+    masteryCode: 'LOCKED',
+    labelVi: 'Đỏ · Cần đệm nền (<48%)',
+    labelEn: 'Red · Foundation Buffer (<48%)',
     barClass: 'bg-rose-600',
     badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
   },
   zpd_optimal: {
-    labelVi: 'Vùng ZPD tối ưu (48-81%)',
-    labelEn: 'Optimal ZPD (48-81%)',
+    masteryCode: 'ASSISTED_YELLOW',
+    labelVi: 'Vàng · Đã hiểu khi có Trợ lực (48–81%)',
+    labelEn: 'Yellow · Assisted Mastery (48–81%)',
     barClass: 'bg-amber-500',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    badgeClass: 'bg-amber-50 text-amber-900 border-amber-300',
   },
   comfort: {
-    labelVi: 'Đã làm chủ (>=82%)',
-    labelEn: 'Mastered (>=82%)',
-    barClass: 'bg-emerald-600',
-    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    masteryCode: 'MASTERED_BLUE',
+    labelVi: 'Xanh · Đã Tự chủ ở TL0 (≥82%)',
+    labelEn: 'Blue · Independent Mastery at TL0 (≥82%)',
+    barClass: 'bg-sky-600',
+    badgeClass: 'bg-sky-50 text-sky-900 border-sky-200',
   },
 };
 
@@ -200,24 +209,24 @@ export function ZpdMasteryRadarPanel({
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>{lang === 'vi' ? 'Cần gỡ nút thắt' : 'Needs Scaffolding'}</span>
+            <span>{lang === 'vi' ? 'Đỏ · Cần đệm nền' : 'Red · Foundation'}</span>
             <AlertTriangle className="w-4 h-4 text-rose-600" />
           </div>
           <p className="mt-2 font-mono text-2xl font-bold text-rose-700 tabular-nums">{frustrationCount}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>{lang === 'vi' ? 'Vùng ZPD tối ưu' : 'Optimal ZPD'}</span>
+            <span>{lang === 'vi' ? 'Vàng · Hiểu có Trợ lực' : 'Yellow · Assisted'}</span>
             <Target className="w-4 h-4 text-amber-600" />
           </div>
           <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">{zpdCount}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>{lang === 'vi' ? 'Đã làm chủ vững' : 'Mastered'}</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <span>{lang === 'vi' ? 'Xanh · Tự chủ TL0' : 'Blue · TL0 Mastered'}</span>
+            <CheckCircle2 className="w-4 h-4 text-sky-600" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">{masteredCount}</p>
+          <p className="mt-2 font-mono text-2xl font-bold text-sky-700 tabular-nums">{masteredCount}</p>
         </div>
       </div>
 

@@ -20,6 +20,13 @@ import {
 } from 'lucide-react';
 import type { LivePublicSharePolicy } from '../types/zpdWhiteboard';
 
+export interface BroadcastMediaSource {
+  id: string;
+  role: 'teacher' | 'student' | 'parent' | 'principal';
+  displayName: string;
+  stream: MediaStream;
+}
+
 interface WhipLiveStudioModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -27,6 +34,7 @@ interface WhipLiveStudioModalProps {
   initialTitle: string;
   initialGradeLabel: string;
   initialSharePolicy: LivePublicSharePolicy;
+  participantSources?: BroadcastMediaSource[];
   onSyncClassroomBroadcast?: (patch: {
     livestreamActive?: boolean;
     publicSharePolicy?: LivePublicSharePolicy;
@@ -36,6 +44,19 @@ interface WhipLiveStudioModalProps {
     cloudflareHlsUrl?: string;
   }) => void;
   onOpenPublicWatchPage?: () => void;
+}
+
+/**
+ * Hard media privacy filter executed BEFORE canvas compositor captureStream() and WHIP encoding.
+ * When `hideStudentsEnforced` is true, strips all student/parent streams and display names at source.
+ */
+export function filterCompositorSourcesForPrivacy(
+  sources: BroadcastMediaSource[] | undefined,
+  hideStudentsEnforced: boolean
+): BroadcastMediaSource[] {
+  if (!Array.isArray(sources) || sources.length === 0) return [];
+  if (!hideStudentsEnforced) return sources;
+  return sources.filter((src) => src.role === 'teacher');
 }
 
 type SimulcastPlatform = 'youtube' | 'facebook' | 'tiktok' | 'custom_rtmp';
@@ -94,6 +115,7 @@ export function WhipLiveStudioModal({
   initialTitle,
   initialGradeLabel,
   initialSharePolicy,
+  participantSources,
   onSyncClassroomBroadcast,
   onOpenPublicWatchPage,
 }: WhipLiveStudioModalProps) {
@@ -536,10 +558,33 @@ export function WhipLiveStudioModal({
       cloudflareHlsUrl: playbackUrls.hlsUrl || undefined,
     });
 
-    // 2. Capture composite stream + mic audio
+    // 2. Hard compositor-level privacy isolation BEFORE captureStream() and WHIP encoding:
+    // Filter out every student video/audio track and display name from allowed broadcast sources.
+    const allowedParticipantSources = filterCompositorSourcesForPrivacy(
+      participantSources,
+      hideStudentsMask
+    );
+    const blockedStudentCount = Math.max(
+      0,
+      (participantSources?.length ?? 0) - allowedParticipantSources.length
+    );
+
     const compositeStream = canvas.captureStream(30);
+    // Attach strictly teacher microphone audio; never attach student audio tracks when hideStudentsMask is true.
     if (micStreamRef.current) {
-      micStreamRef.current.getAudioTracks().forEach((track) => compositeStream.addTrack(track));
+      micStreamRef.current.getAudioTracks().forEach((track) => {
+        if (track.readyState === 'live') {
+          compositeStream.addTrack(track);
+        }
+      });
+    }
+    for (const src of allowedParticipantSources) {
+      if (hideStudentsMask && src.role !== 'teacher') continue;
+      src.stream.getAudioTracks().forEach((track) => {
+        if (track.readyState === 'live' && !compositeStream.getTracks().some((t) => t.id === track.id)) {
+          compositeStream.addTrack(track);
+        }
+      });
     }
 
     // 3. Start local WebM recording simultaneously as backup archive
@@ -584,7 +629,11 @@ export function WhipLiveStudioModal({
       const resp = await fetch('/api/live-suite/whip/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sdpOffer: offer.sdp }),
+        body: JSON.stringify({
+          sdpOffer: offer.sdp,
+          hideStudentsEnforced: hideStudentsMask,
+          filteredStudentSourcesCount: blockedStudentCount,
+        }),
       });
       const json = await resp.json();
       if (json.ok && json.sdpAnswer) {

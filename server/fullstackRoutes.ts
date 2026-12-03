@@ -1,3 +1,8 @@
+/**
+ * @deprecated Local Express fallback routes for AI Studio preview compatibility.
+ * Production edge routing lives in `src/worker/honoApp.ts` + `src/worker.ts` (Cloudflare Workers + Hono + Durable Objects).
+ * For local Cloudflare emulation, use `npx wrangler dev` (see `docs/CLOUDFLARE_LOCAL_DEV.md`).
+ */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
