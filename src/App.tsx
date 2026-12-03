@@ -90,6 +90,11 @@ const InteractiveZpdHandbook = lazyWithRetry(() =>
 const PersonalLearningHub = lazyWithRetry(() =>
   import('./components/PersonalLearningHub').then((m) => ({ default: m.PersonalLearningHub }))
 );
+const StandaloneExamStudioPage = lazyWithRetry(() =>
+  import('./components/StandaloneExamStudioPage').then((m) => ({
+    default: m.StandaloneExamStudioPage,
+  }))
+);
 import { downloadWeeklyReportPdf } from './utils/weeklyReportPdf';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './firebase';
@@ -113,6 +118,7 @@ type ActiveView =
   | 'zpd-stage'
   | 'schedule'
   | 'library'
+  | 'exam-studio'
   | 'recordings'
   | 'handbook'
   | 'live';
@@ -122,6 +128,7 @@ function getInitialViewFromHash(): ActiveView {
   const params = new URLSearchParams(window.location.search);
   if (params.get('watch') === 'live') return 'live';
   const hash = window.location.hash.toLowerCase();
+  if (hash.startsWith('#exam-studio') || hash.startsWith('#soan-de')) return 'exam-studio';
   if (hash.startsWith('#zpd-stage')) return 'zpd-stage';
   if (hash.startsWith('#live') || hash.startsWith('#xem-live')) return 'live';
   if (hash.startsWith('#hoc-tap') || hash.startsWith('#learning')) return 'learning';
@@ -724,6 +731,21 @@ export default function App() {
           />
         </Suspense>
         {quickJoinModalEl}
+        <OfflineIndicator lang={lang} />
+      </ErrorBoundary>
+    );
+  }
+
+  if (activeView === 'exam-studio') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={lazyFallback}>
+          <StandaloneExamStudioPage
+            authUser={authUser}
+            isVerifiedAdmin={isVerifiedAdmin}
+            onBackToLibrary={() => navigateView('library')}
+          />
+        </Suspense>
         <OfflineIndicator lang={lang} />
       </ErrorBoundary>
     );

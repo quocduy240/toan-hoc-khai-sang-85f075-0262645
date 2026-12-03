@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Calculator,
   CheckCircle2,
   Clock,
@@ -14,6 +15,8 @@ import {
   Video,
 } from 'lucide-react';
 import type { ClassroomRole } from '../types/zpdWhiteboard';
+import type { OnlineExamAssignment } from '../types/examStudioAndCommerce';
+import { isSafeDataImageUrl } from '../utils/examExportAndPrint';
 
 interface ExamQuestion {
   id: string;
@@ -143,17 +146,53 @@ export function GoogleMeetExamStage({
   const [submitting, setSubmitting] = useState(false);
   const [mySubmission, setMySubmission] = useState<MeetExamSubmission | null>(null);
   const [allSubmissions, setAllSubmissions] = useState<MeetExamSubmission[]>([]);
+  const [libraryAssignments, setLibraryAssignments] = useState<OnlineExamAssignment[]>([]);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>('default-live-15p');
   const [approvalDrafts, setApprovalDrafts] = useState<
     Record<string, { score: string; note: string }>
   >({});
   const [approvingId, setApprovingId] = useState<string | null>(null);
 
+  const selectedLibraryAssignment = useMemo(
+    () => libraryAssignments.find((a) => a.id === selectedAssignmentId) || null,
+    [libraryAssignments, selectedAssignmentId]
+  );
+
+  const activeExamTitle = selectedLibraryAssignment
+    ? `${selectedLibraryAssignment.title} (${selectedLibraryAssignment.grade})`
+    : 'Kiểm tra trực tiếp 15p chuẩn Bộ GD&ĐT (Google Meet Main Stage)';
+
+  const activeExamQuestions: ExamQuestion[] = useMemo(() => {
+    if (!selectedLibraryAssignment || !selectedLibraryAssignment.questions?.length) {
+      return LIVE_MEET_EXAM_QUESTIONS;
+    }
+    return selectedLibraryAssignment.questions.map((q, idx) => ({
+      id: q.id || `lib-q-${idx + 1}`,
+      section: q.topicTag || `Câu ${idx + 1} · Đề từ Thư viện`,
+      prompt: q.promptText || q.label || `Câu hỏi ${idx + 1}`,
+      type: q.questionType === 'multiple_choice' ? 'mcq' : 'short',
+      options: q.questionType === 'multiple_choice' ? ['A', 'B', 'C', 'D'] : undefined,
+      correctAnswer: q.expectedAnswer || '',
+      maxPoints: q.maxPoints || 2.5,
+      topicTag: q.topicTag || selectedLibraryAssignment.grade,
+    }));
+  }, [selectedLibraryAssignment]);
+
   const loadSubmissions = useCallback(async () => {
     try {
-      const res = await fetch('/api/live-suite/state');
-      if (res.ok) {
-        const json = await res.json();
+      const [liveRes, assignRes] = await Promise.all([
+        fetch('/api/live-suite/state'),
+        fetch('/api/exam-studio/assignments'),
+      ]);
+      if (liveRes.ok) {
+        const json = await liveRes.json();
         setAllSubmissions(Array.isArray(json.examSubmissions) ? json.examSubmissions : []);
+      }
+      if (assignRes.ok) {
+        const assignJson = await assignRes.json();
+        if (Array.isArray(assignJson.assignments)) {
+          setLibraryAssignments(assignJson.assignments as OnlineExamAssignment[]);
+        }
       }
     } catch {
       // ignore
@@ -203,10 +242,10 @@ export function GoogleMeetExamStage({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           roomId,
-          examTitle: 'Kiểm tra trực tiếp 15p chuẩn Bộ GD&ĐT (Google Meet Main Stage)',
+          examTitle: activeExamTitle,
           studentName,
           studentGrade,
-          questions: LIVE_MEET_EXAM_QUESTIONS,
+          questions: activeExamQuestions,
           answers,
           calculatorKeystrokes: keystrokeLog,
           tabSwitchWarnings: tabWarnings,
@@ -306,6 +345,38 @@ export function GoogleMeetExamStage({
               Về Lớp 4 Bảng ZPD
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Library Exam Selector Bridge (Exams saved from #exam-studio / ResourceLibraryHub) */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 text-xs text-[#0F2D52] min-w-0">
+          <BookOpen className="w-4 h-4 text-[#C8102E] shrink-0" />
+          <span className="font-bold whitespace-nowrap">Đề đang phát trong Phòng thi:</span>
+          <span className="text-slate-600 truncate">{activeExamTitle}</span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <select
+            value={selectedAssignmentId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setSelectedAssignmentId(nextId);
+              setAnswers({});
+              setMySubmission(null);
+              const found = libraryAssignments.find((a) => a.id === nextId);
+              setRemainSec((found?.durationMinutes || 15) * 60);
+            }}
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-[#F8FAFC] text-xs font-semibold text-[#0F2D52] max-w-[320px]"
+          >
+            <option value="default-live-15p">
+              Đề kiểm tra nhanh 15p mặc định (Google Meet)
+            </option>
+            {libraryAssignments.map((a) => (
+              <option key={a.id} value={a.id}>
+                [Thư viện] {a.title} ({a.grade} · {a.durationMinutes}p)
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -439,8 +510,39 @@ export function GoogleMeetExamStage({
                   </div>
                 </div>
 
+                {/* Embedded Figures from Exam Studio (3D, 2D Graph, BBT, QR) */}
+                {selectedLibraryAssignment?.embeddedFigures &&
+                  selectedLibraryAssignment.embeddedFigures.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5">
+                      <p className="text-xs font-bold text-[#0F2D52]">
+                        Hình minh họa đính kèm từ đề thi ({selectedLibraryAssignment.embeddedFigures.length})
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {selectedLibraryAssignment.embeddedFigures
+                          .filter((f) => isSafeDataImageUrl(f.dataUrl))
+                          .map((fig) => (
+                            <figure
+                              key={fig.id}
+                              className="bg-white rounded-lg border border-slate-200 p-2 text-center"
+                            >
+                              <img
+                                src={fig.dataUrl}
+                                alt={fig.caption || 'Hình minh họa bài thi'}
+                                className="max-h-52 w-auto mx-auto rounded"
+                              />
+                              {fig.caption && (
+                                <figcaption className="text-[11px] italic text-slate-600 mt-1">
+                                  {fig.caption}
+                                </figcaption>
+                              )}
+                            </figure>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
                 <div className="space-y-4">
-                  {LIVE_MEET_EXAM_QUESTIONS.map((q, idx) => (
+                  {activeExamQuestions.map((q, idx) => (
                     <div
                       key={q.id}
                       className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-2.5"

@@ -2429,6 +2429,7 @@ export function ResourceLibraryHub({
         isOpen={editorOpen}
         editingItemId={editingItemId}
         canPublishToCenter={canPublishToCenter}
+        isAdminUser={activeProfile.role === 'admin'}
         teacherEmail={activeProfile.email}
         teacherName={activeProfile.name}
         folders={folders}

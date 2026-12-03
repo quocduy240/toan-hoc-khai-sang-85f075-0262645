@@ -181,6 +181,7 @@ import {
 } from './src/types/library.ts';
 import {
   createInitialPlatformGovernanceConfig,
+  resolveExamStudioFeaturePolicy,
   type ActiveClassroomSessionRecord,
   type ClassroomSecurityAlert,
   type PlatformGovernanceConfig,
@@ -211,6 +212,7 @@ import {
   DEFAULT_CALCULATOR_STORE_SKUS,
   DEFAULT_DISCOUNT_VOUCHERS,
   DEFAULT_MOET_EXAM_TEMPLATES,
+  createDefaultPrintTemplateProfile,
   type AffiliatePartnerRecord,
   type AiAgentPlanSpec,
   type AiAgentTierId,
@@ -219,10 +221,12 @@ import {
   type CalculatorOrderStatus,
   type CalculatorStoreSku,
   type DiscountVoucherRule,
+  type ExamEmbeddedFigure,
   type GradedQuestionDetail,
   type MoetExamTemplate,
   type OnlineExamAssignment,
   type OnlineExamQuestionItem,
+  type PrintTemplateProfile,
   type StudentExamSubmission,
   type TeacherAgentLicense,
 } from './src/types/examStudioAndCommerce.ts';
@@ -5080,7 +5084,12 @@ function pruneStaleClassroomSessions(): void {
 }
 
 app.get('/api/platform/config', (_req: Request, res: Response) => {
-  res.json(platformGovernanceState);
+  res.json({
+    ...platformGovernanceState,
+    examStudioFeaturePolicy: resolveExamStudioFeaturePolicy(
+      platformGovernanceState.examStudioFeaturePolicy
+    ),
+  });
 });
 
 app.put('/api/platform/config', requireVerifiedAdmin, (req: Request, res: Response) => {
@@ -5221,6 +5230,9 @@ app.put('/api/platform/config', requireVerifiedAdmin, (req: Request, res: Respon
           ? body.classroomControlPolicy.allowTeacherOverrideMicPolicy
           : platformGovernanceState.classroomControlPolicy.allowTeacherOverrideMicPolicy,
     },
+    examStudioFeaturePolicy: resolveExamStudioFeaturePolicy(
+      body.examStudioFeaturePolicy ?? platformGovernanceState.examStudioFeaturePolicy
+    ),
     updatedAt: nowIso,
   };
 
@@ -8216,6 +8228,42 @@ app.post('/api/exam-studio/assignments', requireVerifiedStaff, (req: Request, re
           },
         ];
 
+  const sanitizedFigures: ExamEmbeddedFigure[] = Array.isArray(body.embeddedFigures)
+    ? body.embeddedFigures
+        .slice(0, 16)
+        .filter((f) => {
+          const url = typeof f?.dataUrl === 'string' ? f.dataUrl.trim() : '';
+          return (
+            url.length > 0 &&
+            url.length <= 2_500_000 &&
+            (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(url) ||
+              (/^data:image\/svg\+xml;charset=utf-8,/i.test(url) &&
+                !/<script|on[a-z]+\s*=|javascript:/i.test(decodeURIComponent(url.slice(33)))))
+          );
+        })
+        .map((f, idx) => ({
+          id: cleanText(f.id, 40) || `fig-${idx + 1}`,
+          kind:
+            f.kind === 'geometry_3d' ||
+            f.kind === 'graph_2d' ||
+            f.kind === 'variation_table' ||
+            f.kind === 'hand_sketch' ||
+            f.kind === 'essay_grid' ||
+            f.kind === 'meet_qr'
+              ? f.kind
+              : 'geometry_3d',
+          dataUrl: f.dataUrl.trim(),
+          align:
+            f.align === 'left' || f.align === 'right' || f.align === 'float-right'
+              ? f.align
+              : 'center',
+          widthPercent: Math.max(25, Math.min(100, Math.round(Number(f.widthPercent) || 65))),
+          caption: cleanText(f.caption, 200),
+          metaSummary: cleanText(f.metaSummary, 160) || undefined,
+          createdAt: cleanText(f.createdAt, 40) || new Date().toISOString(),
+        }))
+    : [];
+
   const assignment: OnlineExamAssignment = {
     id: `assign-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
     resourceId: cleanText(body.resourceId, 80) || 'custom-exam',
@@ -8229,12 +8277,159 @@ app.post('/api/exam-studio/assignments', requireVerifiedStaff, (req: Request, re
     gradingMode:
       body.gradingMode === 'teacher_manual' ? 'teacher_manual' : 'ai_then_teacher_approve',
     questions,
+    embeddedFigures: sanitizedFigures.length > 0 ? sanitizedFigures : undefined,
     createdAt: new Date().toISOString(),
   };
 
   onlineAssignmentsStore = [assignment, ...onlineAssignmentsStore.slice(0, 49)];
   saveJsonFile(ONLINE_ASSIGNMENTS_FILE, onlineAssignmentsStore);
   res.status(201).json({ ok: true, assignment });
+});
+
+// --- 23E. Personalized Print Templates for Exam Studio (#exam-studio) ---
+const EXAM_PRINT_TEMPLATES_FILE = path.resolve(__dirname, '.tks-exam-print-templates.json');
+let examPrintTemplatesStore: PrintTemplateProfile[] = loadJsonFile(EXAM_PRINT_TEMPLATES_FILE, [
+  createDefaultPrintTemplateProfile('system@toankhaisang.app'),
+]);
+
+function isSafeExamDataImage(url: unknown): string {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 1_200_000) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+app.get('/api/exam-studio/print-templates', (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const email = authUser?.email?.toLowerCase() || '';
+  const visible = examPrintTemplatesStore.filter(
+    (t) =>
+      t.isDefault ||
+      t.ownerEmail === 'system@toankhaisang.app' ||
+      (email && t.ownerEmail.toLowerCase() === email) ||
+      Boolean(authUser?.isAdmin)
+  );
+  res.json({
+    templates: visible.length > 0 ? visible : [createDefaultPrintTemplateProfile('system@toankhaisang.app')],
+    policy: resolveExamStudioFeaturePolicy(platformGovernanceState.examStudioFeaturePolicy),
+  });
+});
+
+app.post('/api/exam-studio/print-templates', requireVerifiedStaff, (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser!;
+  const body = (req.body || {}) as Partial<PrintTemplateProfile>;
+  const policy = resolveExamStudioFeaturePolicy(platformGovernanceState.examStudioFeaturePolicy);
+
+  // Determine whether teacher has Pro license or Admin privilege
+  const license = teacherAgentLicensesStore[authUser.email.toLowerCase()];
+  const isProTier =
+    authUser.isAdmin ||
+    Boolean(license && license.status === 'active' && license.planId !== 'free_basic');
+
+  const allowAdvanced = isProTier
+    ? policy.features.advancedPrintTemplates.enabledForPro
+    : policy.features.advancedPrintTemplates.enabledForFree;
+  const allowOmrAndKey = isProTier
+    ? policy.features.answerKeyAndOmrExport.enabledForPro
+    : policy.features.answerKeyAndOmrExport.enabledForFree;
+
+  const ownerEmail = authUser.email.toLowerCase();
+  const requestedId = cleanText(body.id, 64);
+  const existingIdx = requestedId
+    ? examPrintTemplatesStore.findIndex(
+        (t) => t.id === requestedId && (t.ownerEmail.toLowerCase() === ownerEmail || authUser.isAdmin)
+      )
+    : -1;
+
+  if (existingIdx === -1 && !allowAdvanced) {
+    const ownedCount = examPrintTemplatesStore.filter(
+      (t) => !t.isDefault && t.ownerEmail.toLowerCase() === ownerEmail
+    ).length;
+    if (ownedCount >= policy.freeMaxSavedPrintTemplates) {
+      res.status(403).json({
+        error: `Tài khoản thường được lưu tối đa ${policy.freeMaxSavedPrintTemplates} mẫu trang in cá nhân. Nâng cấp gói AI Pro để lưu không giới hạn mẫu in, Logo & Watermark.`,
+        code: 'FREE_TEMPLATE_LIMIT_REACHED',
+      });
+      return;
+    }
+  }
+
+  const name = cleanText(body.name, 96);
+  if (!name) {
+    res.status(400).json({ error: 'Vui lòng nhập tên Mẫu trang in.' });
+    return;
+  }
+
+  const margins = body.marginsMm || { top: 18, bottom: 18, left: 20, right: 16 };
+  const clampMm = (v: unknown, fallback: number) =>
+    Math.max(8, Math.min(35, Math.round(Number(v) || fallback)));
+
+  const profile: PrintTemplateProfile = {
+    id:
+      existingIdx >= 0
+        ? examPrintTemplatesStore[existingIdx].id
+        : `ptpl-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    name,
+    ownerEmail,
+    paperSize: body.paperSize === 'A5' ? 'A5' : 'A4',
+    orientation: body.orientation === 'landscape' ? 'landscape' : 'portrait',
+    marginsMm: {
+      top: clampMm(margins.top, 18),
+      bottom: clampMm(margins.bottom, 18),
+      left: clampMm(margins.left, 20),
+      right: clampMm(margins.right, 16),
+    },
+    columns: body.columns === 2 ? 2 : 1,
+    fontFamily: body.fontFamily === 'sans' ? 'sans' : 'serif',
+    fontSizePt: Math.max(10, Math.min(16, Math.round(Number(body.fontSizePt) || 13))),
+    departmentHeader: cleanText(body.departmentHeader, 120) || 'SỞ GIÁO DỤC VÀ ĐÀO TẠO',
+    schoolHeader: cleanText(body.schoolHeader, 120) || 'TRUNG TÂM TOÁN HỌC KHAI SÁNG',
+    examTitleBanner: cleanText(body.examTitleBanner, 140) || 'ĐỀ KIỂM TRA MÔN TOÁN',
+    examCodeLabel: cleanText(body.examCodeLabel, 48) || 'Mã đề: 101',
+    durationLabel: cleanText(body.durationLabel, 120) || 'Thời gian làm bài: 90 phút',
+    showStudentInfoLines: body.showStudentInfoLines !== false,
+    showScoreBox: body.showScoreBox !== false,
+    showPageNumbers: body.showPageNumbers !== false,
+    footerNote: cleanText(body.footerNote, 180) || 'Toán Học Khai Sáng · toankhaisang.app',
+    logoDataUrl: allowAdvanced ? isSafeExamDataImage(body.logoDataUrl) : '',
+    watermarkText: allowAdvanced ? cleanText(body.watermarkText, 60) : '',
+    includeAnswerKeyPage: allowOmrAndKey ? Boolean(body.includeAnswerKeyPage) : false,
+    includeOmrBubbleSheet: allowOmrAndKey ? Boolean(body.includeOmrBubbleSheet) : false,
+    isDefault: false,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (existingIdx >= 0) {
+    examPrintTemplatesStore[existingIdx] = profile;
+  } else {
+    examPrintTemplatesStore = [profile, ...examPrintTemplatesStore.slice(0, 99)];
+  }
+  saveJsonFile(EXAM_PRINT_TEMPLATES_FILE, examPrintTemplatesStore);
+  res.status(existingIdx >= 0 ? 200 : 201).json({ ok: true, template: profile });
+});
+
+app.delete('/api/exam-studio/print-templates/:id', requireVerifiedStaff, (req: Request, res: Response) => {
+  const authUser = (req as AuthenticatedRequest).authUser!;
+  const id = cleanText(req.params.id, 64);
+  const target = examPrintTemplatesStore.find((t) => t.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Không tìm thấy mẫu trang in.' });
+    return;
+  }
+  if (target.isDefault) {
+    res.status(400).json({ error: 'Không thể xóa mẫu mặc định hệ thống.' });
+    return;
+  }
+  if (!authUser.isAdmin && target.ownerEmail.toLowerCase() !== authUser.email.toLowerCase()) {
+    res.status(403).json({ error: 'Bạn chỉ có thể xóa mẫu trang in do chính mình tạo.' });
+    return;
+  }
+  examPrintTemplatesStore = examPrintTemplatesStore.filter((t) => t.id !== id);
+  saveJsonFile(EXAM_PRINT_TEMPLATES_FILE, examPrintTemplatesStore);
+  res.json({ ok: true, deletedId: id });
 });
 
 app.post('/api/exam-studio/submissions', async (req: Request, res: Response) => {

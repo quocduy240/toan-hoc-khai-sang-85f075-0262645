@@ -72,6 +72,114 @@ export interface OnlineExamQuestionItem {
   topicTag: string;
 }
 
+export type ExamFigureAlign = 'left' | 'center' | 'right' | 'float-right';
+
+export type ExamFigureKind =
+  | 'geometry_3d'
+  | 'graph_2d'
+  | 'variation_table'
+  | 'hand_sketch'
+  | 'essay_grid'
+  | 'meet_qr';
+
+export interface ExamEmbeddedFigure {
+  id: string;
+  kind: ExamFigureKind;
+  /** Safe data:image/png, data:image/jpeg, or data:image/svg+xml URL */
+  dataUrl: string;
+  align: ExamFigureAlign;
+  /** 25 to 100 percentage of printable column width */
+  widthPercent: number;
+  caption: string;
+  metaSummary?: string;
+  createdAt: string;
+}
+
+export type PrintPaperSize = 'A4' | 'A5';
+export type PrintOrientation = 'portrait' | 'landscape';
+
+export interface PrintTemplateProfile {
+  id: string;
+  name: string;
+  ownerEmail: string;
+  paperSize: PrintPaperSize;
+  orientation: PrintOrientation;
+  marginsMm: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+  };
+  columns: 1 | 2;
+  fontFamily: 'serif' | 'sans';
+  fontSizePt: number;
+  departmentHeader: string;
+  schoolHeader: string;
+  examTitleBanner: string;
+  examCodeLabel: string;
+  durationLabel: string;
+  showStudentInfoLines: boolean;
+  showScoreBox: boolean;
+  showPageNumbers: boolean;
+  footerNote: string;
+  /** Pro features */
+  logoDataUrl?: string;
+  watermarkText?: string;
+  includeAnswerKeyPage: boolean;
+  includeOmrBubbleSheet: boolean;
+  isDefault?: boolean;
+  updatedAt: string;
+}
+
+export function createDefaultPrintTemplateProfile(ownerEmail = ''): PrintTemplateProfile {
+  return {
+    id: 'tpl-default-moet-a4',
+    name: 'Mẫu chuẩn Bộ GD&ĐT (A4 · 1 cột)',
+    ownerEmail,
+    paperSize: 'A4',
+    orientation: 'portrait',
+    marginsMm: { top: 18, bottom: 18, left: 20, right: 16 },
+    columns: 1,
+    fontFamily: 'serif',
+    fontSizePt: 13,
+    departmentHeader: 'SỞ GIÁO DỤC VÀ ĐÀO TẠO',
+    schoolHeader: 'TRUNG TÂM TOÁN HỌC KHAI SÁNG',
+    examTitleBanner: 'ĐỀ KIỂM TRA CHẤT LƯỢNG MÔN TOÁN',
+    examCodeLabel: 'Mã đề: 101',
+    durationLabel: 'Thời gian làm bài: 90 phút (không kể thời gian phát đề)',
+    showStudentInfoLines: true,
+    showScoreBox: true,
+    showPageNumbers: true,
+    footerNote: 'Toán Học Khai Sáng · toankhaisang.app — Học bản chất, vững tư duy',
+    logoDataUrl: '',
+    watermarkText: '',
+    includeAnswerKeyPage: false,
+    includeOmrBubbleSheet: false,
+    isDefault: true,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export interface ExamStudioDraftPayload {
+  draftId: string;
+  title: string;
+  grade: string;
+  folderId: string;
+  groupName: string;
+  accessLevel: 'free' | 'member';
+  durationMinutes: number;
+  summary: string;
+  contentMarkdown: string;
+  latexFormula: string;
+  sourceDocUrl: string;
+  selectedTemplateId: string;
+  embeddedFigures: ExamEmbeddedFigure[];
+  printTemplate: PrintTemplateProfile;
+  publishAsOnlineExam: boolean;
+  meetRoomId: string;
+  updatedAt: string;
+}
+
 export interface OnlineExamAssignment {
   id: string;
   resourceId: string;
@@ -84,6 +192,8 @@ export interface OnlineExamAssignment {
   dueDateLabel: string;
   gradingMode: 'ai_then_teacher_approve' | 'teacher_manual';
   questions: OnlineExamQuestionItem[];
+  embeddedFigures?: ExamEmbeddedFigure[];
+  printTemplate?: PrintTemplateProfile;
   createdAt: string;
 }
 

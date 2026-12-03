@@ -580,6 +580,141 @@ export function createEdgeHonoApp<E extends HonoWorkerEnv>(
     }
   });
 
+  // ===========================================================================
+  // 5. Personalized Print Templates for Exam Studio (#exam-studio) — D1 Backed
+  // ===========================================================================
+  app.get('/api/exam-studio/print-templates', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    if (!c.env.DB) {
+      return c.json({ templates: [] }, 200, headers);
+    }
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+    const email = authCtx?.email?.toLowerCase() || '';
+    const isAdmin = authCtx?.role === 'admin' || authCtx?.role === 'superadmin';
+    try {
+      const res = isAdmin
+        ? await c.env.DB.prepare(
+            `SELECT payload_json FROM exam_print_templates ORDER BY is_default DESC, updated_at DESC LIMIT 60`
+          ).all()
+        : await c.env.DB.prepare(
+            `SELECT payload_json FROM exam_print_templates
+             WHERE is_default = 1 OR owner_email = 'system@toankhaisang.app' OR owner_email = ?
+             ORDER BY is_default DESC, updated_at DESC LIMIT 60`
+          )
+            .bind(email)
+            .all();
+      const templates = (res.results ?? [])
+        .map((row) => {
+          try {
+            return JSON.parse(String(row.payload_json || '{}'));
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+      return c.json({ templates }, 200, headers);
+    } catch {
+      return c.json({ templates: [] }, 200, headers);
+    }
+  });
+
+  app.post('/api/exam-studio/print-templates', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+    if (!isStaffRole(authCtx)) {
+      return c.json({ ok: false, error: 'Teacher or admin authentication required.' }, 403, headers);
+    }
+    if (!c.env.DB) {
+      return c.json({ ok: false, error: 'D1 database binding is not configured.' }, 503, headers);
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON payload.' }, 400, headers);
+    }
+    const name = cleanStr(body.name, 96);
+    if (!name) {
+      return c.json({ ok: false, error: 'Template name is required.' }, 400, headers);
+    }
+    const ownerEmail = (authCtx?.email || '').toLowerCase();
+    const id = cleanStr(body.id, 64) || `ptpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const paperSize = body.paperSize === 'A5' ? 'A5' : 'A4';
+    const orientation = body.orientation === 'landscape' ? 'landscape' : 'portrait';
+    const columnsCount = body.columns === 2 ? 2 : 1;
+    const updatedAt = new Date().toISOString();
+    const sanitizedProfile = {
+      ...body,
+      id,
+      name,
+      ownerEmail,
+      paperSize,
+      orientation,
+      columns: columnsCount,
+      isDefault: false,
+      updatedAt,
+    };
+
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO exam_print_templates (
+           id, owner_email, name, paper_size, orientation, columns_count, payload_json, is_default, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           paper_size = excluded.paper_size,
+           orientation = excluded.orientation,
+           columns_count = excluded.columns_count,
+           payload_json = excluded.payload_json,
+           updated_at = excluded.updated_at`
+      )
+        .bind(id, ownerEmail, name, paperSize, orientation, columnsCount, JSON.stringify(sanitizedProfile), updatedAt)
+        .run();
+      return c.json({ ok: true, template: sanitizedProfile }, 200, headers);
+    } catch {
+      return c.json({ ok: false, error: 'Failed to save print template.' }, 500, headers);
+    }
+  });
+
+  app.delete('/api/exam-studio/print-templates/:id', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+    if (!isStaffRole(authCtx)) {
+      return c.json({ ok: false, error: 'Teacher or admin authentication required.' }, 403, headers);
+    }
+    if (!c.env.DB) {
+      return c.json({ ok: false, error: 'D1 database binding is not configured.' }, 503, headers);
+    }
+    const id = cleanStr(c.req.param('id'), 64);
+    const ownerEmail = (authCtx?.email || '').toLowerCase();
+    const isAdmin = authCtx?.role === 'admin' || authCtx?.role === 'superadmin';
+    try {
+      if (isAdmin) {
+        await c.env.DB.prepare(`DELETE FROM exam_print_templates WHERE id = ? AND is_default = 0`)
+          .bind(id)
+          .run();
+      } else {
+        await c.env.DB.prepare(
+          `DELETE FROM exam_print_templates WHERE id = ? AND owner_email = ? AND is_default = 0`
+        )
+          .bind(id, ownerEmail)
+          .run();
+      }
+      return c.json({ ok: true, deletedId: id }, 200, headers);
+    } catch {
+      return c.json({ ok: false, error: 'Failed to delete print template.' }, 500, headers);
+    }
+  });
+
   // All remaining /api/* routes delegate cleanly to the unified Edge API dispatcher (100% backward compatible)
   app.all('/api/*', async (c) => {
     const authCtx = await resolveEdgeAuthContext(

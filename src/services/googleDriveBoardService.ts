@@ -261,3 +261,97 @@ export function parseGoogleDriveShareLink(rawUrl: string): {
     thumbnailUrl: `https://drive.google.com/thumbnail?id=${fileId}&sz=w1200`,
   };
 }
+
+export interface UploadedDriveExamFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  webViewLink: string;
+}
+
+/**
+ * Uploads an authored exam HTML document directly to the teacher's personal Google Drive
+ * using the least-privilege `drive.file` scope (token kept strictly in memory).
+ * When `targetFormat === 'google_doc'`, Google Drive automatically converts the HTML
+ * into an editable native Google Doc preserving math text, tables, and embedded images.
+ */
+export async function uploadExamDocumentToGoogleDrive(params: {
+  title: string;
+  htmlContent: string;
+  targetFormat: 'google_doc' | 'word_doc';
+  accessToken?: string | null;
+}): Promise<UploadedDriveExamFile> {
+  let token = params.accessToken || cachedDriveAccessToken;
+  if (!token) {
+    const connected = await connectPersonalGoogleDrive();
+    token = connected.accessToken;
+  }
+
+  const safeTitle = params.title.trim().slice(0, 120) || 'De_Thi_Toan_Khai_Sang';
+  const isGoogleDoc = params.targetFormat === 'google_doc';
+  const fileName = isGoogleDoc
+    ? safeTitle
+    : safeTitle.toLowerCase().endsWith('.doc')
+      ? safeTitle
+      : `${safeTitle}.doc`;
+
+  const metadata = {
+    name: fileName,
+    mimeType: isGoogleDoc ? 'application/vnd.google-apps.document' : 'application/msword',
+  };
+
+  const boundary = `tks_exam_boundary_${Date.now().toString(36)}`;
+  const mediaContentType = isGoogleDoc ? 'text/html; charset=UTF-8' : 'application/msword; charset=UTF-8';
+  const multipartBody = [
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    JSON.stringify(metadata),
+    `--${boundary}`,
+    `Content-Type: ${mediaContentType}`,
+    '',
+    params.htmlContent,
+    `--${boundary}--`,
+  ].join('\r\n');
+
+  const res = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body: multipartBody,
+    }
+  );
+
+  if (res.status === 401 || res.status === 403) {
+    cachedDriveAccessToken = null;
+    throw new Error('Phiên Google Drive đã hết hạn hoặc thiếu quyền lưu tệp. Vui lòng bấm lại để kết nối Google Drive.');
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Không thể đẩy đề thi lên Google Drive (${res.status}). ${errText.slice(0, 140)}`);
+  }
+
+  const data = (await res.json()) as {
+    id?: string;
+    name?: string;
+    mimeType?: string;
+    webViewLink?: string;
+  };
+  const fileId = data.id || '';
+  const fallbackLink = isGoogleDoc
+    ? `https://docs.google.com/document/d/${fileId}/edit`
+    : `https://drive.google.com/file/d/${fileId}/view`;
+
+  return {
+    id: fileId,
+    name: data.name || fileName,
+    mimeType: data.mimeType || metadata.mimeType,
+    webViewLink: data.webViewLink || fallbackLink,
+  };
+}
+

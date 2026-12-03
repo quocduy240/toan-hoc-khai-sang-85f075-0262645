@@ -2,6 +2,7 @@ import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import {
   createInitialPlatformGovernanceConfig,
+  resolveExamStudioFeaturePolicy,
   type ActiveClassroomSessionRecord,
   type ClassroomSecurityAlert,
   type PlatformGovernanceConfig,
@@ -72,6 +73,7 @@ export async function fetchPlatformGovernanceConfig(): Promise<PlatformGovernanc
             ...defaults.classroomControlPolicy,
             ...(data.classroomControlPolicy || {}),
           },
+          examStudioFeaturePolicy: resolveExamStudioFeaturePolicy(data.examStudioFeaturePolicy),
         };
       }
     }

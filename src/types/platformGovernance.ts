@@ -63,6 +63,146 @@ export interface ClassroomControlPolicy {
   allowTeacherOverrideMicPolicy: boolean;
 }
 
+export type ExamStudioFeatureKey =
+  | 'openInNewTab'
+  | 'geometry3dInsert'
+  | 'graph2dInsert'
+  | 'variationTableAndSketch'
+  | 'meetExamQrInsert'
+  | 'advancedPrintTemplates'
+  | 'answerKeyAndOmrExport'
+  | 'wordAndDriveExport'
+  | 'multiPlatformShare';
+
+export interface ExamStudioFeatureToggle {
+  enabledForFree: boolean;
+  enabledForPro: boolean;
+}
+
+export interface ExamStudioFeaturePolicy {
+  freeMaxSavedPrintTemplates: number;
+  features: Record<ExamStudioFeatureKey, ExamStudioFeatureToggle>;
+}
+
+export const EXAM_STUDIO_FEATURE_META: Array<{
+  key: ExamStudioFeatureKey;
+  label: string;
+  description: string;
+  category: 'workspace' | 'illustration' | 'print_export';
+}> = [
+  {
+    key: 'openInNewTab',
+    label: 'Mở toàn màn hình ở Tab mới (#exam-studio)',
+    description: 'Mở trình soạn thảo đề thi độc lập toàn màn hình, tự đồng bộ bản nháp hai chiều.',
+    category: 'workspace',
+  },
+  {
+    key: 'geometry3dInsert',
+    label: 'Chèn Hình học 3D tương tác (xoay góc & thiết diện)',
+    description: 'Vẽ chóp, lăng trụ, nón, trụ, cầu 3D rồi chụp nét chèn vào vị trí & kích thước tùy chọn.',
+    category: 'illustration',
+  },
+  {
+    key: 'graph2dInsert',
+    label: 'Chèn Đồ thị 2D chuẩn SGK (Mafs)',
+    description: 'Nhập biểu thức hàm số, chỉnh miền tọa độ, xuất ảnh vector sắc nét chèn vào đề.',
+    category: 'illustration',
+  },
+  {
+    key: 'variationTableAndSketch',
+    label: 'Bảng biến thiên · Vẽ tay · Khung tự luận có dòng kẻ',
+    description: 'Tạo nhanh bảng biến thiên x, y′, y; vẽ tay hình phẳng; chèn khung tự luận học sinh.',
+    category: 'illustration',
+  },
+  {
+    key: 'meetExamQrInsert',
+    label: 'Chèn Mã QR Phòng thi Google Meet',
+    description: 'Tạo mã QR nhúng góc đề giấy/PDF giúp học sinh quét vào ngay phòng thi Google Meet.',
+    category: 'illustration',
+  },
+  {
+    key: 'advancedPrintTemplates',
+    label: 'Mẫu Trang in Nâng cao (Logo, Watermark & Không giới hạn mẫu)',
+    description: 'Tài khoản thường có sẵn cá nhân hóa cơ bản + 1 mẫu in; mục này mở Logo, Watermark và lưu không giới hạn mẫu.',
+    category: 'print_export',
+  },
+  {
+    key: 'answerKeyAndOmrExport',
+    label: 'Xuất Phiếu tô trắc nghiệm (OMR) & Bảng Đáp án tách trang',
+    description: 'Tự động sinh trang Phiếu tô trắc nghiệm chuẩn Bộ GD&ĐT và trang Đáp án/Thang điểm riêng.',
+    category: 'print_export',
+  },
+  {
+    key: 'wordAndDriveExport',
+    label: 'Tải về file .doc & Lưu thẳng lên Google Drive (Google Docs)',
+    description: 'Xuất tệp .doc tương thích MS Word hoặc đẩy trực tiếp thành Google Docs trên Drive cá nhân.',
+    category: 'print_export',
+  },
+  {
+    key: 'multiPlatformShare',
+    label: 'Nút Chia sẻ đa nền tảng (Zalo, Facebook, Liên kết & QR)',
+    description: 'Chia sẻ đề thi hoặc học liệu mới tạo tới nhóm phụ huynh, lớp học và đồng nghiệp.',
+    category: 'workspace',
+  },
+];
+
+export function createDefaultExamStudioFeaturePolicy(): ExamStudioFeaturePolicy {
+  return {
+    freeMaxSavedPrintTemplates: 1,
+    features: {
+      openInNewTab: { enabledForFree: true, enabledForPro: true },
+      geometry3dInsert: { enabledForFree: false, enabledForPro: true },
+      graph2dInsert: { enabledForFree: true, enabledForPro: true },
+      variationTableAndSketch: { enabledForFree: true, enabledForPro: true },
+      meetExamQrInsert: { enabledForFree: true, enabledForPro: true },
+      advancedPrintTemplates: { enabledForFree: false, enabledForPro: true },
+      answerKeyAndOmrExport: { enabledForFree: false, enabledForPro: true },
+      wordAndDriveExport: { enabledForFree: true, enabledForPro: true },
+      multiPlatformShare: { enabledForFree: true, enabledForPro: true },
+    },
+  };
+}
+
+export function resolveExamStudioFeaturePolicy(
+  partial?: Partial<ExamStudioFeaturePolicy> | null
+): ExamStudioFeaturePolicy {
+  const defaults = createDefaultExamStudioFeaturePolicy();
+  if (!partial) return defaults;
+  const mergedFeatures: Record<ExamStudioFeatureKey, ExamStudioFeatureToggle> = {
+    ...defaults.features,
+  };
+  if (partial.features) {
+    for (const key of Object.keys(defaults.features) as ExamStudioFeatureKey[]) {
+      const incoming = partial.features[key];
+      if (incoming) {
+        mergedFeatures[key] = {
+          enabledForFree: Boolean(incoming.enabledForFree),
+          enabledForPro: Boolean(incoming.enabledForPro),
+        };
+      }
+    }
+  }
+  return {
+    freeMaxSavedPrintTemplates:
+      typeof partial.freeMaxSavedPrintTemplates === 'number' &&
+      Number.isFinite(partial.freeMaxSavedPrintTemplates)
+        ? Math.max(0, Math.min(20, Math.round(partial.freeMaxSavedPrintTemplates)))
+        : defaults.freeMaxSavedPrintTemplates,
+    features: mergedFeatures,
+  };
+}
+
+export function isExamStudioFeatureAllowed(
+  policy: ExamStudioFeaturePolicy | undefined | null,
+  featureKey: ExamStudioFeatureKey,
+  tier: 'free' | 'pro'
+): boolean {
+  const resolved = resolveExamStudioFeaturePolicy(policy);
+  const toggle = resolved.features[featureKey];
+  if (!toggle) return tier === 'pro';
+  return tier === 'pro' ? toggle.enabledForPro : toggle.enabledForFree;
+}
+
 export interface PlatformGovernanceConfig {
   moetRegulationRef: string;
   examModeLockEnabled: boolean;
@@ -70,6 +210,7 @@ export interface PlatformGovernanceConfig {
   securityPolicy: ClassroomSecurityPolicy;
   socialSharePolicy: SocialSharePolicy;
   classroomControlPolicy: ClassroomControlPolicy;
+  examStudioFeaturePolicy?: ExamStudioFeaturePolicy;
   updatedAt: string;
 }
 
@@ -272,6 +413,7 @@ export function createInitialPlatformGovernanceConfig(): PlatformGovernanceConfi
       emergencyMicMaxDurationSec: 20,
       allowTeacherOverrideMicPolicy: true,
     },
+    examStudioFeaturePolicy: createDefaultExamStudioFeaturePolicy(),
     updatedAt: now,
   };
 }

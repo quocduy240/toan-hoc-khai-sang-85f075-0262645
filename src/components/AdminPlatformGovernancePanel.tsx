@@ -15,9 +15,12 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  EXAM_STUDIO_FEATURE_META,
   createInitialPlatformGovernanceConfig,
+  resolveExamStudioFeaturePolicy,
   type ActiveClassroomSessionRecord,
   type ClassroomSecurityAlert,
+  type ExamStudioFeatureKey,
   type MoetCalculatorEngineProfile,
   type MoetCalculatorModel,
   type PlatformGovernanceConfig,
@@ -918,6 +921,117 @@ export const AdminPlatformGovernancePanel: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* SECTION 5: EXAM STUDIO (#exam-studio) FREE vs PAID / AI PRO FEATURE MATRIX */}
+      {(() => {
+        const examPolicy = resolveExamStudioFeaturePolicy(config.examStudioFeaturePolicy);
+        const toggleFeature = (key: ExamStudioFeatureKey, tier: 'free' | 'pro', value: boolean) => {
+          setConfig({
+            ...config,
+            examStudioFeaturePolicy: {
+              ...examPolicy,
+              features: {
+                ...examPolicy.features,
+                [key]: {
+                  ...examPolicy.features[key],
+                  ...(tier === 'free' ? { enabledForFree: value } : { enabledForPro: value }),
+                },
+              },
+            },
+          });
+        };
+
+        return (
+          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#0F2D52]">
+                  Phân Quyền Trình Soạn Thảo Đề Thi (#exam-studio) — Miễn Phí vs Trả Phí / AI Pro
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Admin quyết định bật/tắt độc lập từng công cụ minh họa (3D, Đồ thị 2D, Bảng biến thiên/Vẽ tay, Mã QR Meet), mẫu trang in nâng cao, phiếu tô OMR và xuất file cho tài khoản Thường và gói Trả phí / AI Pro.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#0F2D52] bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+                  <span>Giới hạn Mẫu In (Tài khoản Thường):</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    value={examPolicy.freeMaxSavedPrintTemplates}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        examStudioFeaturePolicy: {
+                          ...examPolicy,
+                          freeMaxSavedPrintTemplates: Math.max(
+                            0,
+                            Math.min(20, Number(e.target.value) || 0)
+                          ),
+                        },
+                      })
+                    }
+                    className="w-14 h-7 px-2 rounded border border-slate-300 bg-white font-mono text-center text-xs"
+                  />
+                  <span>mẫu</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-xs text-left border-collapse">
+                <thead>
+                  <tr className="bg-[#F8FAFC] border-b border-slate-200 text-[#0F2D52]">
+                    <th className="py-2.5 px-3.5 font-bold">Tính năng &amp; Công cụ Soạn Đề</th>
+                    <th className="py-2.5 px-3 font-bold text-center w-36">
+                      Tài khoản Thường (Miễn phí)
+                    </th>
+                    <th className="py-2.5 px-3 font-bold text-center w-40">
+                      Gói Trả phí / AI Pro
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {EXAM_STUDIO_FEATURE_META.map((item) => {
+                    const row = examPolicy.features[item.key];
+                    return (
+                      <tr key={item.key} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3.5">
+                          <p className="font-semibold text-[#0F2D52]">{item.label}</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{item.description}</p>
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={row.enabledForFree}
+                              onChange={(e) => toggleFeature(item.key, 'free', e.target.checked)}
+                              className="w-4 h-4 accent-[#0F2D52]"
+                            />
+                            <span>{row.enabledForFree ? 'Cho dùng' : 'Khóa'}</span>
+                          </label>
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-[#C8102E]">
+                            <input
+                              type="checkbox"
+                              checked={row.enabledForPro}
+                              onChange={(e) => toggleFeature(item.key, 'pro', e.target.checked)}
+                              className="w-4 h-4 accent-[#C8102E]"
+                            />
+                            <span>{row.enabledForPro ? 'Mở Pro' : 'Tắt'}</span>
+                          </label>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })()}
 
       <MoetCalculatorWidget
         isOpen={previewCalcOpen}
