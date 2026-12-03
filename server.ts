@@ -102,9 +102,21 @@ import {
   type WhiteboardPage,
   type WhiteboardStroke,
   type WhiteboardTool,
+  type ZpdAudioRouteState,
+  type ZpdAudioRouteTarget,
   type ZpdDistributionMap,
   type ZpdDistributionRule,
+  type SfuPublishedTrackEntry,
+  type RaisedHandEntry,
 } from './src/types/zpdWhiteboard.ts';
+import {
+  createEdgeSfuSession,
+  generateEdgeTurnCredentials,
+  getEdgeStreamLiveInputInfo,
+  proxyEdgeSfuTracks,
+  proxyEdgeWhipOffer,
+  type CloudflareMediaEnv,
+} from './src/worker/cloudflareMedia.ts';
 import {
   BASE_BOARD_IDS,
   DEFAULT_SAVED_CLUSTER_PRESETS,
@@ -2486,6 +2498,9 @@ interface ZpdPeerConnection {
 interface ZpdRoomRuntime {
   state: SharedClassroomState;
   connections: Map<string, ZpdPeerConnection>;
+  audioRoute: ZpdAudioRouteState;
+  sfuTracks: Map<string, SfuPublishedTrackEntry>;
+  raisedHands: Map<string, RaisedHandEntry>;
   wsBackpressureDrops: number;
   lastActivityMs: number;
   emergencyTimer?: ReturnType<typeof setTimeout>;
@@ -2605,6 +2620,15 @@ function getOrCreateZpdRoom(roomId: string): ZpdRoomRuntime {
     room = {
       state: createInitialZpdRoomState(safeId),
       connections: new Map(),
+      audioRoute: {
+        target: 'all',
+        label: 'Phát cả 4 khối (Tất cả)',
+        allowedSpeakerPeerIds: [],
+        updatedBy: 'Hệ thống',
+        updatedAt: new Date().toISOString(),
+      },
+      sfuTracks: new Map(),
+      raisedHands: new Map(),
       wsBackpressureDrops: 0,
       lastActivityMs: Date.now(),
     };
@@ -10998,12 +11022,12 @@ app.put('/api/infra/cloudflare/routing', requireVerifiedAdmin, (req: Request, re
 });
 
 app.post('/api/cloudflare/turn/credentials', async (_req: Request, res: Response) => {
-  const result = await generateCloudflareTurnCredentials();
+  const result = await generateEdgeTurnCredentials(process.env as unknown as CloudflareMediaEnv);
   res.json(result);
 });
 
 app.post('/api/cloudflare/sfu/session', async (_req: Request, res: Response) => {
-  const result = await createCloudflareSfuSession();
+  const result = await createEdgeSfuSession(process.env as unknown as CloudflareMediaEnv);
   res.status(result.ok ? 200 : result.configured ? 502 : 200).json(result);
 });
 
@@ -11018,13 +11042,13 @@ app.post('/api/cloudflare/sfu/tracks', async (req: Request, res: Response) => {
     rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
       ? (rawPayload as Record<string, unknown>)
       : {};
-  const result = await proxyCloudflareSfuTracks(sessionId, payload);
+  const action = req.body?.action === 'renegotiate' ? 'renegotiate' : 'tracks';
+  const result = await proxyEdgeSfuTracks(process.env as unknown as CloudflareMediaEnv, sessionId, payload, action);
   res.status(result.status).json(result.data);
 });
 
-app.post('/api/cloudflare/stream/live-input', requireVerifiedStaff, async (req: Request, res: Response) => {
-  const title = cleanText(String(req.body?.title || 'Lớp Học 4 Bảng ZPD · Toán Học Khai Sáng'), 140);
-  const result = await createOrGetCloudflareStreamLiveInput(title);
+app.post('/api/cloudflare/stream/live-input', requireVerifiedStaff, async (_req: Request, res: Response) => {
+  const result = await getEdgeStreamLiveInputInfo(process.env as unknown as CloudflareMediaEnv);
   res.json(result);
 });
 
@@ -11152,8 +11176,8 @@ app.post('/api/live-suite/whip/proxy', requireVerifiedStaff, async (req: Request
     res.status(400).json({ ok: false, error: 'Thiếu SDP Offer hợp lệ từ trình duyệt.' });
     return;
   }
-  const result = await proxyWhipOfferToCloudflare({ sdpOffer, whipUrl });
-  res.json(result);
+  const result = await proxyEdgeWhipOffer(process.env as unknown as CloudflareMediaEnv, { sdpOffer, whipUrl });
+  res.status(result.status || 200).json(result);
 });
 
 app.get('/api/live-suite/watch/chat', (_req: Request, res: Response) => {
@@ -11409,6 +11433,9 @@ async function startServer() {
         peerId,
         state: room.state,
         peers: getRoomPeers(room),
+        audioRoute: room.audioRoute,
+        sfuTracks: Array.from(room.sfuTracks.values()),
+        raisedHands: Array.from(room.raisedHands.values()),
       },
     };
     ws.send(JSON.stringify(initEvent));
@@ -13037,15 +13064,161 @@ async function startServer() {
           });
           break;
         }
+
+        case 'audio:route': {
+          if (!conn.canActAsTeacher) return;
+          const allowedTargets = new Set<ZpdAudioRouteTarget>([
+            'all',
+            'cluster-1',
+            'cluster-2',
+            'cluster-3',
+            'cluster-4',
+            'bridge',
+          ]);
+          const nextTarget =
+            typeof msg.payload?.target === 'string' && allowedTargets.has(msg.payload.target as ZpdAudioRouteTarget)
+              ? (msg.payload.target as ZpdAudioRouteTarget)
+              : 'all';
+          const ROUTE_LABELS: Record<ZpdAudioRouteTarget, string> = {
+            all: 'Phát cả 4 khối (Tất cả)',
+            'cluster-1': 'Chỉ Bảng 1',
+            'cluster-2': 'Chỉ Bảng 2',
+            'cluster-3': 'Chỉ Bảng 3',
+            'cluster-4': 'Chỉ Bảng 4',
+            bridge: 'Nhóm Cứu trợ ZPD',
+          };
+          const nowIso = new Date().toISOString();
+          room.state.version += 1;
+          room.audioRoute = {
+            target: nextTarget,
+            label: cleanText(msg.payload?.label, 80) || ROUTE_LABELS[nextTarget],
+            allowedSpeakerPeerIds: Array.isArray(msg.payload?.allowedSpeakerPeerIds)
+              ? msg.payload.allowedSpeakerPeerIds.filter((x): x is string => typeof x === 'string').slice(0, 12)
+              : room.audioRoute.allowedSpeakerPeerIds,
+            updatedBy: conn.peer.displayName,
+            updatedAt: nowIso,
+          };
+          broadcastToRoom(room, {
+            type: 'audio:routed',
+            payload: {
+              version: room.state.version,
+              audioRoute: room.audioRoute,
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'sfu:track_announce': {
+          const sessionId = cleanText(msg.payload?.sessionId, 128);
+          const trackNames = Array.isArray(msg.payload?.trackNames)
+            ? msg.payload.trackNames.map((t) => cleanText(t, 128)).filter(Boolean).slice(0, 6)
+            : [];
+          if (!sessionId || trackNames.length === 0) return;
+          const nowIso = new Date().toISOString();
+          room.state.version += 1;
+          room.sfuTracks.set(peerId, {
+            peerId,
+            sessionId,
+            trackNames,
+            role: conn.peer.role,
+            displayName: cleanText(msg.payload?.displayName, 80) || conn.peer.displayName,
+            clusterId: cleanText(msg.payload?.clusterId, 32) || undefined,
+            hasAudio: msg.payload?.hasAudio !== false,
+            hasVideo: Boolean(msg.payload?.hasVideo),
+            updatedAt: nowIso,
+          });
+          broadcastToRoom(room, {
+            type: 'sfu:tracks_updated',
+            payload: {
+              version: room.state.version,
+              tracks: Array.from(room.sfuTracks.values()),
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
+
+        case 'sfu:track_remove': {
+          if (room.sfuTracks.delete(peerId)) {
+            const nowIso = new Date().toISOString();
+            room.state.version += 1;
+            broadcastToRoom(room, {
+              type: 'sfu:tracks_updated',
+              payload: {
+                version: room.state.version,
+                tracks: Array.from(room.sfuTracks.values()),
+                updatedAt: nowIso,
+              },
+            });
+          }
+          break;
+        }
+
+        case 'hand:toggle': {
+          const raised = Boolean(msg.payload?.raised);
+          const targetPeerId =
+            conn.canActAsTeacher && typeof msg.payload?.targetPeerId === 'string' && msg.payload.targetPeerId.trim()
+              ? cleanText(msg.payload.targetPeerId, 80)
+              : peerId;
+          const nowIso = new Date().toISOString();
+          if (!raised) {
+            room.raisedHands.delete(targetPeerId);
+          } else {
+            const targetConn = room.connections.get(targetPeerId) || conn;
+            room.raisedHands.set(targetPeerId, {
+              peerId: targetPeerId,
+              displayName: cleanText(msg.payload?.displayName, 80) || targetConn.peer.displayName,
+              studentId: cleanText(msg.payload?.studentId, 48) || targetConn.peer.studentId,
+              clusterId: cleanText(msg.payload?.clusterId, 32) || undefined,
+              raisedAt: nowIso,
+            });
+          }
+          room.state.version += 1;
+          broadcastToRoom(room, {
+            type: 'hand:updated',
+            payload: {
+              version: room.state.version,
+              raisedHands: Array.from(room.raisedHands.values()),
+              updatedAt: nowIso,
+            },
+          });
+          break;
+        }
       }
     });
 
     ws.on('close', () => {
       room.connections.delete(peerId);
+      const sfuChanged = room.sfuTracks.delete(peerId);
+      const handChanged = room.raisedHands.delete(peerId);
+      const nowIso = new Date().toISOString();
       broadcastToRoom(room, {
         type: 'presence:update',
         payload: { peers: getRoomPeers(room) },
       });
+      if (sfuChanged) {
+        room.state.version += 1;
+        broadcastToRoom(room, {
+          type: 'sfu:tracks_updated',
+          payload: {
+            version: room.state.version,
+            tracks: Array.from(room.sfuTracks.values()),
+            updatedAt: nowIso,
+          },
+        });
+      }
+      if (handChanged) {
+        room.state.version += 1;
+        broadcastToRoom(room, {
+          type: 'hand:updated',
+          payload: {
+            version: room.state.version,
+            raisedHands: Array.from(room.raisedHands.values()),
+            updatedAt: nowIso,
+          },
+        });
+      }
     });
   });
 

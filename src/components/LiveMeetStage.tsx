@@ -31,7 +31,9 @@ import {
   type ClientWsEvent,
   type LiveTransportMode,
   type MicGovernanceState,
+  type RaisedHandEntry,
   type RoomCapacitySnapshot,
+  type SfuPublishedTrackEntry,
   type StreamDropReasonCode,
   type StreamHealthSnapshot,
   type StreamQualityPreference,
@@ -39,11 +41,17 @@ import {
   type TeacherAudioTargetScope,
   type TeacherLiveBroadcastState,
   type WebRtcSignalPayload,
+  type ZpdAudioRouteState,
+  type ZpdAudioRouteTarget,
 } from '../types/zpdWhiteboard';
 import type {
   IncomingWebRtcSignal,
   RealtimeConnectionStatus,
 } from '../services/zpdRealtimeService';
+import {
+  publishStreamToCloudflareSfu,
+  pullRemoteTracksFromCloudflareSfu,
+} from '../services/cloudflareSfuClient';
 import {
   RECONNECT_BACKOFF_MS,
   STREAM_QUALITY_PROFILES,
@@ -76,6 +84,19 @@ interface LiveMeetStageProps {
   onMediaStatusChange: (active: boolean) => void;
   onOpenLiveShare?: () => void;
   onOpenGoogleMeetAddon?: () => void;
+  audioRoute?: ZpdAudioRouteState;
+  sfuTracks?: SfuPublishedTrackEntry[];
+  raisedHands?: RaisedHandEntry[];
+  onRouteAudio?: (target: ZpdAudioRouteTarget) => void;
+  onAnnounceSfuTrack?: (track: {
+    sessionId: string;
+    trackNames: string[];
+    clusterId?: string;
+    hasAudio?: boolean;
+    hasVideo?: boolean;
+  }) => void;
+  onRemoveSfuTrack?: () => void;
+  onToggleRaisedHand?: (raised: boolean, targetPeerId?: string) => void;
 }
 
 const DEFAULT_ICE_CONFIG: RTCConfiguration = {
@@ -145,11 +166,28 @@ export function LiveMeetStage({
   onMediaStatusChange,
   onOpenLiveShare,
   onOpenGoogleMeetAddon,
+  audioRoute = {
+    target: 'all',
+    label: 'Phát cả 4 khối (Tất cả)',
+    allowedSpeakerPeerIds: [],
+    updatedBy: 'Hệ thống',
+    updatedAt: '',
+  },
+  sfuTracks = [],
+  raisedHands = [],
+  onRouteAudio,
+  onAnnounceSfuTrack,
+  onRemoveSfuTrack,
+  onToggleRaisedHand,
 }: LiveMeetStageProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const sfuPublishPcRef = useRef<RTCPeerConnection | null>(null);
+  const sfuPullPcRef = useRef<RTCPeerConnection | null>(null);
+  const sfuSessionIdRef = useRef<string | null>(null);
+  const lastPulledSfuKeyRef = useRef<string>('');
   const prevEmergencyIdRef = useRef<string | null>(null);
   const iceConfigRef = useRef<RTCConfiguration>(DEFAULT_ICE_CONFIG);
   const prevStatsSampleRef = useRef<{ bytes: number; ts: number }>({ bytes: 0, ts: 0 });
@@ -162,6 +200,8 @@ export function LiveMeetStage({
     liveBroadcast.streamQualityPolicy || 'auto'
   );
   const activeTierRef = useRef<StreamQualityTier>('720p');
+  const [studentAudioUnlocked, setStudentAudioUnlocked] = useState<boolean>(roleView !== 'student');
+  const [sfuActiveSessionId, setSfuActiveSessionId] = useState<string | null>(null);
 
   const [camOn, setCamOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
@@ -743,12 +783,71 @@ export function LiveMeetStage({
       pc.close();
     }
     peerConnectionsRef.current.clear();
+    if (sfuPublishPcRef.current) {
+      sfuPublishPcRef.current.close();
+      sfuPublishPcRef.current = null;
+    }
+    if (sfuPullPcRef.current) {
+      sfuPullPcRef.current.close();
+      sfuPullPcRef.current = null;
+    }
+    sfuSessionIdRef.current = null;
+    lastPulledSfuKeyRef.current = '';
+    setSfuActiveSessionId(null);
+    onRemoveSfuTrack?.();
     setRemoteStreams([]);
     setCamOn(false);
     setMicOn(false);
     setScreenOn(false);
     onMediaStatusChange(false);
-  }, [clearReconnectTimers, onMediaStatusChange]);
+  }, [clearReconnectTimers, onMediaStatusChange, onRemoveSfuTrack]);
+
+  // Automatically pull announced remote Cloudflare SFU tracks from teacher/students
+  useEffect(() => {
+    const remoteSfuTracks = sfuTracks.filter((t) => t.peerId !== selfPeerId);
+    const sigKey = remoteSfuTracks
+      .map((t) => `${t.peerId}:${t.sessionId}:${(t.trackNames || []).join(',')}`)
+      .sort()
+      .join('|');
+    if (sigKey === lastPulledSfuKeyRef.current) return;
+    lastPulledSfuKeyRef.current = sigKey;
+
+    if (sfuPullPcRef.current) {
+      sfuPullPcRef.current.close();
+      sfuPullPcRef.current = null;
+    }
+    if (remoteSfuTracks.length === 0) return;
+
+    let cancelled = false;
+    void pullRemoteTracksFromCloudflareSfu(
+      remoteSfuTracks,
+      iceConfigRef.current.iceServers || DEFAULT_ICE_CONFIG.iceServers || [],
+      (peerId, name, role, stream) => {
+        if (cancelled) return;
+        const safeRole: ClassroomRole =
+          role === 'teacher' || role === 'parent' || role === 'principal' ? role : 'student';
+        setRemoteStreams((prev) => {
+          const exists = prev.some((r) => r.peerId === peerId);
+          if (exists) {
+            return prev.map((r) => (r.peerId === peerId ? { ...r, stream } : r));
+          }
+          return [...prev, { peerId, name, role: safeRole, stream }];
+        });
+      }
+    ).then((res) => {
+      if (cancelled) {
+        res.pc?.close();
+        return;
+      }
+      if (res.ok && res.pc) {
+        sfuPullPcRef.current = res.pc;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sfuTracks, selfPeerId]);
 
   // Automatically enforce Teacher Mic Governance on Student audio tracks
   useEffect(() => {
@@ -998,6 +1097,35 @@ export function LiveMeetStage({
       if (isTeacher) onUpdateBroadcast({ cameraOn: hasVid, micOn: hasAud });
       await broadcastOfferToPeers(stream);
       applyQualityTierToConnections(activeTierRef.current);
+
+      // Publish single uplink to Cloudflare Realtime SFU when SFU mode is active
+      if (currentTransportMode === 'cloudflare_sfu') {
+        if (sfuPublishPcRef.current) {
+          sfuPublishPcRef.current.close();
+          sfuPublishPcRef.current = null;
+        }
+        const pubRes = await publishStreamToCloudflareSfu(
+          stream,
+          iceConfigRef.current.iceServers || DEFAULT_ICE_CONFIG.iceServers || [],
+          sfuSessionIdRef.current
+        );
+        if (pubRes.ok && pubRes.pc && pubRes.sessionId) {
+          sfuPublishPcRef.current = pubRes.pc;
+          sfuSessionIdRef.current = pubRes.sessionId;
+          setSfuActiveSessionId(pubRes.sessionId);
+          const clusterId = activeStudentBoardId.replace('board-', 'cluster-');
+          const trackNames = (pubRes.publishedTracks || []).map((pt) => pt.trackName);
+          if (trackNames.length > 0) {
+            onAnnounceSfuTrack?.({
+              sessionId: pubRes.sessionId,
+              trackNames,
+              clusterId: isTeacher ? 'all' : clusterId,
+              hasAudio: hasAud,
+              hasVideo: hasVid,
+            });
+          }
+        }
+      }
     } catch {
       setMediaError(
         'Không tìm thấy thiết bị Camera/Micro hoặc quyền trình duyệt đang bị chặn. Quyền điều phối âm thanh & Bảng Toán vẫn hoạt động đồng bộ.'
@@ -1112,6 +1240,43 @@ export function LiveMeetStage({
   }
 
   const privateTargetStudent = students.find((s) => s.id === liveBroadcast.privateStudentId);
+
+  // Map student's assigned board (board-1..board-4) to ZPD audio cluster (cluster-1..cluster-4)
+  const studentClusterId = activeStudentBoardId.startsWith('board-')
+    ? (`cluster-${activeStudentBoardId.slice('board-'.length)}` as ZpdAudioRouteTarget)
+    : 'cluster-1';
+  const studentHearsTeacher =
+    !isStudent ||
+    audioRoute.target === 'all' ||
+    audioRoute.target === studentClusterId ||
+    audioRoute.target === 'bridge';
+  const isSelfHandRaisedLive = Boolean(
+    selfPeerId && raisedHands.some((h) => h.peerId === selfPeerId)
+  );
+
+  const AUDIO_ROUTE_OPTIONS: Array<{ id: ZpdAudioRouteTarget; label: string; scope: TeacherAudioTargetScope }> = [
+    { id: 'all', label: 'Cả 4 khối', scope: 'all' },
+    { id: 'cluster-1', label: 'Bảng 1', scope: 'board-1' },
+    { id: 'cluster-2', label: 'Bảng 2', scope: 'board-2' },
+    { id: 'cluster-3', label: 'Bảng 3', scope: 'board-3' },
+    { id: 'cluster-4', label: 'Bảng 4', scope: 'board-4' },
+    { id: 'bridge', label: 'Cứu trợ ZPD', scope: 'bridge' },
+  ];
+
+  const handleUnlockStudentAudio = () => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        void ctx.resume().then(() => ctx.close()).catch(() => {});
+      }
+    } catch {
+      // Ignore if AudioContext unavailable
+    }
+    setStudentAudioUnlocked(true);
+  };
 
   // Cooldown list for Teacher to unlock a student's 2nd emergency turn anytime
   const lockedEmergencyStudents = Object.entries(micGovernance.emergencyCooldownUntilByStudent)
@@ -1237,6 +1402,117 @@ export function LiveMeetStage({
                 <span>Ngắt</span>
               </button>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* 4-GRADE ZPD AUDIO ROUTER BAR (TEACHER) & ZERO-FRICTION ENTRY BAR (STUDENT) */}
+      <div className="px-4 py-2.5 bg-[#0A2240] border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5">
+        {isTeacher ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-300 mr-1 whitespace-nowrap">
+              Định tuyến giọng 4 khối:
+            </span>
+            {AUDIO_ROUTE_OPTIONS.map((opt) => {
+              const active = audioRoute.target === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onRouteAudio?.(opt.id);
+                    onUpdateBroadcast({ audioScope: opt.scope });
+                  }}
+                  className={`h-8 px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap border ${
+                    active
+                      ? 'bg-[#C8102E] border-[#E02442] text-white'
+                      : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/15'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+            {sfuActiveSessionId && (
+              <span className="ml-1 text-[11px] font-medium text-emerald-300 tabular-nums whitespace-nowrap">
+                · SFU Live ({sfuTracks.length} luồng)
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2.5 w-full justify-between">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {studentHearsTeacher ? (
+                <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                  <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {audioRoute.target === 'all'
+                      ? 'Đang nghe Thầy giảng chung cả 4 khối'
+                      : `Đang nghe Thầy kèm trực tiếp (${AUDIO_ROUTE_OPTIONS.find((o) => o.id === audioRoute.target)?.label || audioRoute.target})`}
+                  </span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-amber-200 font-medium">
+                  <VolumeX className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Thầy đang giảng riêng cho{' '}
+                    {AUDIO_ROUTE_OPTIONS.find((o) => o.id === audioRoute.target)?.label || audioRoute.target} ·
+                    Âm thanh tự tách để em tập trung làm bài
+                  </span>
+                </span>
+              )}
+            </div>
+
+            {isStudent && (
+              <div className="flex flex-wrap items-center gap-2">
+                {!studentAudioUnlocked && (
+                  <button
+                    type="button"
+                    onClick={handleUnlockStudentAudio}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Bật âm thanh nghe Thầy giảng</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onToggleRaisedHand?.(!isSelfHandRaisedLive)}
+                  className={`min-h-[44px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap border ${
+                    isSelfHandRaisedLive
+                      ? 'bg-amber-500 border-amber-400 text-slate-950'
+                      : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
+                  }`}
+                >
+                  <Hand className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{isSelfHandRaisedLive ? 'Đã giơ tay (Bấm để hạ)' : 'Giơ tay phát biểu'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {isTeacher && raisedHands.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-amber-300 font-semibold tabular-nums whitespace-nowrap">
+              Giơ tay ({raisedHands.length}):
+            </span>
+            {raisedHands.slice(0, 4).map((h) => (
+              <span
+                key={h.peerId}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-100"
+              >
+                <span className="font-medium">{h.displayName}</span>
+                {h.clusterId && <span className="text-amber-300/80">· {h.clusterId.replace('cluster-', 'Bảng ')}</span>}
+                <button
+                  type="button"
+                  onClick={() => onToggleRaisedHand?.(false, h.peerId)}
+                  className="text-[11px] underline text-white hover:text-amber-200 cursor-pointer"
+                >
+                  Hạ tay
+                </button>
+              </span>
+            ))}
           </div>
         )}
       </div>
@@ -1795,15 +2071,29 @@ export function LiveMeetStage({
           </div>
         )}
 
-        {remoteStreams.map((rs) => (
-          <RemoteVideoTile key={rs.peerId} name={rs.name} stream={rs.stream} />
-        ))}
+        {remoteStreams.map((rs) => {
+          const shouldMuteRemote =
+            isStudent && (!studentAudioUnlocked || (rs.role === 'teacher' && !studentHearsTeacher));
+          return (
+            <RemoteVideoTile
+              key={rs.peerId}
+              name={rs.name}
+              stream={rs.stream}
+              muted={shouldMuteRemote}
+              isolatedNote={
+                isStudent && rs.role === 'teacher' && !studentHearsTeacher
+                  ? 'Đang tách âm khối khác'
+                  : undefined
+              }
+            />
+          );
+        })}
 
         <div className="flex-1 min-w-[220px] flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium">
               <Users className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Trong phòng ({peers.length}):</span>
+              <span className="tabular-nums">Trong phòng ({peers.length}):</span>
             </span>
             {peers.slice(0, 8).map((p) => (
               <span
@@ -1848,7 +2138,17 @@ export function LiveMeetStage({
   );
 }
 
-function RemoteVideoTile({ name, stream }: { name: string; stream: MediaStream }) {
+function RemoteVideoTile({
+  name,
+  stream,
+  muted = false,
+  isolatedNote,
+}: {
+  name: string;
+  stream: MediaStream;
+  muted?: boolean;
+  isolatedNote?: string;
+}) {
   const ref = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     if (ref.current) ref.current.srcObject = stream;
@@ -1856,10 +2156,15 @@ function RemoteVideoTile({ name, stream }: { name: string; stream: MediaStream }
 
   return (
     <div className="w-44 h-24 rounded-lg overflow-hidden border border-emerald-400/40 bg-slate-900 relative shrink-0">
-      <video ref={ref} autoPlay playsInline className="w-full h-full object-cover" />
+      <video ref={ref} autoPlay playsInline muted={muted} className="w-full h-full object-cover" />
       <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[10px] text-white font-medium">
         {name}
       </span>
+      {isolatedNote && (
+        <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-amber-950/85 text-[9px] text-amber-200 font-semibold">
+          {isolatedNote}
+        </span>
+      )}
     </div>
   );
 }

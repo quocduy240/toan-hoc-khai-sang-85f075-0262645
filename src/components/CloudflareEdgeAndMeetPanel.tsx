@@ -23,6 +23,7 @@ import {
   Wifi,
   Zap,
 } from 'lucide-react';
+import { CloudflareRealtimeStreamControlCenter } from './CloudflareRealtimeStreamControlCenter';
 
 type VideoTransportMode = 'google_meet_addon' | 'cloudflare_sfu' | 'p2p_cloudflare_stun';
 type MediaStorageTarget = 'cloudflare_r2' | 'local';
@@ -384,11 +385,22 @@ export function CloudflareEdgeAndMeetPanel({
     }
   };
 
-  if (loading || !data || !draft) {
+  if (loading) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-600 flex items-center gap-2">
-        <RefreshCw className="w-4 h-4 animate-spin text-[#0F2D52]" aria-hidden="true" />
-        <span>Đang đọc trạng thái hạ tầng Cloudflare D1 · KV · R2 & Google Meet Add-on...</span>
+      <div className="space-y-5">
+        <CloudflareRealtimeStreamControlCenter onOpenPublicLiveWatch={onOpenPublicLiveWatch} />
+        <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-600 flex items-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-[#0F2D52]" aria-hidden="true" />
+          <span>Đang đọc trạng thái hạ tầng Cloudflare D1 · KV · R2 &amp; Google Meet Add-on...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data || !draft || !data.inventory) {
+    return (
+      <div className="space-y-5">
+        <CloudflareRealtimeStreamControlCenter onOpenPublicLiveWatch={onOpenPublicLiveWatch} />
       </div>
     );
   }
@@ -422,6 +434,8 @@ export function CloudflareEdgeAndMeetPanel({
 
   return (
     <div className="space-y-5">
+      <CloudflareRealtimeStreamControlCenter onOpenPublicLiveWatch={onOpenPublicLiveWatch} />
+
       {/* Header Banner */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">

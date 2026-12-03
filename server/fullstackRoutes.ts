@@ -9,6 +9,19 @@ import {
   requireVerifiedUser,
   type AuthenticatedRequest,
 } from './securityGuard.ts';
+import {
+  DEFAULT_CLOUDFLARE_MEDIA_SETTINGS,
+  buildCloudflareMediaStatusSummary,
+  buildStreamPlaybackUrls,
+  resolvePublicMediaIds,
+  syncCloudflareStreamOutputCreate,
+  syncCloudflareStreamOutputDelete,
+  syncCloudflareStreamOutputToggle,
+  verifyCloudflareStreamWebhookSignature,
+  type CloudflareMediaEnv,
+  type CloudflareMediaSettings,
+  type SimulcastPlatform,
+} from '../src/worker/cloudflareMedia.ts';
 
 export interface LocalRbacUser {
   uid: string;
@@ -79,6 +92,7 @@ interface FullstackStoreData {
   orders: LocalOrder[];
   payments: LocalPayment[];
   zpdMastery: LocalZpdMasteryRecord[];
+  cloudflareMediaSettings: CloudflareMediaSettings;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -94,12 +108,30 @@ function loadStore(): FullstackStoreData {
         orders: Array.isArray(parsed.orders) ? parsed.orders : [],
         payments: Array.isArray(parsed.payments) ? parsed.payments : [],
         zpdMastery: Array.isArray(parsed.zpdMastery) ? parsed.zpdMastery : [],
+        cloudflareMediaSettings: {
+          ...DEFAULT_CLOUDFLARE_MEDIA_SETTINGS,
+          ...(parsed.cloudflareMediaSettings || {}),
+          publicChannelLinks: {
+            ...DEFAULT_CLOUDFLARE_MEDIA_SETTINGS.publicChannelLinks,
+            ...(parsed.cloudflareMediaSettings?.publicChannelLinks || {}),
+          },
+          outputs: Array.isArray(parsed.cloudflareMediaSettings?.outputs)
+            ? parsed.cloudflareMediaSettings.outputs
+            : [],
+        },
       };
     }
   } catch {
     // Initialize clean empty store
   }
-  return { rbacUsers: [], auditLogs: [], orders: [], payments: [], zpdMastery: [] };
+  return {
+    rbacUsers: [],
+    auditLogs: [],
+    orders: [],
+    payments: [],
+    zpdMastery: [],
+    cloudflareMediaSettings: { ...DEFAULT_CLOUDFLARE_MEDIA_SETTINGS, outputs: [] },
+  };
 }
 
 function saveStore(store: FullstackStoreData): void {
@@ -519,5 +551,177 @@ export function registerFullstackRoutes(app: Express): void {
     } catch {
       res.status(502).json({ ok: false, error: 'Không thể kết nối dịch vụ AI lúc này.' });
     }
+  });
+
+  // 7. Cloudflare Realtime SFU + Stream Live Simulcast + Auto-VOD Settings & Outputs
+  const envView = () => process.env as unknown as CloudflareMediaEnv;
+
+  app.get('/api/cloudflare/media/config', (req: Request, res: Response) => {
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const isStaff = Boolean(authUser && (authUser.isAdmin || authUser.isTeacher));
+    const store = loadStore();
+    const summary = buildCloudflareMediaStatusSummary(envView(), store.cloudflareMediaSettings);
+    if (!isStaff) {
+      res.json({
+        ...summary,
+        settings: {
+          ...summary.settings,
+          outputs: summary.settings.outputs.map((o) => ({
+            ...o,
+            rtmpUrl: '',
+            maskedKeyHint: '',
+          })),
+        },
+      });
+      return;
+    }
+    res.json(summary);
+  });
+
+  app.put('/api/cloudflare/media/settings', requireVerifiedStaff, (req: Request, res: Response) => {
+    const authReq = req as AuthenticatedRequest;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const store = loadStore();
+    const prev = store.cloudflareMediaSettings;
+    const allowedRoutes = new Set(['all', 'cluster-1', 'cluster-2', 'cluster-3', 'cluster-4', 'bridge']);
+    const defaultAudioRoute =
+      typeof body.defaultAudioRoute === 'string' && allowedRoutes.has(body.defaultAudioRoute)
+        ? (body.defaultAudioRoute as CloudflareMediaSettings['defaultAudioRoute'])
+        : prev.defaultAudioRoute;
+    const videoQuality: '720p30' | '1080p30' =
+      body.videoQuality === '1080p30' ? '1080p30' : body.videoQuality === '720p30' ? '720p30' : prev.videoQuality;
+    const rawLinks = (body.publicChannelLinks && typeof body.publicChannelLinks === 'object'
+      ? body.publicChannelLinks
+      : {}) as Record<string, unknown>;
+
+    store.cloudflareMediaSettings = {
+      ...prev,
+      defaultAudioRoute,
+      autoHideStudents: typeof body.autoHideStudents === 'boolean' ? body.autoHideStudents : prev.autoHideStudents,
+      videoQuality,
+      autoArchiveVod: typeof body.autoArchiveVod === 'boolean' ? body.autoArchiveVod : prev.autoArchiveVod,
+      publicChannelLinks: {
+        youtube: typeof rawLinks.youtube === 'string' ? cleanStr(rawLinks.youtube, 300) : prev.publicChannelLinks.youtube,
+        facebook: typeof rawLinks.facebook === 'string' ? cleanStr(rawLinks.facebook, 300) : prev.publicChannelLinks.facebook,
+        tiktok: typeof rawLinks.tiktok === 'string' ? cleanStr(rawLinks.tiktok, 300) : prev.publicChannelLinks.tiktok,
+        zalo: typeof rawLinks.zalo === 'string' ? cleanStr(rawLinks.zalo, 300) : prev.publicChannelLinks.zalo,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    appendAudit(store, authReq, 'cloudflare_media.settings_update', 'cloudflare_media', 'settings');
+    saveStore(store);
+    res.json({ ok: true, settings: store.cloudflareMediaSettings });
+  });
+
+  app.get('/api/cloudflare/stream/outputs', requireVerifiedStaff, (_req: Request, res: Response) => {
+    const store = loadStore();
+    res.json({ ok: true, outputs: store.cloudflareMediaSettings.outputs });
+  });
+
+  app.post('/api/cloudflare/stream/outputs', requireVerifiedStaff, async (req: Request, res: Response) => {
+    const authReq = req as AuthenticatedRequest;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const created = await syncCloudflareStreamOutputCreate(envView(), {
+      platform: cleanStr(body.platform, 32, 'youtube') as SimulcastPlatform,
+      label: cleanStr(body.label, 120),
+      rtmpUrl: cleanStr(body.rtmpUrl, 300),
+      streamKey: cleanStr(body.streamKey, 300),
+      publicUrl: cleanStr(body.publicUrl, 300),
+      enabled: body.enabled !== false,
+    });
+    if (!created.ok || !created.record) {
+      res.status(400).json({ ok: false, error: created.error || 'Không thể tạo kênh phát đa nền tảng.' });
+      return;
+    }
+    const store = loadStore();
+    store.cloudflareMediaSettings = {
+      ...store.cloudflareMediaSettings,
+      outputs: [
+        created.record,
+        ...store.cloudflareMediaSettings.outputs.filter((o) => o.uid !== created.record!.uid),
+      ],
+      updatedAt: new Date().toISOString(),
+    };
+    appendAudit(store, authReq, 'stream_output.create', 'cloudflare_stream_outputs', created.record.uid);
+    saveStore(store);
+    res.status(201).json({
+      ok: true,
+      output: created.record,
+      outputs: store.cloudflareMediaSettings.outputs,
+      warning: created.cloudflareWarning,
+    });
+  });
+
+  app.patch('/api/cloudflare/stream/outputs/:uid', requireVerifiedStaff, async (req: Request, res: Response) => {
+    const authReq = req as AuthenticatedRequest;
+    const outputUid = cleanStr(req.params.uid, 128);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const enabled = body.enabled !== false;
+    const toggleRes = await syncCloudflareStreamOutputToggle(envView(), outputUid, enabled);
+    if (!toggleRes.ok) {
+      res.status(502).json({ ok: false, error: toggleRes.error || 'Lỗi bật/tắt kênh phát trên Cloudflare Stream.' });
+      return;
+    }
+    const store = loadStore();
+    const nowIso = new Date().toISOString();
+    store.cloudflareMediaSettings.outputs = store.cloudflareMediaSettings.outputs.map((o) =>
+      o.uid === outputUid
+        ? {
+            ...o,
+            enabled,
+            label: typeof body.label === 'string' ? cleanStr(body.label, 120, o.label) : o.label,
+            publicUrl: typeof body.publicUrl === 'string' ? cleanStr(body.publicUrl, 300) : o.publicUrl,
+            updatedAt: nowIso,
+          }
+        : o
+    );
+    store.cloudflareMediaSettings.updatedAt = nowIso;
+    appendAudit(store, authReq, 'stream_output.toggle', 'cloudflare_stream_outputs', outputUid);
+    saveStore(store);
+    res.json({ ok: true, outputs: store.cloudflareMediaSettings.outputs });
+  });
+
+  app.delete('/api/cloudflare/stream/outputs/:uid', requireVerifiedStaff, async (req: Request, res: Response) => {
+    const authReq = req as AuthenticatedRequest;
+    const outputUid = cleanStr(req.params.uid, 128);
+    await syncCloudflareStreamOutputDelete(envView(), outputUid);
+    const store = loadStore();
+    store.cloudflareMediaSettings.outputs = store.cloudflareMediaSettings.outputs.filter((o) => o.uid !== outputUid);
+    store.cloudflareMediaSettings.updatedAt = new Date().toISOString();
+    appendAudit(store, authReq, 'stream_output.delete', 'cloudflare_stream_outputs', outputUid);
+    saveStore(store);
+    res.json({ ok: true, outputs: store.cloudflareMediaSettings.outputs });
+  });
+
+  app.post('/api/cloudflare/stream/webhook', async (req: Request, res: Response) => {
+    const webhookSecret = (process.env.CLOUDFLARE_STREAM_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret) {
+      res.status(503).json({
+        ok: false,
+        error: 'CLOUDFLARE_STREAM_WEBHOOK_SECRET chưa được cấu hình trên máy chủ.',
+      });
+      return;
+    }
+    const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+    const sigHeader = String(req.headers['webhook-signature'] || '');
+    const valid = await verifyCloudflareStreamWebhookSignature(webhookSecret, sigHeader, rawBody);
+    if (!valid) {
+      res.status(401).json({ ok: false, error: 'Invalid Cloudflare Stream Webhook-Signature.' });
+      return;
+    }
+    const payload = (typeof req.body === 'object' && req.body ? req.body : {}) as Record<string, unknown>;
+    const uid = cleanStr(payload.uid, 128);
+    if (!uid || payload.readyToStream !== true) {
+      res.json({ ok: true, received: true, uid, readyToStream: Boolean(payload.readyToStream) });
+      return;
+    }
+    const ids = resolvePublicMediaIds(envView());
+    const playback = buildStreamPlaybackUrls(ids.customerSubdomain, uid);
+    res.json({
+      ok: true,
+      archived: true,
+      recordingId: `cf-stream-${uid}`,
+      videoUrl: playback.iframeUrl || playback.hlsUrl,
+    });
   });
 }

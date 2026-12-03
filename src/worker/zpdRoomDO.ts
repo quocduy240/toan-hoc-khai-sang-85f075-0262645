@@ -1,6 +1,11 @@
 /**
  * Cloudflare Durable Object: ZpdRoomDO (WebSocket Hibernation API)
- * Authoritative edge room state for the 4-Board ZPD Classroom + synchronized 3D Spatial Lab.
+ * Authoritative edge room state for the 4-Board ZPD Classroom:
+ *  - Real-time 4-grade whiteboard strokes & notes
+ *  - Synchronized 3D Spatial Geometry Lab
+ *  - ZPD 4-Grade Audio Routing (all 4 grades / individual board / bridge rescue group)
+ *  - Cloudflare Realtime SFU Track Directory & Hand-Raise Queue
+ *
  * 100% Web Standard / Cloudflare Workers runtime compatible (zero Node.js imports).
  */
 
@@ -20,7 +25,38 @@ interface PeerAttachment {
   role: string;
   displayName: string;
   studentId?: string;
+  clusterId?: string;
   joinedAt: string;
+}
+
+export type ZpdAudioRouteTarget = 'all' | 'cluster-1' | 'cluster-2' | 'cluster-3' | 'cluster-4' | 'bridge';
+
+export interface SfuPublishedTrackEntry {
+  peerId: string;
+  sessionId: string;
+  trackNames: string[];
+  role: string;
+  displayName: string;
+  clusterId?: string;
+  hasAudio: boolean;
+  hasVideo: boolean;
+  updatedAt: string;
+}
+
+export interface ZpdAudioRouteState {
+  target: ZpdAudioRouteTarget;
+  label: string;
+  allowedSpeakerPeerIds: string[];
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface RaisedHandEntry {
+  peerId: string;
+  displayName: string;
+  studentId?: string;
+  clusterId?: string;
+  raisedAt: string;
 }
 
 interface RoomSnapshotState {
@@ -37,6 +73,9 @@ interface RoomSnapshotState {
     updatedBy?: string;
     updatedAt?: string;
   } | null;
+  audioRoute: ZpdAudioRouteState;
+  sfuTracks: Record<string, SfuPublishedTrackEntry>;
+  raisedHands: RaisedHandEntry[];
   updatedAt: string;
 }
 
@@ -45,6 +84,37 @@ interface WebSocketPairConstructor {
 }
 
 declare const WebSocketPair: WebSocketPairConstructor;
+
+const DEFAULT_AUDIO_ROUTE: ZpdAudioRouteState = {
+  target: 'all',
+  label: 'Phát chung cả 4 khối',
+  allowedSpeakerPeerIds: [],
+  updatedBy: 'Hệ thống',
+  updatedAt: new Date(0).toISOString(),
+};
+
+const AUDIO_ROUTE_LABELS: Record<ZpdAudioRouteTarget, string> = {
+  all: 'Phát chung cả 4 khối',
+  'cluster-1': 'Tách riêng Bảng 1 (Khối 1)',
+  'cluster-2': 'Tách riêng Bảng 2 (Khối 2)',
+  'cluster-3': 'Tách riêng Bảng 3 (Khối 3)',
+  'cluster-4': 'Tách riêng Bảng 4 (Khối 4)',
+  bridge: 'Hướng dẫn riêng Nhóm Cứu trợ ZPD',
+};
+
+function sanitizeAudioTarget(raw: unknown): ZpdAudioRouteTarget {
+  if (
+    raw === 'all' ||
+    raw === 'cluster-1' ||
+    raw === 'cluster-2' ||
+    raw === 'cluster-3' ||
+    raw === 'cluster-4' ||
+    raw === 'bridge'
+  ) {
+    return raw;
+  }
+  return 'all';
+}
 
 export class ZpdRoomDO {
   private readonly ctx: DurableObjectStateLike;
@@ -58,16 +128,25 @@ export class ZpdRoomDO {
     if (this.roomState) return this.roomState;
     const stored = await this.ctx.storage.get<RoomSnapshotState>('room_state');
     if (stored) {
-      this.roomState = stored;
-      return stored;
+      this.roomState = {
+        ...stored,
+        audioRoute: stored.audioRoute || { ...DEFAULT_AUDIO_ROUTE, updatedAt: stored.updatedAt },
+        sfuTracks: stored.sfuTracks || {},
+        raisedHands: Array.isArray(stored.raisedHands) ? stored.raisedHands : [],
+      };
+      return this.roomState;
     }
+    const nowIso = new Date().toISOString();
     this.roomState = {
       roomId,
       version: 1,
       patch: {},
       whiteboards: {},
       geometry3d: null,
-      updatedAt: new Date().toISOString(),
+      audioRoute: { ...DEFAULT_AUDIO_ROUTE, updatedAt: nowIso },
+      sfuTracks: {},
+      raisedHands: [],
+      updatedAt: nowIso,
     };
     return this.roomState;
   }
@@ -88,6 +167,7 @@ export class ZpdRoomDO {
           role: att.role,
           displayName: att.displayName,
           studentId: att.studentId,
+          clusterId: att.clusterId,
           joinedAt: att.joinedAt,
         });
       }
@@ -122,6 +202,9 @@ export class ZpdRoomDO {
           version: state.version,
           peerCount: peers.length,
           peers,
+          audioRoute: state.audioRoute,
+          sfuTracks: Object.values(state.sfuTracks),
+          raisedHands: state.raisedHands,
           state,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -141,6 +224,7 @@ export class ZpdRoomDO {
     const role = (url.searchParams.get('role') || 'student').slice(0, 24);
     const displayName = (url.searchParams.get('name') || 'Thành viên TKS').slice(0, 80);
     const studentId = url.searchParams.get('studentId')?.slice(0, 64) || undefined;
+    const clusterId = url.searchParams.get('clusterId')?.slice(0, 32) || undefined;
 
     this.ctx.acceptWebSocket(server);
     const attachment: PeerAttachment = {
@@ -148,12 +232,31 @@ export class ZpdRoomDO {
       role,
       displayName,
       studentId,
+      clusterId,
       joinedAt: new Date().toISOString(),
     };
     (server as unknown as { serializeAttachment?: (a: PeerAttachment) => void }).serializeAttachment?.(attachment);
 
     const state = await this.loadState(roomId);
     const peers = this.getConnectedPeers();
+
+    // Prune orphaned SFU tracks whose peerId is no longer connected
+    const activePeerIds = new Set(peers.map((p) => String(p.peerId)));
+    let pruned = false;
+    for (const trackPeerId of Object.keys(state.sfuTracks)) {
+      if (!activePeerIds.has(trackPeerId)) {
+        delete state.sfuTracks[trackPeerId];
+        pruned = true;
+      }
+    }
+    const nextHands = state.raisedHands.filter((h) => activePeerIds.has(h.peerId));
+    if (nextHands.length !== state.raisedHands.length) {
+      state.raisedHands = nextHands;
+      pruned = true;
+    }
+    if (pruned) {
+      await this.persistState();
+    }
 
     try {
       server.send(
@@ -162,12 +265,16 @@ export class ZpdRoomDO {
           payload: {
             peerId,
             peers,
+            audioRoute: state.audioRoute,
+            sfuTracks: Object.values(state.sfuTracks),
+            raisedHands: state.raisedHands,
             state: {
               roomId: state.roomId,
               version: state.version,
               ...state.patch,
               boardWhiteboards: state.whiteboards,
               geometry3d: state.geometry3d,
+              audioRoute: state.audioRoute,
               updatedAt: state.updatedAt,
             },
           },
@@ -207,6 +314,7 @@ export class ZpdRoomDO {
         displayName: typeof payload.displayName === 'string' ? payload.displayName.slice(0, 80) : att.displayName,
         role: typeof payload.role === 'string' ? payload.role.slice(0, 24) : att.role,
         studentId: typeof payload.studentId === 'string' ? payload.studentId.slice(0, 64) : att.studentId,
+        clusterId: typeof payload.clusterId === 'string' ? payload.clusterId.slice(0, 32) : att.clusterId,
       };
       (ws as unknown as { serializeAttachment?: (a: PeerAttachment) => void }).serializeAttachment?.(updated);
       this.broadcast({ type: 'presence:update', payload: { peers: this.getConnectedPeers() } });
@@ -301,10 +409,111 @@ export class ZpdRoomDO {
       this.broadcast(
         {
           type: 'geometry3d:synced',
-          payload: { ...state.geometry3d, version: state.version },
+          payload: { geometry3d: state.geometry3d, version: state.version, updatedAt: nowIso },
         },
         ws
       );
+      return;
+    }
+
+    // ZPD 4-Grade Audio Routing (Teacher broadcasts to all 4 grades OR isolates 1 grade / bridge group)
+    if (type === 'audio:route') {
+      const target = sanitizeAudioTarget(payload.target);
+      const customLabel =
+        typeof payload.label === 'string' && payload.label.trim()
+          ? payload.label.trim().slice(0, 80)
+          : AUDIO_ROUTE_LABELS[target];
+      const allowedSpeakerPeerIds = Array.isArray(payload.allowedSpeakerPeerIds)
+        ? payload.allowedSpeakerPeerIds
+            .filter((id): id is string => typeof id === 'string' && id.length <= 64)
+            .slice(0, 20)
+        : state.audioRoute.allowedSpeakerPeerIds;
+
+      state.audioRoute = {
+        target,
+        label: customLabel,
+        allowedSpeakerPeerIds,
+        updatedBy: att?.displayName || 'Giáo viên',
+        updatedAt: nowIso,
+      };
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+      this.broadcast({
+        type: 'audio:routed',
+        payload: { audioRoute: state.audioRoute, version: state.version, updatedAt: nowIso },
+      });
+      return;
+    }
+
+    // Cloudflare Realtime SFU Track Directory (Idempotent announce & remove)
+    if (type === 'sfu:track_announce' && att) {
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim().slice(0, 128) : '';
+      const trackNames = Array.isArray(payload.trackNames)
+        ? payload.trackNames.filter((t): t is string => typeof t === 'string' && t.length <= 128).slice(0, 8)
+        : [];
+      if (!sessionId || trackNames.length === 0) return;
+
+      state.sfuTracks[att.peerId] = {
+        peerId: att.peerId,
+        sessionId,
+        trackNames,
+        role: typeof payload.role === 'string' ? payload.role.slice(0, 24) : att.role,
+        displayName: typeof payload.displayName === 'string' ? payload.displayName.slice(0, 80) : att.displayName,
+        clusterId: typeof payload.clusterId === 'string' ? payload.clusterId.slice(0, 32) : att.clusterId,
+        hasAudio: payload.hasAudio !== false,
+        hasVideo: Boolean(payload.hasVideo),
+        updatedAt: nowIso,
+      };
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+      this.broadcast({
+        type: 'sfu:tracks_updated',
+        payload: { tracks: Object.values(state.sfuTracks), version: state.version, updatedAt: nowIso },
+      });
+      return;
+    }
+
+    if (type === 'sfu:track_remove' && att) {
+      if (state.sfuTracks[att.peerId]) {
+        delete state.sfuTracks[att.peerId];
+        state.version += 1;
+        state.updatedAt = nowIso;
+        await this.persistState();
+        this.broadcast({
+          type: 'sfu:tracks_updated',
+          payload: { tracks: Object.values(state.sfuTracks), version: state.version, updatedAt: nowIso },
+        });
+      }
+      return;
+    }
+
+    // Student 1-tap Raise Hand for ZPD Voice Question
+    if (type === 'hand:toggle' && att) {
+      const raised = Boolean(payload.raised);
+      const existingIdx = state.raisedHands.findIndex((h) => h.peerId === att.peerId);
+      if (raised && existingIdx === -1) {
+        state.raisedHands = [
+          ...state.raisedHands.slice(-39),
+          {
+            peerId: att.peerId,
+            displayName: typeof payload.displayName === 'string' ? payload.displayName.slice(0, 80) : att.displayName,
+            studentId: typeof payload.studentId === 'string' ? payload.studentId.slice(0, 64) : att.studentId,
+            clusterId: typeof payload.clusterId === 'string' ? payload.clusterId.slice(0, 32) : att.clusterId,
+            raisedAt: nowIso,
+          },
+        ];
+      } else if (!raised && existingIdx !== -1) {
+        state.raisedHands = state.raisedHands.filter((h) => h.peerId !== att.peerId);
+      }
+      state.version += 1;
+      state.updatedAt = nowIso;
+      await this.persistState();
+      this.broadcast({
+        type: 'hand:updated',
+        payload: { raisedHands: state.raisedHands, version: state.version, updatedAt: nowIso },
+      });
       return;
     }
 
@@ -314,10 +523,44 @@ export class ZpdRoomDO {
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
+    const att = (ws as unknown as { deserializeAttachment?: () => PeerAttachment | null }).deserializeAttachment?.();
     try {
       ws.close();
     } catch {
       // Ignore already closed socket
+    }
+    if (att && this.roomState) {
+      let dirty = false;
+      if (this.roomState.sfuTracks[att.peerId]) {
+        delete this.roomState.sfuTracks[att.peerId];
+        dirty = true;
+      }
+      const nextHands = this.roomState.raisedHands.filter((h) => h.peerId !== att.peerId);
+      if (nextHands.length !== this.roomState.raisedHands.length) {
+        this.roomState.raisedHands = nextHands;
+        dirty = true;
+      }
+      if (dirty) {
+        this.roomState.version += 1;
+        this.roomState.updatedAt = new Date().toISOString();
+        await this.persistState();
+        this.broadcast({
+          type: 'sfu:tracks_updated',
+          payload: {
+            tracks: Object.values(this.roomState.sfuTracks),
+            version: this.roomState.version,
+            updatedAt: this.roomState.updatedAt,
+          },
+        });
+        this.broadcast({
+          type: 'hand:updated',
+          payload: {
+            raisedHands: this.roomState.raisedHands,
+            version: this.roomState.version,
+            updatedAt: this.roomState.updatedAt,
+          },
+        });
+      }
     }
     this.broadcast({ type: 'presence:update', payload: { peers: this.getConnectedPeers() } });
   }

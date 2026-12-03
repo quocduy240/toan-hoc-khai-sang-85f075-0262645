@@ -22,14 +22,18 @@ interface PublicLiveSession {
   gradeLabel: string;
   topicSummary: string;
   isLive: boolean;
-  viewerCount: number;
+  viewerCount?: number;
   hideStudentsEnforced: boolean;
   sharePolicy: 'locked' | 'public_watch' | 'public_affiliate';
   playbackHlsUrl: string;
+  playbackIframeUrl?: string;
   youtubeLiveUrl: string;
   facebookLiveUrl: string;
+  tiktokLiveUrl?: string;
   zaloOaUrl: string;
 }
+
+type WatchSourceTab = 'cloudflare_stream' | 'youtube' | 'facebook' | 'tiktok';
 
 interface ChatMsg {
   id: string;
@@ -84,6 +88,8 @@ export function PublicLiveWatchPage({
   const [leadSubmitting, setLeadSubmitting] = useState(false);
   const [leadSuccess, setLeadSuccess] = useState<string | null>(null);
   const [sharePayload, setSharePayload] = useState<SocialSharePayload | null>(null);
+  const [streamIframeFallback, setStreamIframeFallback] = useState<string>('');
+  const [activeWatchSource, setActiveWatchSource] = useState<WatchSourceTab>('cloudflare_stream');
 
   const fetchWatchState = useCallback(async () => {
     try {
@@ -101,6 +107,15 @@ export function PublicLiveWatchPage({
 
   useEffect(() => {
     void fetchWatchState();
+    void fetch('/api/cloudflare/media/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        const iframe = cfg?.ids?.playbackUrls?.iframeUrl;
+        if (typeof iframe === 'string' && iframe.startsWith('https://')) {
+          setStreamIframeFallback(iframe);
+        }
+      })
+      .catch(() => {});
     const id = window.setInterval(() => {
       void fetchWatchState();
     }, 4500);
@@ -168,6 +183,7 @@ export function PublicLiveWatchPage({
   };
 
   const ytEmbed = session?.youtubeLiveUrl ? getYoutubeEmbedSrc(session.youtubeLiveUrl) : null;
+  const cfStreamIframe = session?.playbackIframeUrl || streamIframeFallback;
   const currentWatchUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/?watch=live${refCode ? `&ref=${encodeURIComponent(refCode)}` : ''}#live`
@@ -267,10 +283,44 @@ export function PublicLiveWatchPage({
               </span>
             </div>
 
-            {ytEmbed ? (
+            {/* Multi-Platform Watch Source Switcher */}
+            <div className="px-4 py-2 bg-[#0A2240] border-b border-white/10 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-[11px] text-slate-300 font-medium mr-1">Nguồn phát:</span>
+              {(
+                [
+                  { id: 'cloudflare_stream' as const, label: 'Cloudflare Stream (Trực tiếp)' },
+                  { id: 'youtube' as const, label: 'YouTube Live' },
+                  { id: 'facebook' as const, label: 'Facebook Live' },
+                  { id: 'tiktok' as const, label: 'TikTok Live' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveWatchSource(tab.id)}
+                  className={`h-8 px-2.5 rounded-md font-semibold cursor-pointer whitespace-nowrap border ${
+                    activeWatchSource === tab.id
+                      ? 'bg-[#C8102E] border-[#E02442] text-white'
+                      : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/15'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {activeWatchSource === 'cloudflare_stream' && cfStreamIframe && session?.isLive ? (
+              <iframe
+                src={cfStreamIframe}
+                title={session?.title || 'Cloudflare Stream Live · Toán Học Khai Sáng'}
+                className="w-full aspect-video border-0 bg-black"
+                allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
+                allowFullScreen
+              />
+            ) : activeWatchSource === 'youtube' && ytEmbed ? (
               <iframe
                 src={ytEmbed}
-                title={session?.title || 'Livestream Toán Học Khai Sáng'}
+                title={session?.title || 'YouTube Live · Toán Học Khai Sáng'}
                 className="w-full aspect-video border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
@@ -284,8 +334,14 @@ export function PublicLiveWatchPage({
                   {session?.title || 'Lớp Học 4 Bảng ZPD · Toán Học Khai Sáng'}
                 </h1>
                 <p className="text-xs sm:text-sm text-white/80 max-w-xl leading-relaxed">
-                  {session?.topicSummary}
+                  {session?.topicSummary ||
+                    'Giảng dạy đồng bộ 4 bảng ZPD kết hợp Hình học không gian 3D & Cloudflare Stream đa nền tảng.'}
                 </p>
+                {activeWatchSource === 'cloudflare_stream' && cfStreamIframe && !session?.isLive && (
+                  <p className="text-xs text-amber-200">
+                    Luồng Cloudflare Stream đang ở trạng thái chờ Thầy bấm Phát Live. Khi Thầy bắt đầu giảng, video sẽ tự phát trực tiếp ngay tại khung này.
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   {session?.youtubeLiveUrl && (
                     <a
@@ -295,7 +351,7 @@ export function PublicLiveWatchPage({
                       className="min-h-[40px] px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center gap-1.5"
                     >
                       <Youtube className="w-4 h-4" aria-hidden="true" />
-                      <span>Xem trên YouTube Live</span>
+                      <span>Mở YouTube Live</span>
                     </a>
                   )}
                   {session?.facebookLiveUrl && (
@@ -305,7 +361,17 @@ export function PublicLiveWatchPage({
                       rel="noopener noreferrer"
                       className="min-h-[40px] px-4 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                     >
-                      <span>Xem trên Facebook Live</span>
+                      <span>Mở Facebook Live</span>
+                    </a>
+                  )}
+                  {session?.tiktokLiveUrl && (
+                    <a
+                      href={session.tiktokLiveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-4 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <span>Mở TikTok Live</span>
                     </a>
                   )}
                 </div>

@@ -982,11 +982,81 @@ export type ClientWsEvent =
       };
     }
   | {
+      type: 'audio:route';
+      payload: {
+        target: ZpdAudioRouteTarget;
+        label?: string;
+        allowedSpeakerPeerIds?: string[];
+      };
+    }
+  | {
+      type: 'sfu:track_announce';
+      payload: {
+        sessionId: string;
+        trackNames: string[];
+        role?: ClassroomRole;
+        displayName?: string;
+        clusterId?: string;
+        hasAudio?: boolean;
+        hasVideo?: boolean;
+      };
+    }
+  | {
+      type: 'sfu:track_remove';
+      payload: Record<string, never>;
+    }
+  | {
+      type: 'hand:toggle';
+      payload: {
+        raised: boolean;
+        targetPeerId?: string;
+        displayName?: string;
+        studentId?: string;
+        clusterId?: string;
+      };
+    }
+  | {
       type: 'ws:ping';
       payload: {
         sentAtMs: number;
       };
     };
+
+export type ZpdAudioRouteTarget =
+  | 'all'
+  | 'cluster-1'
+  | 'cluster-2'
+  | 'cluster-3'
+  | 'cluster-4'
+  | 'bridge';
+
+export interface ZpdAudioRouteState {
+  target: ZpdAudioRouteTarget;
+  label: string;
+  allowedSpeakerPeerIds: string[];
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface SfuPublishedTrackEntry {
+  peerId: string;
+  sessionId: string;
+  trackNames: string[];
+  role: string;
+  displayName: string;
+  clusterId?: string;
+  hasAudio: boolean;
+  hasVideo: boolean;
+  updatedAt: string;
+}
+
+export interface RaisedHandEntry {
+  peerId: string;
+  displayName: string;
+  studentId?: string;
+  clusterId?: string;
+  raisedAt: string;
+}
 
 export type ServerWsEvent =
   | {
@@ -995,6 +1065,9 @@ export type ServerWsEvent =
         peerId: string;
         state: SharedClassroomState;
         peers: ClassroomPeer[];
+        audioRoute?: ZpdAudioRouteState;
+        sfuTracks?: SfuPublishedTrackEntry[];
+        raisedHands?: RaisedHandEntry[];
       };
     }
   | {
@@ -1163,6 +1236,30 @@ export type ServerWsEvent =
           updatedBy?: string;
           updatedAt?: string;
         };
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'audio:routed';
+      payload: {
+        version: number;
+        audioRoute: ZpdAudioRouteState;
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'sfu:tracks_updated';
+      payload: {
+        version: number;
+        tracks: SfuPublishedTrackEntry[];
+        updatedAt: string;
+      };
+    }
+  | {
+      type: 'hand:updated';
+      payload: {
+        version: number;
+        raisedHands: RaisedHandEntry[];
         updatedAt: string;
       };
     }

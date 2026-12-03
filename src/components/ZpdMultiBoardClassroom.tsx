@@ -76,7 +76,9 @@ import {
   type MediaQuestionItem,
   type PrincipalClassRadarItem,
   type PrincipalWhisperMessage,
+  type RaisedHandEntry,
   type SavedClusterPreset,
+  type SfuPublishedTrackEntry,
   type SharedClassroomState,
   type SpotlightSectionKey,
   type TeacherLayoutPresetId,
@@ -85,6 +87,8 @@ import {
   type WebRtcSignalPayload,
   type WhiteboardNote,
   type WhiteboardStroke,
+  type ZpdAudioRouteState,
+  type ZpdAudioRouteTarget,
   type ZpdDistributionMap,
   type ZpdDistributionRule,
 } from '../types/zpdWhiteboard';
@@ -761,6 +765,15 @@ export function ZpdMultiBoardClassroom({
   );
 
   const [followTeacher3d, setFollowTeacher3d] = useState<boolean>(true);
+  const [audioRoute, setAudioRoute] = useState<ZpdAudioRouteState>({
+    target: 'all',
+    label: 'Phát cả 4 khối (Tất cả)',
+    allowedSpeakerPeerIds: [],
+    updatedBy: 'Hệ thống',
+    updatedAt: '',
+  });
+  const [sfuTracks, setSfuTracks] = useState<SfuPublishedTrackEntry[]>([]);
+  const [raisedHands, setRaisedHands] = useState<RaisedHandEntry[]>([]);
   const followTeacher3dRef = useRef<boolean>(true);
   const roleViewRef = useRef<ClassroomRole>(roleView);
   useEffect(() => {
@@ -805,6 +818,15 @@ export function ZpdMultiBoardClassroom({
           if (roleView === 'teacher') {
             playGentleReminderChime('question');
           }
+        },
+        onAudioRoute: (route) => {
+          setAudioRoute(route);
+        },
+        onSfuTracks: (tracks) => {
+          setSfuTracks(tracks);
+        },
+        onRaisedHands: (hands) => {
+          setRaisedHands(hands);
         },
         onGeometry3dSync: (geoEvt) => {
           if (roleViewRef.current !== 'teacher' && !followTeacher3dRef.current) {
@@ -2881,6 +2903,37 @@ export function ZpdMultiBoardClassroom({
                 }}
                 onSendSignal={handleSendWebRtcSignal}
                 onMediaStatusChange={setMediaActive}
+                audioRoute={audioRoute}
+                sfuTracks={sfuTracks}
+                raisedHands={raisedHands}
+                onRouteAudio={(target: ZpdAudioRouteTarget) => {
+                  clientRef.current?.send({ type: 'audio:route', payload: { target } });
+                }}
+                onAnnounceSfuTrack={(track) => {
+                  clientRef.current?.send({
+                    type: 'sfu:track_announce',
+                    payload: {
+                      ...track,
+                      role: roleView,
+                      displayName: currentDisplayName,
+                    },
+                  });
+                }}
+                onRemoveSfuTrack={() => {
+                  clientRef.current?.send({ type: 'sfu:track_remove', payload: {} });
+                }}
+                onToggleRaisedHand={(raised, targetPeerId) => {
+                  clientRef.current?.send({
+                    type: 'hand:toggle',
+                    payload: {
+                      raised,
+                      targetPeerId,
+                      displayName: currentDisplayName,
+                      studentId: activeStudent.id,
+                      clusterId: studentResolvedBoard.id.replace('board-', 'cluster-'),
+                    },
+                  });
+                }}
                 onOpenGoogleMeetAddon={
                   onOpenGoogleMeetPreview
                     ? () =>
@@ -2946,6 +2999,37 @@ export function ZpdMultiBoardClassroom({
                     }}
                     onSendSignal={handleSendWebRtcSignal}
                     onMediaStatusChange={setMediaActive}
+                    audioRoute={audioRoute}
+                    sfuTracks={sfuTracks}
+                    raisedHands={raisedHands}
+                    onRouteAudio={(target: ZpdAudioRouteTarget) => {
+                      clientRef.current?.send({ type: 'audio:route', payload: { target } });
+                    }}
+                    onAnnounceSfuTrack={(track) => {
+                      clientRef.current?.send({
+                        type: 'sfu:track_announce',
+                        payload: {
+                          ...track,
+                          role: roleView,
+                          displayName: currentDisplayName,
+                        },
+                      });
+                    }}
+                    onRemoveSfuTrack={() => {
+                      clientRef.current?.send({ type: 'sfu:track_remove', payload: {} });
+                    }}
+                    onToggleRaisedHand={(raised, targetPeerId) => {
+                      clientRef.current?.send({
+                        type: 'hand:toggle',
+                        payload: {
+                          raised,
+                          targetPeerId,
+                          displayName: currentDisplayName,
+                          studentId: activeStudent.id,
+                          clusterId: studentResolvedBoard.id.replace('board-', 'cluster-'),
+                        },
+                      });
+                    }}
                     onOpenGoogleMeetAddon={
                       onOpenGoogleMeetPreview
                         ? () =>

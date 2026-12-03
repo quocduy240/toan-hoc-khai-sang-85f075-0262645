@@ -24,6 +24,23 @@ import {
   type EdgeUserRole,
 } from './worker/edgeAuth';
 import { ZpdRoomDO } from './worker/zpdRoomDO';
+import {
+  DEFAULT_CLOUDFLARE_MEDIA_SETTINGS,
+  buildCloudflareMediaStatusSummary,
+  buildStreamPlaybackUrls,
+  createEdgeSfuSession,
+  generateEdgeTurnCredentials,
+  getEdgeStreamLiveInputInfo,
+  proxyEdgeSfuTracks,
+  proxyEdgeWhipOffer,
+  resolvePublicMediaIds,
+  syncCloudflareStreamOutputCreate,
+  syncCloudflareStreamOutputDelete,
+  syncCloudflareStreamOutputToggle,
+  verifyCloudflareStreamWebhookSignature,
+  type CloudflareMediaSettings,
+  type SimulcastPlatform,
+} from './worker/cloudflareMedia';
 
 export { ZpdRoomDO };
 
@@ -158,6 +175,20 @@ export interface Env {
   CLOUDFLARE_R2_BUCKET?: string;
   CLOUDFLARE_R2_PUBLIC_BASE_URL?: string;
   CLOUDFLARE_EDGE_CACHE_TTL?: string;
+  CLOUDFLARE_STREAM_LIVE_INPUT_NAME?: string;
+  CLOUDFLARE_STREAM_LIVE_INPUT_UID?: string;
+  CLOUDFLARE_STREAM_CUSTOMER_SUBDOMAIN?: string;
+  CLOUDFLARE_CALLS_APP_ID?: string;
+  CLOUDFLARE_REALTIMEKIT_APP_ID?: string;
+
+  // Encrypted Media Secrets (ONLY via `wrangler secret put` — NEVER hardcoded)
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+  CLOUDFLARE_CALLS_APP_SECRET?: string;
+  CLOUDFLARE_TURN_TOKEN_ID?: string;
+  CLOUDFLARE_TURN_API_TOKEN?: string;
+  CLOUDFLARE_STREAM_WHIP_URL?: string;
+  CLOUDFLARE_STREAM_WEBHOOK_SECRET?: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1293,6 +1324,256 @@ async function handleLiveSessionUpsert(request: Request, env: Env, ctx: Executio
 }
 
 /* -------------------------------------------------------------------------- */
+/* Cloudflare Realtime SFU, Stream Live Simulcast & Auto-VOD Webhook          */
+/* -------------------------------------------------------------------------- */
+
+const MEDIA_SETTINGS_COLLECTION_KEY = 'cloudflare_media_settings';
+const LIVE_WATCH_STORE_KEY = 'live_watch_public_store';
+
+async function loadCloudflareMediaSettings(env: Env): Promise<CloudflareMediaSettings> {
+  try {
+    const row = await env.DB.prepare(
+      `SELECT payload_json FROM tks_d1_collections WHERE collection_key = ?`
+    )
+      .bind(MEDIA_SETTINGS_COLLECTION_KEY)
+      .first<{ payload_json: string }>();
+    if (!row?.payload_json) {
+      return { ...DEFAULT_CLOUDFLARE_MEDIA_SETTINGS, outputs: [] };
+    }
+    const parsed = safeParseJson<Partial<CloudflareMediaSettings>>(row.payload_json, {});
+    return {
+      ...DEFAULT_CLOUDFLARE_MEDIA_SETTINGS,
+      ...parsed,
+      publicChannelLinks: {
+        ...DEFAULT_CLOUDFLARE_MEDIA_SETTINGS.publicChannelLinks,
+        ...(parsed.publicChannelLinks || {}),
+      },
+      outputs: Array.isArray(parsed.outputs) ? parsed.outputs : [],
+    };
+  } catch {
+    return { ...DEFAULT_CLOUDFLARE_MEDIA_SETTINGS, outputs: [] };
+  }
+}
+
+async function saveCloudflareMediaSettings(
+  env: Env,
+  ctx: ExecutionContext,
+  next: CloudflareMediaSettings
+): Promise<CloudflareMediaSettings> {
+  const now = new Date().toISOString();
+  const stamped: CloudflareMediaSettings = { ...next, updatedAt: now };
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO tks_d1_collections
+      (collection_key, domain_tier, category, payload_json, record_count, public_kv_safe, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      MEDIA_SETTINGS_COLLECTION_KEY,
+      'core',
+      'cloudflare_media',
+      JSON.stringify(stamped),
+      stamped.outputs.length,
+      0,
+      now
+    )
+    .run();
+  invalidateKvKeys(ctx, env, ['cache:cloudflare:media:config']);
+  return stamped;
+}
+
+interface EdgeLiveWatchStore {
+  activeSession: {
+    sessionId: string;
+    title: string;
+    teacherName: string;
+    gradeLabel: string;
+    topicSummary: string;
+    isLive: boolean;
+    hideStudentsEnforced: boolean;
+    sharePolicy: 'locked' | 'public_watch' | 'public_affiliate';
+    playbackHlsUrl: string;
+    playbackIframeUrl: string;
+    youtubeLiveUrl: string;
+    facebookLiveUrl: string;
+    tiktokLiveUrl: string;
+    zaloOaUrl: string;
+    updatedAt: string;
+  };
+  chatMessages: Array<{
+    id: string;
+    sessionId: string;
+    authorName: string;
+    authorRole: 'teacher' | 'student' | 'parent' | 'guest';
+    refCode?: string;
+    text: string;
+    createdAt: string;
+  }>;
+  liveLeads: Array<{
+    id: string;
+    sessionId: string;
+    parentName: string;
+    phone: string;
+    studentGrade: string;
+    note: string;
+    refCode?: string;
+    utmSource: string;
+    createdAt: string;
+  }>;
+}
+
+async function loadEdgeLiveWatchStore(env: Env): Promise<EdgeLiveWatchStore> {
+  const ids = resolvePublicMediaIds(env);
+  const mediaSettings = await loadCloudflareMediaSettings(env);
+  const defaultStore: EdgeLiveWatchStore = {
+    activeSession: {
+      sessionId: 'tks-live-main',
+      title: 'Lớp Học 4 Bảng ZPD · Toán Học Khai Sáng',
+      teacherName: 'ThS. Nguyễn Minh Khôi',
+      gradeLabel: 'Khối 9 · 10 · 11 · 12',
+      topicSummary: 'Giảng dạy đồng bộ 4 bảng ZPD kết hợp Hình học không gian 3D & Cloudflare Stream đa nền tảng.',
+      isLive: false,
+      hideStudentsEnforced: mediaSettings.autoHideStudents,
+      sharePolicy: 'public_watch',
+      playbackHlsUrl: ids.playbackUrls.hlsUrl,
+      playbackIframeUrl: ids.playbackUrls.iframeUrl,
+      youtubeLiveUrl: mediaSettings.publicChannelLinks.youtube,
+      facebookLiveUrl: mediaSettings.publicChannelLinks.facebook,
+      tiktokLiveUrl: mediaSettings.publicChannelLinks.tiktok,
+      zaloOaUrl: mediaSettings.publicChannelLinks.zalo,
+      updatedAt: new Date().toISOString(),
+    },
+    chatMessages: [],
+    liveLeads: [],
+  };
+
+  try {
+    const row = await env.DB.prepare(
+      `SELECT payload_json FROM tks_d1_collections WHERE collection_key = ?`
+    )
+      .bind(LIVE_WATCH_STORE_KEY)
+      .first<{ payload_json: string }>();
+    if (!row?.payload_json) return defaultStore;
+    const parsed = safeParseJson<Partial<EdgeLiveWatchStore>>(row.payload_json, {});
+    return {
+      activeSession: {
+        ...defaultStore.activeSession,
+        ...(parsed.activeSession || {}),
+        playbackHlsUrl: parsed.activeSession?.playbackHlsUrl || ids.playbackUrls.hlsUrl,
+        playbackIframeUrl: parsed.activeSession?.playbackIframeUrl || ids.playbackUrls.iframeUrl,
+      },
+      chatMessages: Array.isArray(parsed.chatMessages) ? parsed.chatMessages.slice(-120) : [],
+      liveLeads: Array.isArray(parsed.liveLeads) ? parsed.liveLeads.slice(-200) : [],
+    };
+  } catch {
+    return defaultStore;
+  }
+}
+
+async function saveEdgeLiveWatchStore(env: Env, store: EdgeLiveWatchStore): Promise<void> {
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO tks_d1_collections
+      (collection_key, domain_tier, category, payload_json, record_count, public_kv_safe, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      LIVE_WATCH_STORE_KEY,
+      'public_edge',
+      'live_watch',
+      JSON.stringify(store),
+      store.chatMessages.length,
+      0,
+      now
+    )
+    .run();
+}
+
+async function handleCloudflareStreamWebhook(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
+  const webhookSecret = asString(env.CLOUDFLARE_STREAM_WEBHOOK_SECRET, 300);
+  if (!webhookSecret) {
+    return errorResponse(
+      request,
+      env,
+      503,
+      'CLOUDFLARE_STREAM_WEBHOOK_SECRET chưa được nạp trên Cloudflare Worker Secrets.'
+    );
+  }
+
+  const rawBody = await request.text();
+  const sigHeader = request.headers.get('Webhook-Signature') || request.headers.get('webhook-signature') || '';
+  const valid = await verifyCloudflareStreamWebhookSignature(webhookSecret, sigHeader, rawBody);
+  if (!valid) {
+    return errorResponse(request, env, 401, 'Invalid Cloudflare Stream Webhook-Signature.');
+  }
+
+  const payload = safeParseJson<Record<string, unknown>>(rawBody, {});
+  const videoUid = asString(payload.uid, 128);
+  const readyToStream = payload.readyToStream === true;
+  if (!videoUid) {
+    return jsonResponse(request, env, { ok: true, ignored: true, reason: 'missing_uid' });
+  }
+  if (!readyToStream) {
+    return jsonResponse(request, env, { ok: true, received: true, uid: videoUid, readyToStream: false });
+  }
+
+  const ids = resolvePublicMediaIds(env);
+  const playback = buildStreamPlaybackUrls(ids.customerSubdomain, videoUid);
+  const meta = (payload.meta && typeof payload.meta === 'object' ? payload.meta : {}) as Record<string, unknown>;
+  const durationSec = Number(payload.duration || 0);
+  const durationLabel =
+    Number.isFinite(durationSec) && durationSec > 0
+      ? `${Math.floor(durationSec / 60)}:${String(Math.round(durationSec % 60)).padStart(2, '0')}`
+      : 'VOD';
+  const now = new Date().toISOString();
+  const dateLabel = now.slice(0, 10);
+  const title =
+    asString(meta.name, 240) ||
+    `Bài giảng Live ZPD tự động lưu (${dateLabel})`;
+  const className = asString(meta.gradeLabel || meta.className, 140, 'Lớp 4 Bảng ZPD');
+  const teacherName = asString(meta.teacherName, 140, 'ThS. Nguyễn Minh Khôi');
+  const recId = `cf-stream-${videoUid}`;
+  const playbackObj = (payload.playback && typeof payload.playback === 'object'
+    ? payload.playback
+    : {}) as Record<string, unknown>;
+  const hlsUrl = asString(playbackObj.hls, 500) || playback.hlsUrl;
+  const videoUrl = playback.iframeUrl || hlsUrl;
+
+  const fullPayload = {
+    id: recId,
+    title,
+    className,
+    teacherName,
+    videoUrl,
+    hlsUrl,
+    iframeUrl: playback.iframeUrl,
+    thumbnailUrl: asString(payload.thumbnail, 500) || playback.thumbnailUrl,
+    cloudflareStreamUid: videoUid,
+    liveInputUid: asString(payload.liveInput, 128) || ids.liveInputUid,
+    durationSec,
+    durationLabel,
+    source: 'cloudflare_stream_auto_vod',
+    status: 'published',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO tks_recordings
+      (id, title, class_name, teacher_name, video_url, r2_object_key, status, payload_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(recId, title, className, teacherName, videoUrl, null, 'published', JSON.stringify(fullPayload), now, now)
+    .run();
+
+  invalidateKvKeys(ctx, env, ['cache:recordings:list']);
+  return jsonResponse(request, env, { ok: true, archived: true, recordingId: recId, videoUrl });
+}
+
+/* -------------------------------------------------------------------------- */
 /* Layer 1 & 2: RBAC Directory, Audit Logs, Orders & VietQR Webhook           */
 /* -------------------------------------------------------------------------- */
 
@@ -2031,9 +2312,149 @@ export default {
         });
       }
 
-      /* -------------------- Layer 6: Payment Webhook (HMAC Verified) ----- */
+      /* -------------------- Layer 6: Payment & Stream Webhooks ----------- */
       if (pathname === '/api/webhooks/vietqr' && method === 'POST') {
         return await handleVietQrWebhook(request, env, ctx);
+      }
+
+      if (pathname === '/api/cloudflare/stream/webhook' && method === 'POST') {
+        return await handleCloudflareStreamWebhook(request, env, ctx);
+      }
+
+      /* -------------------- Cloudflare Realtime SFU & TURN & Media Config  */
+      if (pathname === '/api/cloudflare/media/config' && method === 'GET') {
+        const settings = await loadCloudflareMediaSettings(env);
+        const summary = buildCloudflareMediaStatusSummary(env, settings);
+        // Strip internal-only output RTMP URLs for unauthenticated visitors while keeping public links & playback URLs
+        if (!isStaffRole(authCtx)) {
+          return jsonResponse(request, env, {
+            ...summary,
+            settings: {
+              ...summary.settings,
+              outputs: summary.settings.outputs.map((o) => ({
+                uid: o.uid,
+                platform: o.platform,
+                label: o.label,
+                enabled: o.enabled,
+                publicUrl: o.publicUrl,
+                syncedToCloudflare: o.syncedToCloudflare,
+                rtmpUrl: '',
+                maskedKeyHint: '',
+                updatedAt: o.updatedAt,
+              })),
+            },
+          });
+        }
+        return jsonResponse(request, env, summary);
+      }
+
+      if (pathname === '/api/cloudflare/turn/credentials' && method === 'POST') {
+        const rl = await checkEdgeRateLimit(request, env, 'cf_turn_creds', 30, 300);
+        if (!rl.allowed) {
+          return errorResponse(request, env, 429, 'Quá nhiều yêu cầu lấy chứng thực TURN. Vui lòng thử lại sau ít phút.');
+        }
+        const turnResult = await generateEdgeTurnCredentials(env);
+        return jsonResponse(request, env, turnResult);
+      }
+
+      if (pathname === '/api/cloudflare/sfu/session' && method === 'POST') {
+        const rl = await checkEdgeRateLimit(request, env, 'cf_sfu_session', 30, 300);
+        if (!rl.allowed) {
+          return errorResponse(request, env, 429, 'Quá nhiều yêu cầu tạo phiên SFU.');
+        }
+        const sfuRes = await createEdgeSfuSession(env);
+        return jsonResponse(request, env, sfuRes, sfuRes.ok ? 200 : sfuRes.configured ? 502 : 200);
+      }
+
+      if (pathname === '/api/cloudflare/sfu/tracks' && method === 'POST') {
+        const parsed = await readJsonBody<Record<string, unknown>>(request);
+        if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+        const sessionId = asString(parsed.data.sessionId, 128);
+        const payload =
+          parsed.data.payload && typeof parsed.data.payload === 'object' && !Array.isArray(parsed.data.payload)
+            ? (parsed.data.payload as Record<string, unknown>)
+            : {};
+        const action = parsed.data.action === 'renegotiate' ? 'renegotiate' : 'tracks';
+        const trackRes = await proxyEdgeSfuTracks(env, sessionId, payload, action);
+        return jsonResponse(request, env, trackRes.data, trackRes.status);
+      }
+
+      /* -------------------- Public Live Watch Chat & Leads --------------- */
+      if (pathname === '/api/live-suite/state' && method === 'GET') {
+        const watchStore = await loadEdgeLiveWatchStore(env);
+        return jsonResponse(request, env, {
+          ok: true,
+          activeSession: watchStore.activeSession,
+          chatMessages: watchStore.chatMessages,
+          totalLeads: watchStore.liveLeads.length,
+        });
+      }
+
+      if (pathname === '/api/live-suite/watch/chat') {
+        if (method === 'GET') {
+          const watchStore = await loadEdgeLiveWatchStore(env);
+          return jsonResponse(request, env, {
+            ok: true,
+            activeSession: watchStore.activeSession,
+            messages: watchStore.chatMessages,
+            totalLeads: watchStore.liveLeads.length,
+          });
+        }
+        if (method === 'POST') {
+          const rl = await checkEdgeRateLimit(request, env, 'public_live_chat', 25, 300);
+          if (!rl.allowed) return errorResponse(request, env, 429, 'Bạn gửi bình luận quá nhanh.');
+          const parsed = await readJsonBody<Record<string, unknown>>(request);
+          if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+          const text = asString(parsed.data.text, 400);
+          if (!text) return errorResponse(request, env, 400, 'Vui lòng nhập nội dung bình luận.');
+          const watchStore = await loadEdgeLiveWatchStore(env);
+          const requestedRole = asString(parsed.data.authorRole, 20);
+          const authorRole: 'teacher' | 'student' | 'parent' | 'guest' =
+            requestedRole === 'teacher' && isStaffRole(authCtx)
+              ? 'teacher'
+              : requestedRole === 'student' || requestedRole === 'parent' || requestedRole === 'guest'
+                ? requestedRole
+                : 'parent';
+          const msg = {
+            id: `chat-${crypto.randomUUID().slice(0, 10)}`,
+            sessionId: asString(parsed.data.sessionId, 60, watchStore.activeSession.sessionId),
+            authorName: asString(parsed.data.authorName, 60, 'Phụ huynh'),
+            authorRole,
+            refCode: asString(parsed.data.refCode, 40) || undefined,
+            text,
+            createdAt: new Date().toISOString(),
+          };
+          watchStore.chatMessages = [...watchStore.chatMessages.slice(-119), msg];
+          await saveEdgeLiveWatchStore(env, watchStore);
+          return jsonResponse(request, env, { ok: true, message: msg }, 201);
+        }
+      }
+
+      if (pathname === '/api/live-suite/watch/leads' && method === 'POST') {
+        const rl = await checkEdgeRateLimit(request, env, 'public_live_leads', 8, 300);
+        if (!rl.allowed) return errorResponse(request, env, 429, 'Bạn gửi quá nhiều yêu cầu.');
+        const parsed = await readJsonBody<Record<string, unknown>>(request);
+        if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+        const parentName = asString(parsed.data.parentName, 80);
+        const phone = asString(parsed.data.phone, 32);
+        if (!parentName || !phone) {
+          return errorResponse(request, env, 400, 'Vui lòng nhập Họ tên Phụ huynh và Số điện thoại / Zalo.');
+        }
+        const watchStore = await loadEdgeLiveWatchStore(env);
+        const lead = {
+          id: `lead-${crypto.randomUUID().slice(0, 10)}`,
+          sessionId: asString(parsed.data.sessionId, 60, watchStore.activeSession.sessionId),
+          parentName,
+          phone,
+          studentGrade: asString(parsed.data.studentGrade, 32, 'Lớp 9'),
+          note: asString(parsed.data.note, 300),
+          refCode: asString(parsed.data.refCode, 40) || undefined,
+          utmSource: asString(parsed.data.utmSource, 40, 'public_live_watch'),
+          createdAt: new Date().toISOString(),
+        };
+        watchStore.liveLeads = [...watchStore.liveLeads.slice(-199), lead];
+        await saveEdgeLiveWatchStore(env, watchStore);
+        return jsonResponse(request, env, { ok: true, lead }, 201);
       }
 
       /* -------------------- Layer 3: ZPD Room Snapshot ------------------- */
@@ -2348,9 +2769,173 @@ export default {
         return await handleExamSubmissionApprove(request, env, ctx, subId);
       }
 
-      /* -------------------- Live Sessions -------------------------------- */
+      /* -------------------- Live Sessions & Cloudflare Stream Staff APIs  */
       if (pathname === '/api/live-suite/session' && (method === 'POST' || method === 'PUT')) {
-        return await handleLiveSessionUpsert(request, env, ctx);
+        const parsed = await readJsonBody<Record<string, unknown>>(request);
+        if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+        const watchStore = await loadEdgeLiveWatchStore(env);
+        const d = parsed.data;
+        watchStore.activeSession = {
+          ...watchStore.activeSession,
+          title: typeof d.title === 'string' ? asString(d.title, 180, watchStore.activeSession.title) : watchStore.activeSession.title,
+          teacherName: typeof d.teacherName === 'string' ? asString(d.teacherName, 120, watchStore.activeSession.teacherName) : watchStore.activeSession.teacherName,
+          gradeLabel: typeof d.gradeLabel === 'string' ? asString(d.gradeLabel, 120, watchStore.activeSession.gradeLabel) : watchStore.activeSession.gradeLabel,
+          topicSummary: typeof d.topicSummary === 'string' ? asString(d.topicSummary, 400, watchStore.activeSession.topicSummary) : watchStore.activeSession.topicSummary,
+          isLive: typeof d.isLive === 'boolean' ? d.isLive : watchStore.activeSession.isLive,
+          hideStudentsEnforced: typeof d.hideStudentsEnforced === 'boolean' ? d.hideStudentsEnforced : watchStore.activeSession.hideStudentsEnforced,
+          sharePolicy:
+            d.sharePolicy === 'locked' || d.sharePolicy === 'public_watch' || d.sharePolicy === 'public_affiliate'
+              ? d.sharePolicy
+              : watchStore.activeSession.sharePolicy,
+          playbackHlsUrl: typeof d.playbackHlsUrl === 'string' ? asString(d.playbackHlsUrl, 500) : watchStore.activeSession.playbackHlsUrl,
+          playbackIframeUrl: typeof d.playbackIframeUrl === 'string' ? asString(d.playbackIframeUrl, 500) : watchStore.activeSession.playbackIframeUrl,
+          youtubeLiveUrl: typeof d.youtubeLiveUrl === 'string' ? asString(d.youtubeLiveUrl, 500) : watchStore.activeSession.youtubeLiveUrl,
+          facebookLiveUrl: typeof d.facebookLiveUrl === 'string' ? asString(d.facebookLiveUrl, 500) : watchStore.activeSession.facebookLiveUrl,
+          tiktokLiveUrl: typeof d.tiktokLiveUrl === 'string' ? asString(d.tiktokLiveUrl, 500) : watchStore.activeSession.tiktokLiveUrl,
+          zaloOaUrl: typeof d.zaloOaUrl === 'string' ? asString(d.zaloOaUrl, 500) : watchStore.activeSession.zaloOaUrl,
+          updatedAt: new Date().toISOString(),
+        };
+        await saveEdgeLiveWatchStore(env, watchStore);
+        await env.DB.prepare(
+          `INSERT OR REPLACE INTO tks_live_sessions
+            (session_id, room_id, transport_mode, share_policy, youtube_live_url, facebook_live_url, cloudflare_hls_url, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            watchStore.activeSession.sessionId,
+            asString(d.roomId ?? d.room_id, 80, 'tks-zpd-room-1'),
+            asString(d.transportMode ?? d.transport_mode, 40, 'sfu'),
+            watchStore.activeSession.sharePolicy,
+            watchStore.activeSession.youtubeLiveUrl || null,
+            watchStore.activeSession.facebookLiveUrl || null,
+            watchStore.activeSession.playbackHlsUrl || null,
+            watchStore.activeSession.updatedAt
+          )
+          .run();
+        return jsonResponse(request, env, { ok: true, activeSession: watchStore.activeSession });
+      }
+
+      if (pathname === '/api/live-suite/whip/proxy' && method === 'POST') {
+        const parsed = await readJsonBody<Record<string, unknown>>(request);
+        if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+        const sdpOffer = typeof parsed.data.sdpOffer === 'string' ? parsed.data.sdpOffer : '';
+        const whipUrl = typeof parsed.data.whipUrl === 'string' ? parsed.data.whipUrl : undefined;
+        const whipRes = await proxyEdgeWhipOffer(env, { sdpOffer, whipUrl });
+        return jsonResponse(request, env, whipRes, whipRes.status || 200);
+      }
+
+      if (pathname === '/api/cloudflare/stream/live-input' && method === 'POST') {
+        const info = await getEdgeStreamLiveInputInfo(env);
+        return jsonResponse(request, env, info);
+      }
+
+      if (pathname === '/api/cloudflare/media/settings' && (method === 'PUT' || method === 'POST')) {
+        const parsed = await readJsonBody<Record<string, unknown>>(request);
+        if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+        const prev = await loadCloudflareMediaSettings(env);
+        const d = parsed.data;
+        const allowedRoutes = new Set(['all', 'cluster-1', 'cluster-2', 'cluster-3', 'cluster-4', 'bridge']);
+        const defaultAudioRoute =
+          typeof d.defaultAudioRoute === 'string' && allowedRoutes.has(d.defaultAudioRoute)
+            ? (d.defaultAudioRoute as CloudflareMediaSettings['defaultAudioRoute'])
+            : prev.defaultAudioRoute;
+        const videoQuality: '720p30' | '1080p30' =
+          d.videoQuality === '1080p30' ? '1080p30' : d.videoQuality === '720p30' ? '720p30' : prev.videoQuality;
+        const rawLinks = (d.publicChannelLinks && typeof d.publicChannelLinks === 'object'
+          ? d.publicChannelLinks
+          : {}) as Record<string, unknown>;
+        const nextSettings: CloudflareMediaSettings = {
+          ...prev,
+          defaultAudioRoute,
+          autoHideStudents: typeof d.autoHideStudents === 'boolean' ? d.autoHideStudents : prev.autoHideStudents,
+          videoQuality,
+          autoArchiveVod: typeof d.autoArchiveVod === 'boolean' ? d.autoArchiveVod : prev.autoArchiveVod,
+          publicChannelLinks: {
+            youtube: typeof rawLinks.youtube === 'string' ? asString(rawLinks.youtube, 300) : prev.publicChannelLinks.youtube,
+            facebook: typeof rawLinks.facebook === 'string' ? asString(rawLinks.facebook, 300) : prev.publicChannelLinks.facebook,
+            tiktok: typeof rawLinks.tiktok === 'string' ? asString(rawLinks.tiktok, 300) : prev.publicChannelLinks.tiktok,
+            zalo: typeof rawLinks.zalo === 'string' ? asString(rawLinks.zalo, 300) : prev.publicChannelLinks.zalo,
+          },
+        };
+        const saved = await saveCloudflareMediaSettings(env, ctx, nextSettings);
+        await recordAuditLog(env, ctx, request, authCtx, 'cloudflare_media.settings_update', 'tks_d1_collections', MEDIA_SETTINGS_COLLECTION_KEY);
+        return jsonResponse(request, env, { ok: true, settings: saved });
+      }
+
+      if (pathname === '/api/cloudflare/stream/outputs') {
+        if (method === 'GET') {
+          if (!isStaffRole(authCtx)) {
+            return authCtx.authenticated ? forbiddenResponse(request, env) : unauthorizedResponse(request, env);
+          }
+          const settings = await loadCloudflareMediaSettings(env);
+          return jsonResponse(request, env, { ok: true, outputs: settings.outputs });
+        }
+        if (method === 'POST') {
+          const parsed = await readJsonBody<Record<string, unknown>>(request);
+          if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+          const created = await syncCloudflareStreamOutputCreate(env, {
+            platform: asString(parsed.data.platform, 32, 'youtube') as SimulcastPlatform,
+            label: asString(parsed.data.label, 120),
+            rtmpUrl: asString(parsed.data.rtmpUrl, 300),
+            streamKey: asString(parsed.data.streamKey, 300),
+            publicUrl: asString(parsed.data.publicUrl, 300),
+            enabled: parsed.data.enabled !== false,
+          });
+          if (!created.ok || !created.record) {
+            return errorResponse(request, env, 400, created.error || 'Không thể tạo kênh phát đa nền tảng.');
+          }
+          const prev = await loadCloudflareMediaSettings(env);
+          const nextSettings: CloudflareMediaSettings = {
+            ...prev,
+            outputs: [created.record, ...prev.outputs.filter((o) => o.uid !== created.record!.uid)],
+          };
+          await saveCloudflareMediaSettings(env, ctx, nextSettings);
+          await recordAuditLog(env, ctx, request, authCtx, 'stream_output.create', 'cloudflare_stream_outputs', created.record.uid);
+          return jsonResponse(request, env, {
+            ok: true,
+            output: created.record,
+            outputs: nextSettings.outputs,
+            warning: created.cloudflareWarning,
+          }, 201);
+        }
+      }
+
+      const streamOutputMatch = /^\/api\/cloudflare\/stream\/outputs\/([^/]+)$/.exec(pathname);
+      if (streamOutputMatch) {
+        const outputUid = decodeURIComponent(streamOutputMatch[1]);
+        if (method === 'PATCH' || method === 'PUT') {
+          const parsed = await readJsonBody<Record<string, unknown>>(request);
+          if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
+          const enabled = parsed.data.enabled !== false;
+          const toggleRes = await syncCloudflareStreamOutputToggle(env, outputUid, enabled);
+          if (!toggleRes.ok) {
+            return errorResponse(request, env, 502, toggleRes.error || 'Lỗi bật/tắt kênh phát trên Cloudflare Stream.');
+          }
+          const prev = await loadCloudflareMediaSettings(env);
+          const nowIso = new Date().toISOString();
+          const nextOutputs = prev.outputs.map((o) =>
+            o.uid === outputUid
+              ? {
+                  ...o,
+                  enabled,
+                  label: typeof parsed.data.label === 'string' ? asString(parsed.data.label, 120, o.label) : o.label,
+                  publicUrl: typeof parsed.data.publicUrl === 'string' ? asString(parsed.data.publicUrl, 300) : o.publicUrl,
+                  updatedAt: nowIso,
+                }
+              : o
+          );
+          await saveCloudflareMediaSettings(env, ctx, { ...prev, outputs: nextOutputs });
+          await recordAuditLog(env, ctx, request, authCtx, 'stream_output.toggle', 'cloudflare_stream_outputs', outputUid);
+          return jsonResponse(request, env, { ok: true, outputs: nextOutputs });
+        }
+        if (method === 'DELETE') {
+          await syncCloudflareStreamOutputDelete(env, outputUid);
+          const prev = await loadCloudflareMediaSettings(env);
+          const nextOutputs = prev.outputs.filter((o) => o.uid !== outputUid);
+          await saveCloudflareMediaSettings(env, ctx, { ...prev, outputs: nextOutputs });
+          await recordAuditLog(env, ctx, request, authCtx, 'stream_output.delete', 'cloudflare_stream_outputs', outputUid);
+          return jsonResponse(request, env, { ok: true, outputs: nextOutputs });
+        }
       }
 
       return errorResponse(request, env, 404, `API route not found: ${method} ${pathname}`);

@@ -280,6 +280,9 @@ export interface ZpdRealtimeCallbacks {
   onCalcMirror?: (event: CalcMirrorKeystroke) => void;
   onPrincipalWhisper?: (msg: PrincipalWhisperMessage) => void;
   onGeometry3dSync?: (event: IncomingGeometry3dSync) => void;
+  onAudioRoute?: (route: import('../types/zpdWhiteboard').ZpdAudioRouteState) => void;
+  onSfuTracks?: (tracks: import('../types/zpdWhiteboard').SfuPublishedTrackEntry[]) => void;
+  onRaisedHands?: (hands: import('../types/zpdWhiteboard').RaisedHandEntry[]) => void;
   onLatency?: (rttMs: number) => void;
   onError: (msg: string) => void;
 }
@@ -455,6 +458,15 @@ export class ZpdRealtimeClient {
           if (parsed.type === 'session:init') {
             this.selfPeerId = parsed.payload.peerId;
             this.callbacks.onPeers(parsed.payload.peers, this.selfPeerId);
+            if (parsed.payload.audioRoute) {
+              this.callbacks.onAudioRoute?.(parsed.payload.audioRoute);
+            }
+            if (Array.isArray(parsed.payload.sfuTracks)) {
+              this.callbacks.onSfuTracks?.(parsed.payload.sfuTracks);
+            }
+            if (Array.isArray(parsed.payload.raisedHands)) {
+              this.callbacks.onRaisedHands?.(parsed.payload.raisedHands);
+            }
           } else if (parsed.type === 'presence:update') {
             this.callbacks.onPeers(parsed.payload.peers, this.selfPeerId);
           } else if (parsed.type === 'webrtc:signal') {
@@ -465,6 +477,12 @@ export class ZpdRealtimeClient {
             this.callbacks.onPrincipalWhisper?.(parsed.payload);
           } else if (parsed.type === 'geometry3d:synced') {
             this.callbacks.onGeometry3dSync?.(parsed.payload);
+          } else if (parsed.type === 'audio:routed') {
+            this.callbacks.onAudioRoute?.(parsed.payload.audioRoute);
+          } else if (parsed.type === 'sfu:tracks_updated') {
+            this.callbacks.onSfuTracks?.(parsed.payload.tracks);
+          } else if (parsed.type === 'hand:updated') {
+            this.callbacks.onRaisedHands?.(parsed.payload.raisedHands);
           } else if (parsed.type === 'error') {
             this.callbacks.onError(parsed.payload.message);
           }

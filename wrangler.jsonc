@@ -21,7 +21,7 @@
     "enabled": true
   },
 
-  // Public non-secret configuration only (NEVER place API keys or ADMIN_TOKEN here)
+  // Public non-secret configuration only (NEVER place API keys, Stream Keys, WHIP tokens, or ADMIN_TOKEN here)
   "vars": {
     "APP_URL": "https://toankhaisang.app",
     "FIREBASE_PROJECT_ID": "gen-lang-client-0128606853",
@@ -29,7 +29,12 @@
     "CLOUDFLARE_KV_NAMESPACE_NAME": "toan-hoc-khai-sang-85f075-0262645-kv",
     "CLOUDFLARE_R2_BUCKET": "toan-hoc-khai-sang-85f075-0262645-r2",
     "CLOUDFLARE_R2_PUBLIC_BASE_URL": "https://media.toankhaisang.app",
-    "CLOUDFLARE_EDGE_CACHE_TTL": "300"
+    "CLOUDFLARE_EDGE_CACHE_TTL": "300",
+    "CLOUDFLARE_STREAM_LIVE_INPUT_NAME": "toan-khai-sang-live",
+    "CLOUDFLARE_STREAM_LIVE_INPUT_UID": "ba7476c5099ba0226801b42b7896afa6",
+    "CLOUDFLARE_STREAM_CUSTOMER_SUBDOMAIN": "customer-u4rwu47stivb0vy6.cloudflarestream.com",
+    "CLOUDFLARE_CALLS_APP_ID": "71e0b963b6adcd623d2a0c4072cc08b3",
+    "CLOUDFLARE_REALTIMEKIT_APP_ID": "e2174553-23da-4a82-beb9-f892e738e74a"
   },
 
   // Cloudflare D1 Edge SQLite Database
@@ -89,9 +94,11 @@
   //   npx wrangler secret put RESEND_API_KEY
   //   npx wrangler secret put TURNSTILE_SECRET_KEY
   //   npx wrangler secret put VIETQR_WEBHOOK_SECRET
+  //   npx wrangler secret put CLOUDFLARE_ACCOUNT_ID
   //   npx wrangler secret put CLOUDFLARE_API_TOKEN
-  //   npx wrangler secret put CLOUDFLARE_CALLS_APP_ID
   //   npx wrangler secret put CLOUDFLARE_CALLS_APP_SECRET
+  //   npx wrangler secret put CLOUDFLARE_STREAM_WHIP_URL
+  //   npx wrangler secret put CLOUDFLARE_STREAM_WEBHOOK_SECRET
   //   npx wrangler secret put CLOUDFLARE_TURN_TOKEN_ID
   //   npx wrangler secret put CLOUDFLARE_TURN_API_TOKEN
 }
