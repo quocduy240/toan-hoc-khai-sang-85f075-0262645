@@ -151,8 +151,13 @@ export interface R2ObjectBody extends R2Object {
   text(): Promise<string>;
 }
 
+export interface R2GetOptions {
+  range?: { offset?: number; length?: number; suffix?: number } | Headers;
+  onlyIf?: { etagMatches?: string; etagDoesNotMatch?: string } | Headers;
+}
+
 export interface R2Bucket {
-  get(key: string): Promise<R2ObjectBody | null>;
+  get(key: string, options?: R2GetOptions): Promise<R2ObjectBody | null>;
   put(
     key: string,
     value: ReadableStream<Uint8Array> | ArrayBuffer | ArrayBufferView | string | Blob | null,
@@ -398,8 +403,8 @@ async function recordAuditLog(
 
   ctx.waitUntil(
     env.DB.prepare(
-      `INSERT INTO tks_audit_logs (id, actor_email, actor_role, action, entity_type, entity_id, ip_hash, metadata_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO tks_audit_logs (id, actor_email, actor_role, action, target_table, target_id, summary, diff_json, ip_hash, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
@@ -408,8 +413,9 @@ async function recordAuditLog(
         action.slice(0, 120),
         entityType.slice(0, 80),
         entityId.slice(0, 128),
-        ipHash,
+        `${action} on ${entityType}:${entityId}`.slice(0, 240),
         metaJson,
+        ipHash,
         now
       )
       .run()
@@ -673,7 +679,52 @@ async function handleFileGet(request: Request, env: Env, rawKey: string): Promis
     return errorResponse(request, env, 400, 'Invalid file key.');
   }
 
-  const object = await env.R2.get(objectKey);
+  const rangeHeader = request.headers.get('Range');
+  const ifNoneMatch = request.headers.get('If-None-Match');
+
+  // Fast conditional HEAD/304 check when client already holds current ETag
+  if (ifNoneMatch && !rangeHeader) {
+    const headObj = await env.R2.head(objectKey);
+    if (!headObj) {
+      return errorResponse(request, env, 404, 'File not found.');
+    }
+    if (ifNoneMatch.replace(/^W\//, '') === headObj.httpEtag.replace(/^W\//, '')) {
+      const headers = buildSecurityHeaders(request, env);
+      headers.set('ETag', headObj.httpEtag);
+      headers.set('Cache-Control', PUBLIC_FILE_CACHE_CONTROL);
+      headers.set('Accept-Ranges', 'bytes');
+      return new Response(null, { status: 304, headers });
+    }
+  }
+
+  // Native HTTP Range Streaming (206 Partial Content) for Cloudflare R2 video/audio/PDF files
+  let parsedRange: { offset: number; length: number; end: number; totalSize: number } | null = null;
+  if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+    const headObj = await env.R2.head(objectKey);
+    if (!headObj) {
+      return errorResponse(request, env, 404, 'File not found.');
+    }
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (match) {
+      const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+      const requestedEnd = match[2] ? Number.parseInt(match[2], 10) : headObj.size - 1;
+      const safeStart = Math.max(0, Math.min(start, Math.max(0, headObj.size - 1)));
+      const safeEnd = Math.max(safeStart, Math.min(requestedEnd, Math.max(0, headObj.size - 1)));
+      parsedRange = {
+        offset: safeStart,
+        length: safeEnd - safeStart + 1,
+        end: safeEnd,
+        totalSize: headObj.size,
+      };
+    }
+  }
+
+  const object = parsedRange
+    ? await env.R2.get(objectKey, {
+        range: { offset: parsedRange.offset, length: parsedRange.length },
+      })
+    : await env.R2.get(objectKey);
+
   if (!object) {
     return errorResponse(request, env, 404, 'File not found.');
   }
@@ -684,12 +735,23 @@ async function handleFileGet(request: Request, env: Env, rawKey: string): Promis
   headers.set('Content-Type', contentType);
   headers.set('ETag', object.httpEtag);
   headers.set('Cache-Control', PUBLIC_FILE_CACHE_CONTROL);
+  headers.set('Accept-Ranges', 'bytes');
 
   if (BLOCKED_UPLOAD_MIMES.has(contentType.toLowerCase().split(';')[0].trim())) {
     headers.set('Content-Disposition', 'attachment');
   }
 
-  return new Response(object.body, { status: 200, headers });
+  if (parsedRange) {
+    headers.set(
+      'Content-Range',
+      `bytes ${parsedRange.offset}-${parsedRange.end}/${parsedRange.totalSize}`
+    );
+    headers.set('Content-Length', String(parsedRange.length));
+    return new Response(request.method === 'HEAD' ? null : object.body, { status: 206, headers });
+  }
+
+  headers.set('Content-Length', String(object.size));
+  return new Response(request.method === 'HEAD' ? null : object.body, { status: 200, headers });
 }
 
 async function handleFileDelete(request: Request, env: Env, ctx: ExecutionContext, rawKey: string): Promise<Response> {
@@ -1640,7 +1702,7 @@ async function handleCloudflareStreamWebhook(
 
 async function handleRbacList(request: Request, env: Env): Promise<Response> {
   const res = await env.DB.prepare(
-    `SELECT uid, email, display_name, role, status, grade_level, updated_at
+    `SELECT uid, email, display_name, role, status, version, created_at, updated_at
      FROM tks_users_rbac
      ORDER BY updated_at DESC
      LIMIT 300`
@@ -1673,20 +1735,19 @@ async function handleRbacUpsert(
   const uid = asString(parsed.data.uid, 128) || `rbac:${email}`;
   const displayName = asString(parsed.data.displayName ?? parsed.data.display_name, 160, email.split('@')[0]);
   const status = asString(parsed.data.status, 32, 'active');
-  const gradeLevel = asString(parsed.data.gradeLevel ?? parsed.data.grade_level, 32);
   const now = new Date().toISOString();
 
   await env.DB.prepare(
-    `INSERT INTO tks_users_rbac (uid, email, display_name, role, status, grade_level, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO tks_users_rbac (uid, email, display_name, role, status, version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 1, ?, ?)
      ON CONFLICT(email) DO UPDATE SET
        display_name = excluded.display_name,
        role = excluded.role,
        status = excluded.status,
-       grade_level = excluded.grade_level,
+       version = tks_users_rbac.version + 1,
        updated_at = excluded.updated_at`
   )
-    .bind(uid, email, displayName, role, status, gradeLevel, now)
+    .bind(uid, email, displayName, role, status, now, now)
     .run();
 
   await recordAuditLog(env, ctx, request, authCtx, 'rbac.upsert', 'tks_users_rbac', email, { role, status });
@@ -1697,7 +1758,7 @@ async function handleAuditLogsGet(request: Request, env: Env): Promise<Response>
   const url = new URL(request.url);
   const limit = Math.min(200, Math.max(10, Number.parseInt(url.searchParams.get('limit') || '60', 10) || 60));
   const res = await env.DB.prepare(
-    `SELECT id, actor_email, actor_role, action, entity_type, entity_id, ip_hash, metadata_json, created_at
+    `SELECT id, actor_email, actor_role, action, target_table, target_id, summary, diff_json, ip_hash, created_at
      FROM tks_audit_logs
      ORDER BY created_at DESC
      LIMIT ?`
@@ -1710,10 +1771,13 @@ async function handleAuditLogsGet(request: Request, env: Env): Promise<Response>
     actorEmail: row.actor_email,
     actorRole: row.actor_role,
     action: row.action,
-    entityType: row.entity_type,
-    entityId: row.entity_id,
+    entityType: row.target_table,
+    entityId: row.target_id,
+    targetTable: row.target_table,
+    targetId: row.target_id,
+    summary: row.summary,
     ipHash: row.ip_hash,
-    metadata: safeParseJson<Record<string, unknown>>(String(row.metadata_json ?? '{}'), {}),
+    metadata: safeParseJson<Record<string, unknown>>(String(row.diff_json ?? '{}'), {}),
     createdAt: row.created_at,
   }));
   return jsonResponse(request, env, { ok: true, logs });
@@ -1721,7 +1785,7 @@ async function handleAuditLogsGet(request: Request, env: Env): Promise<Response>
 
 async function handleCronLogsGet(request: Request, env: Env): Promise<Response> {
   const res = await env.DB.prepare(
-    `SELECT id, job_name, cron_expr, status, processed_count, details_json, executed_at
+    `SELECT id, job_name, cron_expr, status, processed_count, detail_json, executed_at
      FROM tks_scheduled_jobs_log
      ORDER BY executed_at DESC
      LIMIT 50`
@@ -1733,7 +1797,7 @@ async function handleCronLogsGet(request: Request, env: Env): Promise<Response> 
     cronExpr: row.cron_expr,
     status: row.status,
     processedCount: Number(row.processed_count ?? 0),
-    details: safeParseJson<Record<string, unknown>>(String(row.details_json ?? '{}'), {}),
+    details: safeParseJson<Record<string, unknown>>(String(row.detail_json ?? '{}'), {}),
     executedAt: row.executed_at,
   }));
   return jsonResponse(request, env, { ok: true, logs });
@@ -1755,6 +1819,8 @@ async function handleOrderCheckout(request: Request, env: Env, ctx: ExecutionCon
   const buyerPhone = asString(parsed.data.buyerPhone ?? parsed.data.phone, 40);
   const buyerEmail = asString(parsed.data.buyerEmail ?? parsed.data.email, 200).toLowerCase() || authCtx.email;
   const totalVnd = Math.max(0, Math.round(asNumber(parsed.data.totalVnd ?? parsed.data.amount, 0)));
+  const subtotalVnd = Math.max(totalVnd, Math.round(asNumber(parsed.data.subtotalVnd, totalVnd)));
+  const discountVnd = Math.max(0, Math.round(asNumber(parsed.data.discountVnd, Math.max(0, subtotalVnd - totalVnd))));
   if (!buyerName || totalVnd <= 0) {
     return errorResponse(request, env, 400, 'Thông tin người mua và số tiền thanh toán hợp lệ là bắt buộc.');
   }
@@ -1762,25 +1828,26 @@ async function handleOrderCheckout(request: Request, env: Env, ctx: ExecutionCon
   const id = crypto.randomUUID();
   const orderCode = asString(parsed.data.orderCode, 40) || `TKS${Date.now().toString().slice(-6)}${id.slice(0, 4).toUpperCase()}`;
   const items = Array.isArray(parsed.data.items) ? parsed.data.items : [];
-  const voucherCode = asString(parsed.data.voucherCode, 64) || null;
+  const paymentMethod = asString(parsed.data.paymentMethod, 32, 'vietqr');
+  const affiliateCode = asString(parsed.data.affiliateCode ?? parsed.data.voucherCode, 64);
   const now = new Date().toISOString();
 
   await env.DB.prepare(
     `INSERT INTO tks_orders
-      (id, order_code, buyer_name, buyer_phone, buyer_email, items_json, total_vnd, voucher_code, status, payment_ref, version, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', NULL, 1, ?, ?)`
+      (id, order_code, buyer_name, buyer_email, buyer_phone, items_json, subtotal_vnd, discount_vnd, total_vnd, payment_method, payment_status, affiliate_code, version, paid_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, NULL, ?, ?)`
   )
-    .bind(id, orderCode, buyerName, buyerPhone, buyerEmail, JSON.stringify(items), totalVnd, voucherCode, now, now)
+    .bind(id, orderCode, buyerName, buyerEmail, buyerPhone, JSON.stringify(items), subtotalVnd, discountVnd, totalVnd, paymentMethod, affiliateCode, now, now)
     .run();
 
   await recordAuditLog(env, ctx, request, authCtx, 'order.create', 'tks_orders', orderCode, { totalVnd });
   invalidateKvKeys(ctx, env, ['cache:orders:list']);
-  return jsonResponse(request, env, { ok: true, id, orderCode, totalVnd, status: 'pending_payment', createdAt: now }, 201);
+  return jsonResponse(request, env, { ok: true, id, orderCode, totalVnd, status: 'pending', createdAt: now }, 201);
 }
 
 async function handleOrdersList(request: Request, env: Env): Promise<Response> {
   const res = await env.DB.prepare(
-    `SELECT id, order_code, buyer_name, buyer_phone, buyer_email, items_json, total_vnd, voucher_code, status, payment_ref, version, created_at, updated_at
+    `SELECT id, order_code, buyer_name, buyer_phone, buyer_email, items_json, subtotal_vnd, discount_vnd, total_vnd, payment_method, payment_status, affiliate_code, version, paid_at, created_at, updated_at
      FROM tks_orders
      ORDER BY created_at DESC
      LIMIT 200`
@@ -1793,10 +1860,14 @@ async function handleOrdersList(request: Request, env: Env): Promise<Response> {
     buyerPhone: row.buyer_phone,
     buyerEmail: row.buyer_email,
     items: safeParseJson<unknown[]>(String(row.items_json ?? '[]'), []),
+    subtotalVnd: Number(row.subtotal_vnd ?? 0),
+    discountVnd: Number(row.discount_vnd ?? 0),
     totalVnd: Number(row.total_vnd ?? 0),
-    voucherCode: row.voucher_code,
-    status: row.status,
-    paymentRef: row.payment_ref,
+    paymentMethod: row.payment_method,
+    voucherCode: row.affiliate_code || null,
+    status: row.payment_status,
+    paymentStatus: row.payment_status,
+    paidAt: row.paid_at,
     version: Number(row.version ?? 1),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -1837,15 +1908,15 @@ async function handleVietQrWebhook(request: Request, env: Env, ctx: ExecutionCon
   }
 
   // Extract order code pattern TKS...
-  const codeMatch = /TKS[A-Z0-9]{6,16}/i.exec(transferContent);
+  const codeMatch = /TKS[A-Z0-9-]{6,20}/i.exec(transferContent);
   const orderCode = asString(body.orderCode, 64) || (codeMatch ? codeMatch[0].toUpperCase() : '');
   if (!orderCode) {
     return errorResponse(request, env, 400, 'Could not extract orderCode from transfer content.');
   }
 
-  // Idempotency check
+  // Idempotency check against canonical `external_tx_id`
   const existingPay = await env.DB.prepare(
-    `SELECT id, order_code FROM tks_payments WHERE provider_tx_id = ? LIMIT 1`
+    `SELECT id, order_code FROM tks_payments WHERE external_tx_id = ? LIMIT 1`
   )
     .bind(providerTxId)
     .first<{ id?: string; order_code?: string }>();
@@ -1854,27 +1925,27 @@ async function handleVietQrWebhook(request: Request, env: Env, ctx: ExecutionCon
   }
 
   const order = await env.DB.prepare(
-    `SELECT id, order_code, total_vnd, status FROM tks_orders WHERE order_code = ? LIMIT 1`
+    `SELECT id, order_code, total_vnd, payment_status FROM tks_orders WHERE order_code = ? LIMIT 1`
   )
     .bind(orderCode)
-    .first<{ id?: string; order_code?: string; total_vnd?: number; status?: string }>();
+    .first<{ id?: string; order_code?: string; total_vnd?: number; payment_status?: string }>();
 
   const paymentId = crypto.randomUUID();
   const now = new Date().toISOString();
   const matchedEnough = order && amountVnd >= Number(order.total_vnd ?? 0);
 
   await env.DB.prepare(
-    `INSERT INTO tks_payments (id, order_code, provider, provider_tx_id, amount_vnd, verified_hmac, raw_payload_json, created_at)
-     VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+    `INSERT INTO tks_payments (id, order_code, provider, external_tx_id, amount_vnd, status, raw_payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?)`
   )
     .bind(paymentId, orderCode, provider, providerTxId, amountVnd, rawBody.slice(0, 8000), now)
     .run();
 
   if (matchedEnough) {
     await env.DB.prepare(
-      `UPDATE tks_orders SET status = 'paid', payment_ref = ?, version = version + 1, updated_at = ? WHERE order_code = ?`
+      `UPDATE tks_orders SET payment_status = 'paid', paid_at = ?, version = version + 1, updated_at = ? WHERE order_code = ?`
     )
-      .bind(providerTxId, now, orderCode)
+      .bind(now, now, orderCode)
       .run();
   }
 
@@ -1915,29 +1986,29 @@ function computeZpdZone(score: number): 'comfort' | 'zpd_optimal' | 'frustration
 
 async function handleZpdMasteryGet(request: Request, env: Env, authCtx: EdgeAuthContext): Promise<Response> {
   const url = new URL(request.url);
-  const requestedStudentId = asString(url.searchParams.get('studentId'), 128);
+  const requestedStudent = asString(url.searchParams.get('studentId') ?? url.searchParams.get('studentEmail'), 128);
   const gradeFilter = asString(url.searchParams.get('grade'), 32);
 
-  let targetStudentId = requestedStudentId;
+  let targetStudentEmail = requestedStudent;
   if (!isStaffRole(authCtx)) {
-    targetStudentId = authCtx.uid || authCtx.email;
+    targetStudentEmail = authCtx.email || authCtx.uid;
   }
 
   let rows: Record<string, unknown>[] = [];
-  if (targetStudentId) {
+  if (targetStudentEmail) {
     const res = await env.DB.prepare(
-      `SELECT id, student_id, student_name, grade, topic_code, topic_label, mastery_score, zpd_zone, attempts_count, last_error_pattern, recommended_action, updated_at
+      `SELECT id, student_email, student_name, grade, topic_key, topic_label, mastery_score, zpd_zone, attempts_count, last_source, last_note, updated_at
        FROM tks_zpd_mastery
-       WHERE student_id = ?
+       WHERE lower(student_email) = lower(?)
        ORDER BY mastery_score ASC, updated_at DESC
        LIMIT 100`
     )
-      .bind(targetStudentId)
+      .bind(targetStudentEmail)
       .all();
     rows = res.results ?? [];
   } else if (gradeFilter) {
     const res = await env.DB.prepare(
-      `SELECT id, student_id, student_name, grade, topic_code, topic_label, mastery_score, zpd_zone, attempts_count, last_error_pattern, recommended_action, updated_at
+      `SELECT id, student_email, student_name, grade, topic_key, topic_label, mastery_score, zpd_zone, attempts_count, last_source, last_note, updated_at
        FROM tks_zpd_mastery
        WHERE grade = ?
        ORDER BY updated_at DESC
@@ -1948,7 +2019,7 @@ async function handleZpdMasteryGet(request: Request, env: Env, authCtx: EdgeAuth
     rows = res.results ?? [];
   } else {
     const res = await env.DB.prepare(
-      `SELECT id, student_id, student_name, grade, topic_code, topic_label, mastery_score, zpd_zone, attempts_count, last_error_pattern, recommended_action, updated_at
+      `SELECT id, student_email, student_name, grade, topic_key, topic_label, mastery_score, zpd_zone, attempts_count, last_source, last_note, updated_at
        FROM tks_zpd_mastery
        ORDER BY updated_at DESC
        LIMIT 200`
@@ -1958,16 +2029,18 @@ async function handleZpdMasteryGet(request: Request, env: Env, authCtx: EdgeAuth
 
   const items = rows.map((row) => ({
     id: row.id,
-    studentId: row.student_id,
+    studentId: row.student_email,
+    studentEmail: row.student_email,
     studentName: row.student_name,
     grade: row.grade,
-    topicCode: row.topic_code,
+    topicCode: row.topic_key,
+    topicKey: row.topic_key,
     topicLabel: row.topic_label,
     masteryScore: Number(row.mastery_score ?? 0),
     zpdZone: row.zpd_zone,
     attemptsCount: Number(row.attempts_count ?? 1),
-    lastErrorPattern: row.last_error_pattern,
-    recommendedAction: row.recommended_action,
+    lastErrorPattern: row.last_source,
+    recommendedAction: row.last_note,
     updatedAt: row.updated_at,
   }));
   return jsonResponse(request, env, { ok: true, items });
@@ -1982,46 +2055,47 @@ async function handleZpdMasteryUpsert(
   const parsed = await readJsonBody<Record<string, unknown>>(request);
   if (!parsed.ok) return errorResponse(request, env, 400, parsed.error);
 
-  const studentId = isStaffRole(authCtx)
-    ? asString(parsed.data.studentId, 128) || authCtx.uid || authCtx.email
-    : authCtx.uid || authCtx.email;
+  const studentEmail = isStaffRole(authCtx)
+    ? asString(parsed.data.studentEmail ?? parsed.data.studentId, 160).toLowerCase() || authCtx.email || authCtx.uid
+    : (authCtx.email || authCtx.uid).toLowerCase();
   const studentName = asString(parsed.data.studentName, 160, authCtx.displayName || 'Học sinh TKS');
   const grade = asString(parsed.data.grade, 32, '12');
-  const topicCode = asString(parsed.data.topicCode, 80);
+  const topicKey = asString(parsed.data.topicKey ?? parsed.data.topicCode, 80);
   const topicLabel = asString(parsed.data.topicLabel, 200);
-  if (!studentId || !topicCode || !topicLabel) {
-    return errorResponse(request, env, 400, 'studentId, topicCode, and topicLabel are required.');
+  if (!studentEmail || !topicKey || !topicLabel) {
+    return errorResponse(request, env, 400, 'studentEmail, topicKey, and topicLabel are required.');
   }
 
   const masteryScore = Math.max(0, Math.min(100, Math.round(asNumber(parsed.data.masteryScore, 50))));
   const zpdZone = computeZpdZone(masteryScore);
-  const lastErrorPattern = asString(parsed.data.lastErrorPattern, 300);
-  const recommendedAction =
-    asString(parsed.data.recommendedAction, 300) ||
+  const lastSource = asString(parsed.data.lastSource ?? parsed.data.lastErrorPattern, 200, 'assessment');
+  const lastNote =
+    asString(parsed.data.lastNote ?? parsed.data.recommendedAction, 300) ||
     (zpdZone === 'frustration'
-      ? 'Ôn lại định nghĩa nền + ví dụ trực quan có gợi ý bước 1'
+      ? 'Trạm Khởi động: ôn định nghĩa nền + ví dụ trực quan có Trợ lực Nấc 1'
       : zpdZone === 'zpd_optimal'
-        ? 'Luyện 3 bài vận dụng tương tự trong vùng ZPD mục tiêu'
-        : 'Mở rộng bài toán vận dụng cao / hình học 3D trực quan');
-  const id = `${studentId}::${topicCode}`;
+        ? 'Trạm Chinh phục: luyện 3 bài vận dụng tương tự trong vùng ZPD mục tiêu'
+        : 'Trạm Thử thách: mở rộng bài toán vận dụng cao & tự giải TL0');
+  const id = `${studentEmail}::${topicKey}`;
   const now = new Date().toISOString();
 
   await env.DB.prepare(
     `INSERT INTO tks_zpd_mastery
-      (id, student_id, student_name, grade, topic_code, topic_label, mastery_score, zpd_zone, attempts_count, last_error_pattern, recommended_action, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-     ON CONFLICT(student_id, topic_code) DO UPDATE SET
+      (id, student_email, student_name, grade, topic_key, topic_label, mastery_score, zpd_zone, attempts_count, last_source, last_note, version, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?)
+     ON CONFLICT(student_email, topic_key) DO UPDATE SET
        student_name = excluded.student_name,
        grade = excluded.grade,
        topic_label = excluded.topic_label,
        mastery_score = excluded.mastery_score,
        zpd_zone = excluded.zpd_zone,
        attempts_count = tks_zpd_mastery.attempts_count + 1,
-       last_error_pattern = excluded.last_error_pattern,
-       recommended_action = excluded.recommended_action,
+       last_source = excluded.last_source,
+       last_note = excluded.last_note,
+       version = tks_zpd_mastery.version + 1,
        updated_at = excluded.updated_at`
   )
-    .bind(id, studentId, studentName, grade, topicCode, topicLabel, masteryScore, zpdZone, lastErrorPattern, recommendedAction, now)
+    .bind(id, studentEmail, studentName, grade, topicKey, topicLabel, masteryScore, zpdZone, lastSource, lastNote, now)
     .run();
 
   await recordAuditLog(env, ctx, request, authCtx, 'zpd_mastery.upsert', 'tks_zpd_mastery', id, {
@@ -2033,15 +2107,17 @@ async function handleZpdMasteryUpsert(
     ok: true,
     item: {
       id,
-      studentId,
+      studentId: studentEmail,
+      studentEmail,
       studentName,
       grade,
-      topicCode,
+      topicCode: topicKey,
+      topicKey,
       topicLabel,
       masteryScore,
       zpdZone,
-      lastErrorPattern,
-      recommendedAction,
+      lastErrorPattern: lastSource,
+      recommendedAction: lastNote,
       updatedAt: now,
     },
   });
@@ -2537,22 +2613,55 @@ async function runScheduledCronJob(event: ScheduledController, env: Env): Promis
       const res = await env.DB.prepare(
         `SELECT COUNT(*) AS cnt, AVG(mastery_score) AS avg_score FROM tks_zpd_mastery`
       ).first<{ cnt?: number; avg_score?: number }>();
+      // Prune AI usage telemetry logs older than 30 days to keep D1 compact & fast
+      const thirtyDaysAgoMs = Date.now() - 30 * 86_400_000;
+      const pruneRes = await env.DB.prepare(
+        `DELETE FROM ai_usage_logs WHERE created_at < ?`
+      )
+        .bind(thirtyDaysAgoMs)
+        .run()
+        .catch(() => ({ success: false, meta: { changes: 0 } }));
+
+      // Warm public CMS hot-cache in KV for instant APAC edge delivery
+      if (env.KV) {
+        const cmsRow = await env.DB.prepare(
+          `SELECT collection_key, payload_json, record_count, updated_at FROM tks_d1_collections WHERE collection_key = 'cms_config' LIMIT 1`
+        )
+          .first<{ collection_key: string; payload_json: string; record_count: number; updated_at: string }>()
+          .catch(() => null);
+        if (cmsRow?.payload_json) {
+          await env.KV.put(
+            'cache:collection:cms_config',
+            JSON.stringify({
+              ok: true,
+              collection: cmsRow.collection_key,
+              data: safeParseJson<Record<string, unknown>>(cmsRow.payload_json, {}),
+              recordCount: cmsRow.record_count,
+              updatedAt: cmsRow.updated_at,
+            }),
+            { expirationTtl: getCacheTtl(env) }
+          ).catch(() => undefined);
+        }
+      }
+
       processedCount = Number(res?.cnt ?? 0);
       details = {
         totalMasteryRecords: processedCount,
         averageMasteryScore: Math.round(Number(res?.avg_score ?? 0)),
+        prunedAiUsageLogs: Number(pruneRes.meta?.changes ?? 0),
+        kvCmsWarmed: Boolean(env.KV),
       };
     }
 
     await env.DB.prepare(
-      `INSERT INTO tks_scheduled_jobs_log (id, job_name, cron_expr, status, processed_count, details_json, executed_at)
+      `INSERT INTO tks_scheduled_jobs_log (id, job_name, cron_expr, status, processed_count, detail_json, executed_at)
        VALUES (?, ?, ?, 'ok', ?, ?, ?)`
     )
       .bind(crypto.randomUUID(), jobName, event.cron, processedCount, JSON.stringify(details), nowIso)
       .run();
   } catch (err) {
     await env.DB.prepare(
-      `INSERT INTO tks_scheduled_jobs_log (id, job_name, cron_expr, status, processed_count, details_json, executed_at)
+      `INSERT INTO tks_scheduled_jobs_log (id, job_name, cron_expr, status, processed_count, detail_json, executed_at)
        VALUES (?, ?, ?, 'error', 0, ?, ?)`
     )
       .bind(

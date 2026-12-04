@@ -35,21 +35,21 @@
   - Auth & Realtime DB phụ trợ: `firebase` `^13.4.0` (Google Sign-In + Cloud Firestore)
   - Tích hợp Meet: `@googleworkspace/meet-addons` `^1.2.0`
 - **Backend (Kiến trúc song song Edge + Local Express):**
-  - **Cloudflare Edge Production (`src/worker.ts` + `src/worker/honoApp.ts`):** `hono` `^4.13.23` chạy trên Cloudflare Workers (`compatibility_date: 2026-12-01`, cờ `nodejs_compat`), Durable Object `ZpdRoomDO` (WebSocket Hibernation API).
+  - **Cloudflare Edge Production (`src/worker.ts` + `src/worker/honoApp.ts` + `src/worker/edgeErpRoutes.ts`):** `hono` `^4.13.23` chạy trên Cloudflare Workers (`compatibility_date: 2026-12-01`, cờ `nodejs_compat`), Durable Object `ZpdRoomDO` (WebSocket Hibernation API). Tích hợp sẵn tập lệnh vận hành Cloudflare trong `package.json`: `cf:dev`, `cf:migrate:remote`, `cf:deploy`, `cf:check` (kiểm chứng bundle `workerd` không rò rỉ Node.js built-ins).
   - **Local / AI Studio Runtime (`server.ts` + `server/*.ts`):** `express` `^4.21.2`, `ws` `^8.23.0`, `tsx` `^4.21.0`, `dotenv` `^17.2.3`.
-  - **AI Adapter tùy chọn:** `@google/genai` `^3.6.1` (chỉ gọi ở tầng server/worker khi chính sách AI bật `selective_ai` và có `GEMINI_API_KEY`).
+  - **Edge AI Agent Bridge (`src/services/agent/*`) & AI Adapter tùy chọn:** Gọi trực tiếp Gemini REST API (`gemini-2.5-flash`) bằng Web-Standard `fetch` + `AbortController` Timeout Guard (`3000ms`) + SSE `TransformStream`, đi qua công tắc RBAC (`aiGovernancePolicy.ts`) và tự động lùi về lõi Code Thuần khi AI tắt/lỗi/timeout; `@google/genai` `^3.6.1` chỉ dùng tùy chọn ở tầng Express cục bộ.
 
 ## 2.2. Hạ tầng Cloudflare & Bindings (`wrangler.jsonc`)
 | Dịch vụ | Binding / Cấu hình | Định danh thực tế trong `wrangler.jsonc` | Vai trò |
 | :--- | :--- | :--- | :--- |
-| **Workers + Static Assets** | `ASSETS` (`./dist`) | `toankhaisang-edge` (`main: src/worker.ts`, `not_found_handling: single-page-application`, `placement.mode: smart`) | Phục vụ SPA React và định tuyến `/api/*`, `/ws/zpd-whiteboard` |
-| **Cloudflare D1 (SQLite Edge)** | `DB` (`migrations_dir: cloudflare`) | `toan-hoc-khai-sang-85f075-0262645-db` (vùng `apac`) | Lưu trữ quan hệ & JSON collections (18 nhóm bảng trong `schema.sql`) |
-| **Cloudflare Workers KV** | `KV` | `toan-hoc-khai-sang-85f075-0262645-kv` (TTL mặc định `300s`) | Hot-cache API đọc nhanh, cache JWKS Google, rate-limit cố định theo IP, cache phản hồi AI |
-| **Cloudflare R2** | `R2` | `toan-hoc-khai-sang-85f075-0262645-r2` (`https://media.toankhaisang.app`) | Lưu file tải lên (`/api/upload`, `/api/files/*`) & checkpoint bảng trắng `zpd-checkpoints/*` |
+| **Workers + Static Assets** | `ASSETS` (`./dist`) | `toankhaisang-edge` (`main: src/worker.ts`, `not_found_handling: single-page-application`, `placement.mode: smart`, `observability.enabled: true`) | Phục vụ SPA React và định tuyến đồng bộ 100% `/api/*`, `/ws/zpd-whiteboard` |
+| **Cloudflare D1 (SQLite Edge)** | `DB` (`migrations_dir: cloudflare`) | `toan-hoc-khai-sang-85f075-0262645-db` (vùng `apac`) | Lưu trữ quan hệ & JSON collections (**19 nhóm bảng** đồng bộ giữa `schema.sql`, `cloudflare/d1-schema.sql` & migrations `0002`–`0005`) |
+| **Cloudflare Workers KV** | `KV` | `toan-hoc-khai-sang-85f075-0262645-kv` (TTL mặc định `300s`) | Hot-cache API đọc nhanh, cache JWKS Google (`3600s`), rate-limit theo IP (`rl:*` gồm cả `/api/agent/execute`), cache phản hồi AI theo khóa SHA-256 (`ai:agent:v1:*`) |
+| **Cloudflare R2** | `R2` | `toan-hoc-khai-sang-85f075-0262645-r2` (`https://media.toankhaisang.app`) | Lưu & phát tệp (`/api/upload`, `/api/files/*`) hỗ trợ chuẩn **HTTP `Range` (`206 Partial Content`)**, **`ETag` / `If-None-Match` (`304 Not Modified`)**, **`HEAD`**; lưu checkpoint bảng trắng `zpd-checkpoints/*` & artifact AI lớn `agent-artifacts/*` |
 | **Durable Objects** | `ZPD_ROOM` (`new_sqlite_classes: ZpdRoomDO`) | Class `ZpdRoomDO` (`src/worker/zpdRoomDO.ts`) | Trạng thái nóng realtime lớp 4 bảng, WebSocket Hibernation, Radar ZPD, phòng học |
-| **Cron Triggers** | `triggers.crons` | `*/10 * * * *` và `0 12 * * SUN` | Quét nhắc lịch học trước 10 phút & tổng hợp báo cáo ZPD Chủ nhật hàng tuần |
+| **Cron Triggers** | `triggers.crons` | `*/10 * * * *` và `0 12 * * SUN` | Nhắc lịch học T-10m, dọn bản ghi `ai_usage_logs` quá 30 ngày, hâm nóng `cache:collection:cms_config` trên KV & tổng hợp báo cáo ZPD Chủ nhật hàng tuần |
 | **Cloudflare Calls SFU / TURN / RealtimeKit** | Vars + Secrets | `CLOUDFLARE_CALLS_APP_ID`, `CLOUDFLARE_REALTIMEKIT_APP_ID` | Truyền âm thanh/video lớp học đa bảng & sinh ICE/TURN vượt NAT |
-| **Cloudflare Stream Live** | Vars + Secrets | `toan-khai-sang-live` (`CLOUDFLARE_STREAM_LIVE_INPUT_UID`) | Nhận luồng WebRTC WHIP, phát đa kênh RTMP (YouTube/Facebook/TikTok), nhận webhook Auto-VOD |
+| **Cloudflare Stream Live** | Vars + Secrets | `toan-khai-sang-live` (`CLOUDFLARE_STREAM_LIVE_INPUT_UID`) | Nhận luồng WebRTC WHIP, phát đa kênh RTMP (YouTube/Facebook/TikTok), nhận webhook Auto-VOD (HMAC-SHA256) |
 | **Cloudflare Turnstile** | Secret `TURNSTILE_SECRET_KEY` | Endpoint `challenges.cloudflare.com/turnstile/v0/siteverify` | Xác minh chống spam tùy chọn trên form booking công khai |
 
 > **Lưu ý thực tế:** Dự án hiện **không** dùng Cloudflare Queues hay Cloudflare Pages (triển khai trực tiếp qua Workers + Static Assets).
@@ -77,14 +77,16 @@
 │   │   ├── domain/             # Động cơ toán/ZPD thuần: giải toán, sinh phiếu, 3D parser, Radar, Twin, Sanitizer
 │   │   ├── policy/             # Chính sách quản trị AI & công tắc từng module (aiGovernancePolicy.ts)
 │   │   └── services/           # Bộ điều phối Deterministic-First + fallback AI (classroomIntelligenceOrchestrator.ts)
-│   ├── worker/                 # Module Edge Cloudflare Workers (Pure Web Standard)
-│   │   ├── honoApp.ts          # Router Hono v2 cho ZPD v2.0, Simulcast, Exam Print Templates + ủy quyền legacy
+│   ├── worker/                 # Module Edge Cloudflare Workers (Pure Web Standard, 0 Node built-ins)
+│   │   ├── honoApp.ts          # Router Hono v2 cho ZPD v2.0, Simulcast, Exam Print, AI Agent Bridge, ERP Edge
+│   │   ├── edgeErpRoutes.ts    # Full Edge D1/KV parity cho verify-admin, health-deep, Meet manifest, ERP/POS/Tax & Seed/Clear
 │   │   ├── edgeAuth.ts         # Xác thực Firebase JWT (JWKS), ADMIN_TOKEN, RBAC 5 vai trò, Rate-limit KV, Turnstile, HMAC
 │   │   ├── zpdRoomDO.ts        # Durable Object phòng học 4 bảng (WebSocket Hibernation, Radar, Checkpoint)
 │   │   └── cloudflareMedia.ts  # Proxy TURN, Calls SFU, Stream Live WHIP/Outputs, kiểm tra Webhook Stream
-│   ├── worker.ts               # Entrypoint Cloudflare Worker (fetch + scheduled cron + D1/KV/R2 handlers)
+│   ├── worker.ts               # Entrypoint Cloudflare Worker (fetch + scheduled cron + D1/KV/R2 Range/ETag handlers)
 │   ├── components/             # ~75 React UI components (Classroom, ERP/CMS Admin, Exam Studio, 3D, Store, Live)
-│   ├── services/               # Client API services & interceptor tự gắn Firebase Bearer Token (authFetch.ts)
+│   ├── services/               # Client API services, interceptor authFetch.ts & Edge AI Agent Bridge
+│   │   └── agent/              # Edge AI Agent Bridge (sanitizer, schemas, fallback, tools, telemetry, agentClient, index)
 │   ├── stores/                 # External store tách lát cắt chống re-render chéo (zpdClassroomSlices.ts)
 │   ├── hooks/                  # Custom hooks (useOnlineStatus, usePWAInstall)
 │   ├── types/                  # Khai báo TypeScript theo từng miền nghiệp vụ (app, erpPosSystem, zpdWhiteboard...)
@@ -93,16 +95,16 @@
 │   └── assets/images/          # Ảnh tĩnh sản phẩm máy tính & minh họa giáo dục
 ├── server/                     # Các module phụ trợ cho Node/Express local runtime
 │   ├── securityGuard.ts        # Xác thực Firebase X.509, RBAC middleware, rate limiter, chống prompt-injection, atomic write
-│   ├── fullstackRoutes.ts      # Route đồng bộ Layer 1–6 (RBAC, Audit, AI Policy, VietQR webhook, ZPD Mastery, Media)
+│   ├── fullstackRoutes.ts      # Route đồng bộ Layer 1–6 (RBAC, Audit, AI Policy, Agent Bridge, VietQR webhook, ZPD Mastery, Media)
 │   ├── cloudflareBridge.ts     # Kết nối thử nghiệm/đồng bộ D1, KV, R2, SFU, TURN từ Express
 │   ├── liveSuiteBridge.ts      # Quản lý trạng thái Live Watch, WHIP proxy, Clip/Zalo digest, chấm thi Meet
 │   └── aiPolicyStore.ts        # Lưu trữ local chính sách công tắc AI
 ├── server.ts                   # Máy chủ Express + WebSocket + Vite dev server (cổng 3000)
-├── cloudflare/                 # Migration D1 được khai báo trong wrangler.jsonc (0002–0004, d1-schema.sql, r2-cors)
-├── migrations/                 # Bản sao migration SQL append-only (0002–0004)
+├── cloudflare/                 # Migration D1 được khai báo trong wrangler.jsonc (0002–0005, d1-schema.sql, r2-cors)
+├── migrations/                 # Bản sao migration SQL append-only (0002–0005)
 ├── public/                     # PWA icons, tài sản công khai
-├── docs/                       # Tài liệu vận hành & hướng dẫn chạy Cloudflare local
-├── schema.sql                  # Schema D1 tổng hợp idempotent (18 nhóm bảng)
+├── docs/                       # Tài liệu vận hành Cloudflare local & kiến trúc AI Agent Edge (AI_AGENT_EDGE_ARCHITECTURE.md)
+├── schema.sql                  # Schema D1 tổng hợp idempotent (19 nhóm bảng, đồng bộ với cloudflare/d1-schema.sql)
 ├── firestore.rules             # Quy tắc bảo mật Firestore (default-deny, kiểm tra schema từng trường)
 ├── wrangler.jsonc              # Cấu hình Cloudflare Workers, D1, KV, R2, Durable Objects, Cron
 └── vite.config.ts              # Cấu hình Vite + Tailwind v4 + VitePWA Workbox
@@ -115,14 +117,15 @@
 ### A. Hệ thống, Xác thực, RBAC & Quản trị AI
 | Method | Path | Runtime | Chức năng |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/health`, `/api/system/health-deep` | `[Edge / Express]` | Kiểm tra sức khỏe dịch vụ & thông số phòng/bảo mật |
+| `GET` | `/api/health`, `/api/system/health-deep` | `[Edge + Express]` | Kiểm tra sức khỏe dịch vụ, đo độ trễ D1 `SELECT 1`, số bảng/telemetry, trạng thái bindings KV/R2/DO/ASSETS & `cf.colo` |
 | `GET` | `/api/me` | `[Edge + Express]` | Trả thông tin người dùng & vai trò RBAC hiện tại |
-| `GET` | `/api/auth/verify-admin` | `[Express]` | Xác minh tài khoản Google Quản trị viên cho cổng `/admin` |
+| `GET` | `/api/auth/verify-admin` | `[Edge + Express]` | Xác minh tài khoản Google Quản trị viên (`Firebase JWT` / `ADMIN_TOKEN`) cho cổng `/admin` |
 | `GET/POST/PUT` | `/api/admin/rbac` | `[Edge + Express]` | Danh sách & gán vai trò RBAC 5 cấp (Admin only) |
 | `GET` | `/api/admin/audit-logs`, `/api/admin/cron-logs` | `[Edge + Express]` | Tra cứu nhật ký kiểm toán bất biến & lịch sử chạy Cron |
 | `GET/PUT` | `/api/admin/ai-policy` | `[Edge + Express]` | Đọc/cập nhật chế độ `deterministic_only` / `selective_ai` và công tắc 5 module AI |
 | `POST` | `/api/admin/ai-policy/self-test` | `[Edge + Express]` | Chạy bộ kiểm thử tự động xác nhận lõi Code Thuần `< 5ms` |
-| `GET/POST` | `/api/system/seed-summary`, `/api/system/seed-all`, `/api/system/clear-sample-data` | `[Express]` | Xem tóm tắt, nạp đầy đủ dữ liệu mẫu FE+BE hoặc xoá dữ liệu mẫu (giữ nguyên cấu hình CMS/giao diện Frontend) |
+| `POST/GET` | `/api/agent/execute`, `/api/agent/telemetry`, `/api/agent/self-test` | `[Edge + Express]` | Cầu nối **Edge AI Agent** (JSON + SSE `TransformStream`), telemetry D1 `ai_usage_logs` & kiểm thử fallback Code Thuần |
+| `GET/POST` | `/api/system/seed-summary`, `/api/system/seed-all`, `/api/system/clear-sample-data` | `[Edge + Express]` | Xem tóm tắt, nạp đầy đủ dữ liệu mẫu FE+BE hoặc xoá dữ liệu mẫu trên D1/KV (tuyệt đối giữ nguyên `cms_config` Frontend) |
 
 ### B. CMS Frontend, Tuyển sinh, Học vụ, Thư viện & Video
 | Method | Path | Runtime | Chức năng |
@@ -132,8 +135,9 @@
 | `POST/GET` | `/api/academy/quick-join`, `/api/academy/reminders/check`, `/api/academy/schedules/:scheduleId/ics` | `[Express]` | Vào lớp nhanh theo email, gửi email nhắc lịch T-10m, tải lịch `.ics` |
 | `POST/GET` | `/api/booking`, `/api/bookings`, `/api/leads/summary` | `[Edge + Express]` | Nhận đơn đăng ký học thử (có Turnstile/rate-limit) & đồng bộ Google Form |
 | `GET/PUT/POST` | `/api/integrations/google-form`, `/api/integrations/google-form/test` | `[Express]` | Cấu hình & kiểm thử bắn dữ liệu sang Google Form -> Google Sheets |
+| `GET` | `/api/integrations/google-meet/manifest.json` | `[Edge + Express]` | Trả manifest chuẩn `@googleworkspace/meet-addons` cho Google Meet |
 | `GET/POST/PUT/DELETE` | `/api/library`, `/api/library/resources(/:id)`, `/api/library/folders(/:id)` | `[Edge + Express]` | CRUD tài liệu & thư mục học tập (chia sẻ trung tâm & cá nhân) |
-| `POST/GET/DELETE` | `/api/upload`, `/api/files`, `/api/files/:key` | `[Edge]` | Tải tệp lên Cloudflare R2 (tối đa 25MB), liệt kê & phát tệp |
+| `POST/GET/HEAD/DELETE` | `/api/upload`, `/api/files`, `/api/files/:key` | `[Edge]` | Tải tệp lên Cloudflare R2 (tối đa 25MB), liệt kê & phát tệp hỗ trợ `Range 206` + `ETag 304` |
 | `GET/POST/PUT/DELETE` | `/api/recordings(/:id)`, `/api/recordings/config`, `/api/recordings/ai-seo`, `/api/recordings/ai-moderate` | `[Edge + Express]` | Quản lý kho video buổi học, SEO/kiểm duyệt AI & gửi email duyệt |
 
 ### C. Lớp học ZPD Realtime, Gia sư Code Thuần/AI & Sân khấu Sạch
@@ -157,8 +161,8 @@
 ### E. ERP POS, Thương mại, Kế toán Thuế & Cloudflare Media
 | Method | Path | Runtime | Chức năng |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/erp/bootstrap` | `[Edge D1 + Express]` | Tải toàn bộ dữ liệu ERP (catalog, đơn hàng, sổ quỹ, thuế, chiến dịch, affiliate, giáo án, thông báo); che PII nếu chưa là Admin |
-| `POST/PUT/PATCH` | `/api/erp/pos/orders(/:id)`, `/api/erp/catalog(/:id)`, `/api/erp/cashbook`, `/api/erp/campaigns(/:id)`, `/api/erp/affiliates/*`, `/api/erp/teacher-work/*`, `/api/erp/notifications/read` | `[Express]` | Toàn bộ nghiệp vụ POS, cập nhật tồn kho/đơn, thu chi sổ quỹ, chiến dịch, hoa hồng affiliate, giáo án/nhật ký GV |
+| `GET` | `/api/erp/bootstrap` | `[Edge + Express]` | Tải toàn bộ dữ liệu ERP + động cơ tính thuế Việt Nam (VAT/CIT/TT40) từ D1 (tự dự phòng trạng thái sạch chống 500, che PII nếu chưa là Staff/Admin) |
+| `POST/PUT/PATCH` | `/api/erp/pos/orders(/:id)`, `/api/erp/catalog(/:id)`, `/api/erp/cashbook`, `/api/erp/campaigns(/:id)`, `/api/erp/affiliates/*`, `/api/erp/teacher-work/*`, `/api/erp/notifications/read` | `[Edge + Express]` | Toàn bộ nghiệp vụ POS (ghi kép `erp_bootstrap` + `tks_orders` cho VietQR), tồn kho, thu chi sổ quỹ, chiến dịch, hoa hồng affiliate, giáo án/nhật ký GV trên D1 |
 | `POST/GET` | `/api/orders/checkout`, `/api/orders`, `/api/webhooks/vietqr` | `[Edge + Express]` | Tạo đơn hàng chuẩn hóa & đối soát tự động webhook VietQR (HMAC-SHA256, chống trùng `external_tx_id`) |
 | `GET/POST/PUT/PATCH/DELETE` | `/api/cloudflare/media/config`, `/api/cloudflare/media/settings`, `/api/cloudflare/turn/credentials`, `/api/cloudflare/sfu/*`, `/api/cloudflare/stream/outputs(/:uid)`, `/api/cloudflare/stream/webhook` | `[Edge + Express]` | Cấu hình Cloudflare Realtime SFU/TURN, quản lý đầu ra Stream Simulcast & nhận webhook Auto-VOD (HMAC-SHA256) |
 | `GET/POST/PUT` | `/api/live-suite/state`, `/api/live-suite/session`, `/api/live-suite/whip/proxy`, `/api/live-suite/watch/chat`, `/api/live-suite/watch/leads`, `/api/live-suite/clips/generate`, `/api/live-suite/zalo-digest/generate` | `[Edge + Express]` | Vận hành phiên livestream công khai, proxy SDP WHIP, chat trực tiếp, thu lead, tạo clip 9:16 & bản tin Zalo |
@@ -168,14 +172,15 @@
 
 # 4. Mô hình Dữ liệu & Lưu trữ (Data Schema)
 
-## 4.1. Cơ sở dữ liệu Cloudflare D1 (`schema.sql` & `cloudflare/0002..0004`)
-D1 sử dụng SQLite tại vùng APAC với 18 nhóm bảng (dùng `CREATE TABLE IF NOT EXISTS`, chiến lược migration chỉ mở rộng):
+## 4.1. Cơ sở dữ liệu Cloudflare D1 (`schema.sql`, `cloudflare/d1-schema.sql` & `0002..0005`)
+D1 sử dụng SQLite tại vùng APAC với **19 nhóm bảng** đồng bộ tuyệt đối với các truy vấn SQL trong `src/worker.ts` & `src/worker/edgeErpRoutes.ts` (dùng `CREATE TABLE IF NOT EXISTS`, chiến lược migration chỉ mở rộng):
 
-1. **Nhóm Collection & Hạ tầng Edge:**
+1. **Nhóm Collection, Telemetry AI & Hạ tầng Edge:**
    - `tks_d1_collections` (`collection_key` PK, `domain_tier`, `category`, `payload_json`, `record_count`, `size_bytes`, `sha256_hash`, `is_public_kv_safe`, `updated_at`): Lưu JSON các miền cấu hình lớn (`cms_config`, `academy_state`, `erp_bootstrap`, `platform_config`, `commerce_store`, `live_suite_state`, `ai_governance_policy`...).
    - `tks_kv_cache_index` (`kv_key` PK, `source_collection`, `ttl_seconds`, `is_public_safe`, `last_warmed_at`).
    - `tks_r2_media_objects` (`object_key` PK, `bucket_name`, `source_collection`, `original_name`, `content_type`, `size_bytes`, `public_url`, `sha256_hash`).
-   - `tks_migration_runs`, `tks_scheduled_jobs_log`: Nhật ký đồng bộ dữ liệu & lịch sử thực thi Cron.
+   - `tks_migration_runs`, `tks_scheduled_jobs_log` (`detail_json`): Nhật ký đồng bộ dữ liệu & lịch sử thực thi Cron.
+   - `ai_usage_logs` (`id` PK, `request_id`, `role`, `task_type`, `provider`, `model`, `prompt_hash`, `cache_hit`, `fallback_used`, `latency_ms`, `tokens_in`, `tokens_out`, `status`, `r2_artifact_key`, `error_code`, `created_at` — tự động dọn bản ghi > 30 ngày qua Cron).
 2. **Nhóm Học liệu, Tuyển sinh, Video & Đề thi:**
    - `tks_library_folders` (`id` PK, `parent_id` tham chiếu phân cấp, `grade`, `sort_order`) $\leftarrow$ 1:N $\rightarrow$ `tks_library_resources` (`id` PK, `folder_id`, `r2_object_key`, `file_url`, `payload_json`, `is_published`).
    - `tks_bookings` (`id` PK, `ticket_code`, `student_name`, `phone`, `grade`, `package_name`, `status`).
@@ -184,13 +189,13 @@ D1 sử dụng SQLite tại vùng APAC với 18 nhóm bảng (dùng `CREATE TABL
    - `exam_print_templates` (`id` PK, `owner_email`, `paper_size` `A4|A5`, `orientation`, `columns_count`, `payload_json`, `is_default`).
    - `tks_upgrade_proposals` (`id` PK, `category`, `priority`, `status`, `payload_json`).
 3. **Nhóm Phân quyền, Kiểm toán & Đơn hàng Thanh toán:**
-   - `tks_users_rbac` (`uid` PK, `email` UNIQUE, `role`, `status`, `version`).
-   - `tks_audit_logs` (`id` PK, `actor_email`, `actor_role`, `action`, `target_table`, `target_id`, `diff_json`, `ip_hash`, `created_at` — chỉ ghi nối thêm).
-   - `tks_orders` (`id` PK, `order_code` UNIQUE, `buyer_name`, `items_json`, `subtotal_vnd`, `discount_vnd`, `total_vnd`, `payment_method`, `payment_status`, `affiliate_code`, `version`, `paid_at`) $\leftarrow$ 1:N theo `order_code` $\rightarrow$ `tks_payments` (`id` PK, `order_code`, `provider`, `external_tx_id` UNIQUE, `amount_vnd`, `raw_payload_json`).
+   - `tks_users_rbac` (`uid` PK, `email` UNIQUE, `display_name`, `role`, `status`, `version`, `created_at`, `updated_at`).
+   - `tks_audit_logs` (`id` PK, `actor_email`, `actor_role`, `action`, `target_table`, `target_id`, `summary`, `diff_json`, `ip_hash`, `created_at` — chỉ ghi nối thêm).
+   - `tks_orders` (`id` PK, `order_code` UNIQUE, `buyer_name`, `buyer_email`, `buyer_phone`, `items_json`, `subtotal_vnd`, `discount_vnd`, `total_vnd`, `payment_method`, `payment_status`, `affiliate_code`, `version`, `paid_at`, `created_at`, `updated_at`) $\leftarrow$ 1:N theo `order_code` $\rightarrow$ `tks_payments` (`id` PK, `order_code`, `provider`, `external_tx_id` UNIQUE, `amount_vnd`, `status`, `raw_payload_json`, `created_at`).
 4. **Nhóm Lớp học ZPD v2.0 & Phát sóng:**
    - `tks_live_sessions` (`session_id` PK, `room_id`, `transport_mode`, `share_policy`, `youtube_live_url`, `facebook_live_url`, `cloudflare_hls_url`).
    - `live_simulcast_channels` (`id` PK, `channel_group` `teacher_personal|center_toankhaisang`, `platform`, `cf_output_id`, `public_watch_url`, `is_enabled`).
-   - `tks_zpd_mastery` (`id` PK, UNIQUE `(student_email, topic_key)`, `mastery_score`, `zpd_zone`, `attempts_count`, `version`).
+   - `tks_zpd_mastery` (`id` PK, UNIQUE `(student_email, topic_key)`, `student_name`, `grade`, `topic_label`, `mastery_score`, `zpd_zone`, `attempts_count`, `last_source`, `last_note`, `version`, `updated_at`).
    - `zpd_events` (`event_id` PK, `session_id`, `room_id`, `student_id`, `group_id`, `problem_id`, `event_type`, `scaffold_level`, `duration_ms`, `payload_json`, `created_at` Unix ms).
    - `student_skill_mastery` (PK `(student_id, skill_id)`, `mastery_state` `LOCKED|ASSISTED_YELLOW|MASTERED_BLUE`, `last_scaffold_used`, `twin_pass_count`, `autonomy_score`, `updated_at` Unix ms).
 
@@ -200,11 +205,12 @@ D1 sử dụng SQLite tại vùng APAC với 18 nhóm bảng (dùng `CREATE TABL
 
 ## 4.3. Dữ liệu trên KV, R2, Durable Object & LocalStorage
 - **Cloudflare KV:**
-  - Hot-cache dữ liệu đọc (TTL mặc định `300s`, tự xóa khi ghi): `cache:collection:*`, `cache:library:all`, `cache:bookings:list`, `cache:recordings:list`, `cache:orders:list`, `cache:exam:templates|assignments|submissions`, `cache:files:*`, `cache:admin:ai_policy`, `cache:cloudflare:media:config`.
-  - Xác thực & Chống lạm dụng: `cache:auth:firebase_jwks_v1` (TTL `3600s`), `rl:<bucket>:<ipHash>:<windowSlot>` (rate limit), `ai:cache:<namespace>:<promptHash>` (cache câu trả lời AI).
+  - Hot-cache dữ liệu đọc (TTL mặc định `300s`, tự xóa khi ghi & tự hâm nóng `cms_config` qua Cron): `cache:collection:*`, `cache:library:all`, `cache:bookings:list`, `cache:recordings:list`, `cache:orders:list`, `cache:exam:templates|assignments|submissions`, `cache:files:*`, `cache:admin:ai_policy`, `cache:cloudflare:media:config`.
+  - Xác thực, Chống lạm dụng & Cache AI: `cache:auth:firebase_jwks_v1` (TTL `3600s`), `rl:<bucket>:<ipHash>:<windowSlot>` (rate limit gồm cả `rl:agent_exec:*`), `ai:agent:v1:<task>:<sha256>` (cache phản hồi Edge AI Agent theo mã băm SHA-256 prompt), `ai:cache:<namespace>:<promptHash>`.
 - **Cloudflare R2:**
-  - Tệp người dùng tải lên theo tiền tố an toàn (`uploads/`, `recordings/`, `clips/`, `worksheets/`, `exams/`, `media/`), phát qua `GET /api/files/*` (`Cache-Control: public, max-age=86400`).
+  - Tệp người dùng tải lên theo tiền tố an toàn (`uploads/`, `recordings/`, `clips/`, `worksheets/`, `exams/`, `media/`), phát qua `GET/HEAD /api/files/*` hỗ trợ `Accept-Ranges: bytes`, `HTTP 206 Partial Content` (tua mượt video/audio/PDF), và `ETag / If-None-Match` (`304 Not Modified`).
   - Bản sao lưu trạng thái bảng trắng theo chu kỳ 50 thao tác: `zpd-checkpoints/<roomId>/v<version>.json`.
+  - Lưu trữ artifact AI cỡ lớn (`> 4096 bytes`): `agent-artifacts/<task>/<id>.json`.
 - **Durable Object Storage (`ZpdRoomDO`):** Trạng thái nóng phòng học (`roomState`: 4 bảng trắng, thông số 3D, phân bổ ZPD, telemetry/radar học sinh, danh sách track SFU, trạng thái mic/giơ tay) kèm WebSocket attachment theo từng peer.
 - **Browser `localStorage` & `sessionStorage`:**
   - `tks_teacher_layout_v1` (bố cục khung giao diện giáo viên), `tks-be-sidebar-collapsed` (thu gọn thanh điều hướng `/admin`), `tks-float-pos:*` & `tks-float-zoom:*` (vị trí/thu phóng cửa sổ nổi), `tks-launcher-bottom-px` & `tks-launcher-side` (vị trí dock nổi).
@@ -257,8 +263,9 @@ D1 sử dụng SQLite tại vùng APAC với 18 nhóm bảng (dùng `CREATE TABL
 # 6. Điểm nghẽn Thủ công & Cơ hội Tự động hóa (Quan trọng cho AI Agent)
 
 ## 6.1. Các khâu đang hardcoded hoặc thao tác thủ công nhiều bước
-1. **Độ lệch tính năng giữa Express (`server.ts`) và Cloudflare Edge (`src/worker.ts`):**
-   - Nhiều API quản trị & ERP chi tiết (`/api/auth/verify-admin`, `/api/system/seed-all`, `/api/system/clear-sample-data`, các mutation `/api/erp/pos/orders`, `/api/erp/cashbook`, `/api/erp/catalog`, `/api/erp/campaigns`, `/api/academy/quick-join`, `/api/zpd/handwriting-to-latex`...) hiện mới có trên Express `server.ts`, còn trên `src/worker.ts` mới dừng ở đọc/ghi collection JSON tổng (`tks_d1_collections`). Việc đồng bộ dữ liệu từ Express lên Cloudflare hiện cần Admin bấm nút thủ công (`/api/cloudflare/migration/push-all`).
+1. **Một số nhánh AI đa phương thức & tích hợp phụ trợ vẫn chỉ chạy trên Express (`server.ts`):**
+   - Toàn bộ cổng `/admin` (`verify-admin`, `health-deep`, nạp/xoá dữ liệu mẫu), hệ thống ERP/POS/Thuế/Sổ quỹ/Chiến dịch/Affiliate/Nhật ký GV (`src/worker/edgeErpRoutes.ts`), Google Meet manifest và Cầu nối Edge AI Agent (`/api/agent/*`) đã chạy đồng nhất **100% trực tiếp trên Cloudflare Edge (`D1 + KV + R2 + DO`)**.
+   - Hiện chỉ còn một số nhánh phụ trợ/AI đa phương thức chuyên biệt (`/api/zpd/handwriting-to-latex`, `/api/exam-studio/ai-generate-exam`, `/api/academy/quick-join`, `/api/integrations/google-form`) vẫn nằm trên Express `server.ts`.
 2. **Đối soát thanh toán & đơn hàng thủ công khi chưa nối cổng:**
    - Các phương thức `vnpay`, `momo`, `zalopay`, `cash_cod` (và `vietqr` khi chưa cấu hình `VIETQR_WEBHOOK_SECRET`) yêu cầu Admin đối soát sao kê và bấm xác nhận từng đơn (`PATCH /api/erp/pos/orders/:id`).
 3. **Danh sách quản trị viên khởi tạo & dữ liệu mẫu tĩnh trong mã nguồn:**
@@ -332,9 +339,10 @@ D1 sử dụng SQLite tại vùng APAC với 18 nhóm bảng (dùng `CREATE TABL
   - Bảng trắng chuẩn hóa tọa độ `0..1`, tối đa `4.000` điểm/nét vẽ, gom gói sự kiện `40ms` và checkpoint trạng thái mỗi `50` thao tác để tránh tràn bộ nhớ/ghi lưu trữ quá mức.
 - **Giới hạn Tốc độ (Rate Limiting):**
   - Express: tối đa **25 req/phút/IP** cho tất cả tuyến AI; **90 req/phút/IP** cho các thao tác ghi (`POST/PUT/PATCH/DELETE`).
-  - Cloudflare Worker (lưu trên KV theo IP hash): Booking `8 req/5 phút`, Live leads `8 req/5 phút`, Live chat `25 req/5 phút`, TURN/SFU `30 req/5 phút`.
-- **Ràng buộc Edge Runtime & Cơ sở dữ liệu:**
-  - Không dùng Node.js built-ins trong `src/core/` và `src/worker*`; toàn bộ thuật toán lõi trong `src/core/` phải hoàn tất `< 5ms` để tránh vượt giới hạn CPU Time của Cloudflare Workers.
-  - Không ghi trực tiếp vào D1 cho từng sự kiện chuột/nhịp tim realtime; dữ liệu nóng nằm trong `ZpdRoomDO`, chỉ đồng bộ sự kiện học tập/kết quả xuống D1 hoặc checkpoint R2 định kỳ.
+  - Cloudflare Worker (lưu trên KV theo IP hash): Edge AI Agent `/api/agent/execute` **`30 req/60 giây`**, Booking `8 req/5 phút`, Live leads `8 req/5 phút`, Live chat `25 req/5 phút`, TURN/SFU `30 req/5 phút`.
+- **Ràng buộc Edge Runtime, AI Agent & Cơ sở dữ liệu:**
+  - Không dùng Node.js built-ins trong `src/core/`, `src/worker*` và `src/services/agent/`; kiểm chứng trực tiếp bằng `npm run cf:check` (`esbuild --platform=neutral --conditions=workerd`).
+  - Toàn bộ thuật toán lõi trong `src/core/` phải hoàn tất `< 5ms`; Cầu nối Edge AI Agent áp dụng Timeout Guard `3000ms` (JSON) và SSE `TransformStream`, tự động lùi về Code Thuần khi AI lỗi/quá tải/timeout.
+  - Không ghi trực tiếp vào D1 cho từng sự kiện chuột/nhịp tim realtime; dữ liệu nóng nằm trong `ZpdRoomDO`, chỉ đồng bộ sự kiện học tập/kết quả xuống D1 hoặc checkpoint R2 định kỳ; Cron tự động dọn `ai_usage_logs` quá 30 ngày và hâm nóng `cms_config` trên KV.
   - Truy vấn danh sách trên D1 đều có trần `LIMIT` (`50`–`500` bản ghi) để giữ độ trễ thấp và tránh chạm ngưỡng bộ nhớ Worker.
   - Cache PWA Workbox giới hạn kích thước tệp cache tối đa `15 MB`, chặn fallback HTML cho các đường dẫn `/api/*`, `/ws/*`, `/assets/*`.

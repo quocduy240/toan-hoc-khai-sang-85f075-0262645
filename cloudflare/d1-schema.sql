@@ -307,3 +307,97 @@ CREATE TABLE IF NOT EXISTS tks_scheduled_jobs_log (
 CREATE INDEX IF NOT EXISTS idx_tks_scheduled_jobs_time
   ON tks_scheduled_jobs_log (executed_at DESC);
 
+-- 16. ZPD v2.0 Pedagogical Event Ledger & 3-State Autonomy Mastery
+CREATE TABLE IF NOT EXISTS zpd_events (
+  event_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  room_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  problem_id TEXT NOT NULL,
+  step_index INTEGER NOT NULL DEFAULT 0,
+  event_type TEXT NOT NULL,
+  scaffold_level INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  payload_json TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_zpd_events_session_student
+  ON zpd_events (session_id, student_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS student_skill_mastery (
+  student_id TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  mastery_state TEXT NOT NULL CHECK (mastery_state IN ('LOCKED', 'ASSISTED_YELLOW', 'MASTERED_BLUE')),
+  last_scaffold_used INTEGER NOT NULL DEFAULT 0,
+  twin_pass_count INTEGER NOT NULL DEFAULT 0,
+  autonomy_score INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (student_id, skill_id)
+);
+
+-- 17. Multi-Group Cloud Simulcast Channels (Teacher Personal vs Center Toan Khai Sang)
+CREATE TABLE IF NOT EXISTS live_simulcast_channels (
+  id TEXT PRIMARY KEY,
+  channel_group TEXT NOT NULL CHECK (channel_group IN ('teacher_personal', 'center_toankhaisang')),
+  platform TEXT NOT NULL CHECK (platform IN ('youtube', 'facebook', 'tiktok', 'custom_rtmp')),
+  channel_name TEXT NOT NULL,
+  cf_output_id TEXT NOT NULL,
+  public_watch_url TEXT NOT NULL DEFAULT '',
+  is_enabled INTEGER NOT NULL DEFAULT 1,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_simulcast_group
+  ON live_simulcast_channels (channel_group, is_enabled);
+
+-- 18. Personalized Print Templates for Exam Studio (#exam-studio)
+CREATE TABLE IF NOT EXISTS exam_print_templates (
+  id TEXT PRIMARY KEY,
+  owner_email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  paper_size TEXT NOT NULL DEFAULT 'A4' CHECK (paper_size IN ('A4', 'A5')),
+  orientation TEXT NOT NULL DEFAULT 'portrait' CHECK (orientation IN ('portrait', 'landscape')),
+  columns_count INTEGER NOT NULL DEFAULT 1,
+  payload_json TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_exam_print_templates_owner
+  ON exam_print_templates (owner_email, updated_at DESC);
+
+-- 19. AI Agent Usage, 3000ms Timeout Guard & Graceful Fallback Telemetry
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  log_id TEXT PRIMARY KEY,
+  task_type TEXT NOT NULL,
+  task_group TEXT NOT NULL CHECK (task_group IN ('group_b_single_call', 'group_c_agent')),
+  model_name TEXT NOT NULL DEFAULT 'gemini-2.5-flash',
+  engine_source TEXT NOT NULL CHECK (engine_source IN ('ai_enhanced', 'deterministic_core', 'kv_cache')),
+  prompt_token_count INTEGER NOT NULL DEFAULT 0,
+  candidates_token_count INTEGER NOT NULL DEFAULT 0,
+  total_token_count INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_usd REAL NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  degraded_mode INTEGER NOT NULL DEFAULT 0,
+  fallback_reason TEXT NOT NULL DEFAULT '',
+  cache_hit INTEGER NOT NULL DEFAULT 0,
+  tool_calls_count INTEGER NOT NULL DEFAULT 0,
+  r2_artifact_key TEXT NOT NULL DEFAULT '',
+  actor_email TEXT NOT NULL DEFAULT '',
+  actor_role TEXT NOT NULL DEFAULT 'guest',
+  status_code INTEGER NOT NULL DEFAULT 200,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_created_at
+  ON ai_usage_logs (created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_task_time
+  ON ai_usage_logs (task_type, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_degraded
+  ON ai_usage_logs (degraded_mode, created_at DESC);
+
+

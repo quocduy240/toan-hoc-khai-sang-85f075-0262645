@@ -8,6 +8,10 @@
     "start": "node server.ts",
     "build": "vite build",
     "deploy": "wrangler deploy",
+    "cf:dev": "wrangler dev --local --port 8787",
+    "cf:migrate:remote": "wrangler d1 migrations apply toan-hoc-khai-sang-85f075-0262645-db --remote",
+    "cf:deploy": "npm run build && wrangler deploy",
+    "cf:check": "esbuild src/worker.ts --bundle --format=esm --platform=neutral --conditions=workerd --main-fields=module,main --outfile=/tmp/tks-worker-check.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

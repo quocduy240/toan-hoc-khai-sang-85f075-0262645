@@ -35,6 +35,7 @@ import {
   type AgentKvLike,
   type AgentR2Like,
 } from '../services/agent';
+import { registerEdgeErpAndSystemRoutes } from './edgeErpRoutes';
 
 export interface HonoD1PreparedStatement {
   bind(...values: unknown[]): HonoD1PreparedStatement;
@@ -918,6 +919,9 @@ export function createEdgeHonoApp<E extends HonoWorkerEnv>(
     });
     return c.json({ ok: true, report }, 200, headers);
   });
+
+  // Edge-Native ERP/POS, Admin Verify, Deep Health, Sample Seed/Clear & Google Meet Manifest
+  registerEdgeErpAndSystemRoutes(app, buildCorsHeaders);
 
   // All remaining /api/* routes delegate cleanly to the unified Edge API dispatcher (100% backward compatible)
   app.all('/api/*', async (c) => {
