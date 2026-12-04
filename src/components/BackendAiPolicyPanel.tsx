@@ -21,7 +21,18 @@ import type {
   AiModuleKey,
 } from '../core/policy/aiGovernancePolicy';
 import type { DeterministicSelfTestReport } from '../core/services/classroomIntelligenceOrchestrator';
+import type {
+  AgentVerificationSuiteReport,
+  AiTelemetrySummary,
+} from '../services/agent';
 import { useToast } from './ToastProvider';
+
+interface AgentTelemetryApiResponse {
+  ok?: boolean;
+  runtime?: string;
+  summary?: AiTelemetrySummary;
+  error?: string;
+}
 
 interface AdminAiPolicyResponse {
   ok?: boolean;
@@ -45,6 +56,9 @@ export function BackendAiPolicyPanel() {
 
   const [draftPolicy, setDraftPolicy] = useState<AiGovernancePolicy | null>(null);
   const [selfTestReport, setSelfTestReport] = useState<DeterministicSelfTestReport | null>(null);
+  const [agentVerifyReport, setAgentVerifyReport] = useState<AgentVerificationSuiteReport | null>(
+    null
+  );
 
   const policyQuery = useQuery<AdminAiPolicyResponse>({
     queryKey: ['edge-admin-ai-policy'],
@@ -121,6 +135,48 @@ export function BackendAiPolicyPanel() {
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : 'Lỗi kiểm thử động cơ thuần.');
+    },
+  });
+
+  const agentTelemetryQuery = useQuery<AgentTelemetryApiResponse>({
+    queryKey: ['edge-admin-agent-telemetry'],
+    queryFn: async () => {
+      const res = await fetch('/api/agent/telemetry?windowHours=24');
+      const data = (await res.json().catch(() => ({}))) as AgentTelemetryApiResponse;
+      if (!res.ok) {
+        throw new Error(data.error || `Không thể tải telemetry AI Agent (${res.status}).`);
+      }
+      return data;
+    },
+    retry: false,
+  });
+
+  const agentSelfTestMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch('/api/agent/self-test', { method: 'POST' });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        report?: AgentVerificationSuiteReport;
+        error?: string;
+      };
+      if (!res.ok || !data.report) {
+        throw new Error(data.error || 'Không thể chạy kiểm thử bảo mật Edge AI Agent.');
+      }
+      return data.report;
+    },
+    onSuccess: (report) => {
+      setAgentVerifyReport(report);
+      void queryClient.invalidateQueries({ queryKey: ['edge-admin-agent-telemetry'] });
+      if (report.allPassed) {
+        toast.success(
+          `Đạt ${report.cases.length}/${report.cases.length} ca kiểm thử Edge AI Agent (${report.totalLatencyMs} ms).`
+        );
+      } else {
+        toast.error('Một số ca kiểm thử Edge AI Agent chưa đạt.');
+      }
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Lỗi chạy kiểm thử Edge AI Agent.');
     },
   });
 
@@ -399,7 +455,7 @@ export function BackendAiPolicyPanel() {
             </h4>
           </div>
           <span className="text-[11px] font-medium text-[#64748B] whitespace-nowrap">
-            Model AI tùy chọn: <code className="font-mono text-[#0F2D52]">gemini-4-hydrogen</code>
+            Model AI tùy chọn: <code className="font-mono text-[#0F2D52]">gemini-2.5-flash</code> (3000ms Guard)
           </span>
         </div>
 
@@ -523,6 +579,152 @@ export function BackendAiPolicyPanel() {
           </div>
         </div>
       )}
+
+      {/* Edge AI Agent Telemetry (3000ms Guard, Token Budget, Graceful Fallback & 4-Case Security Test) */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wide text-[#0F2D52]">
+              Cầu nối Edge AI Agent · Giám sát 3000ms Guard & Kiểm thử Bảo mật
+            </h4>
+            <p className="text-[11px] text-[#64748B] mt-0.5">
+              Tỷ lệ AI kiến trúc: 19.0% (&lt;40%) · Zero-Node.js REST · KV SHA-256 Cache · Graceful Fallback tự động.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void agentTelemetryQuery.refetch()}
+              disabled={agentTelemetryQuery.isFetching}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-md border border-[#CBD5E1] bg-white text-xs font-semibold text-[#0F2D52] hover:bg-slate-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${agentTelemetryQuery.isFetching ? 'animate-spin' : ''}`} />
+              Làm mới Telemetry
+            </button>
+            <button
+              type="button"
+              onClick={() => agentSelfTestMutation.mutate()}
+              disabled={agentSelfTestMutation.isPending}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-md bg-[#0F2D52] text-white text-xs font-semibold hover:bg-[#163B6B] disabled:opacity-60"
+            >
+              {agentSelfTestMutation.isPending ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5" />
+              )}
+              Chạy Kiểm thử Edge Agent (4 Ca)
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 space-y-4">
+          {agentTelemetryQuery.data?.summary ? (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC]">
+                  <div className="text-[11px] font-semibold text-[#64748B]">Tổng lượt (24h)</div>
+                  <div className="mt-1 text-base font-bold text-[#0F2D52] tabular-nums">
+                    {agentTelemetryQuery.data.summary.totalCalls} lượt
+                  </div>
+                  <div className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
+                    KV Cache: {agentTelemetryQuery.data.summary.cacheHitRatePct}%
+                  </div>
+                </div>
+                <div className="p-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC]">
+                  <div className="text-[11px] font-semibold text-[#64748B]">Độ trễ p95 / Ngưỡng</div>
+                  <div className="mt-1 text-base font-bold text-[#0F2D52] tabular-nums">
+                    {agentTelemetryQuery.data.summary.p95LatencyMs} ms
+                  </div>
+                  <div className="text-[11px] text-[#059669] mt-0.5 tabular-nums">
+                    Guard: {agentTelemetryQuery.data.summary.timeoutGuardMs} ms
+                  </div>
+                </div>
+                <div className="p-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC]">
+                  <div className="text-[11px] font-semibold text-[#64748B]">Token & Chi phí 24h</div>
+                  <div className="mt-1 text-base font-bold text-[#0F2D52] tabular-nums">
+                    {agentTelemetryQuery.data.summary.totalTokens.toLocaleString('vi-VN')} tok
+                  </div>
+                  <div className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
+                    ~${agentTelemetryQuery.data.summary.estimatedCostUsd.toFixed(4)} / $
+                    {agentTelemetryQuery.data.summary.dailyBudgetUsd.toFixed(2)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC]">
+                  <div className="text-[11px] font-semibold text-[#64748B]">Graceful Fallback</div>
+                  <div className="mt-1 text-base font-bold text-[#0F2D52] tabular-nums">
+                    {agentTelemetryQuery.data.summary.fallbackRatePct}%
+                  </div>
+                  <div className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
+                    Thuần: {agentTelemetryQuery.data.summary.deterministicCalls} · AI:{' '}
+                    {agentTelemetryQuery.data.summary.aiEnhancedCalls}
+                  </div>
+                </div>
+              </div>
+
+              {agentTelemetryQuery.data.summary.alerts.length > 0 && (
+                <div className="space-y-2">
+                  {agentTelemetryQuery.data.summary.alerts.map((alert) => (
+                    <div
+                      key={alert.code}
+                      className={`p-3 rounded-md border text-xs flex items-start gap-2 ${
+                        alert.level === 'critical'
+                          ? 'bg-rose-50 border-rose-200 text-rose-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{alert.messageVi}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="text-xs text-[#64748B]">
+              {agentTelemetryQuery.isLoading
+                ? 'Đang tải nhật ký sử dụng AI Agent...'
+                : 'Chưa có lượt thực thi AI Agent nào trong 24 giờ qua.'}
+            </div>
+          )}
+
+          {agentVerifyReport && (
+            <div className="border border-[#E2E8F0] rounded-md overflow-hidden">
+              <div className="px-3 py-2 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between text-xs">
+                <span className="font-bold text-[#0F2D52]">
+                  Kết quả 4 Ca Kiểm thử Cầu nối Edge AI Agent
+                </span>
+                <span className="font-mono text-[#0F2D52] tabular-nums">
+                  {agentVerifyReport.totalLatencyMs} ms ·{' '}
+                  {agentVerifyReport.allPassed ? '4/4 ĐẠT' : 'CÓ LỖI'}
+                </span>
+              </div>
+              <div className="divide-y divide-[#E2E8F0]">
+                {agentVerifyReport.cases.map((tc) => (
+                  <div
+                    key={tc.id}
+                    className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-start gap-2">
+                      {tc.passed ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-[#C8102E] shrink-0 mt-0.5" />
+                      )}
+                      <div>
+                        <div className="font-semibold text-[#0F2D52]">{tc.labelVi}</div>
+                        <div className="text-[#475569] mt-0.5">{tc.summaryVi}</div>
+                      </div>
+                    </div>
+                    <span className="font-mono text-[11px] font-semibold text-[#0F2D52] whitespace-nowrap">
+                      {tc.latencyMs} ms · {tc.passed ? 'ĐẠT' : 'LỖI'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

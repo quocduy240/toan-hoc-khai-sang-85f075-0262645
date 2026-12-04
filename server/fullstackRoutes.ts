@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import {
+  createSlidingRateLimiter,
   requireVerifiedAdmin,
   requireVerifiedStaff,
   requireVerifiedUser,
@@ -37,6 +38,15 @@ import {
   runDeterministicSelfTestSuite,
 } from '../src/core/services/classroomIntelligenceOrchestrator.ts';
 import { loadLocalAiGovernancePolicy, saveLocalAiGovernancePolicy } from './aiPolicyStore.ts';
+import {
+  AGENT_TASK_DESCRIPTORS,
+  executeEdgeAgent,
+  isValidAgentTaskType,
+  runAgentVerificationSuite,
+  summarizeAiUsageTelemetry,
+  TIMEOUT_GUARD_MS,
+  type AiUsageLogRecord,
+} from '../src/services/agent/index.ts';
 
 export interface LocalRbacUser {
   uid: string;
@@ -108,6 +118,7 @@ interface FullstackStoreData {
   payments: LocalPayment[];
   zpdMastery: LocalZpdMasteryRecord[];
   cloudflareMediaSettings: CloudflareMediaSettings;
+  aiUsageLogs: AiUsageLogRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -134,6 +145,7 @@ function loadStore(): FullstackStoreData {
             ? parsed.cloudflareMediaSettings.outputs
             : [],
         },
+        aiUsageLogs: Array.isArray(parsed.aiUsageLogs) ? parsed.aiUsageLogs : [],
       };
     }
   } catch {
@@ -146,6 +158,7 @@ function loadStore(): FullstackStoreData {
     payments: [],
     zpdMastery: [],
     cloudflareMediaSettings: { ...DEFAULT_CLOUDFLARE_MEDIA_SETTINGS, outputs: [] },
+    aiUsageLogs: [],
   };
 }
 
@@ -791,5 +804,153 @@ export function registerFullstackRoutes(app: Express): void {
       recordingId: `cf-stream-${uid}`,
       videoUrl: playback.iframeUrl || playback.hlsUrl,
     });
+  });
+
+  // ===========================================================================
+  // 8. EDGE AI AGENT BRIDGE (LOCAL EXPRESS PARITY · 3000ms GUARD · GRACEFUL FALLBACK)
+  // ===========================================================================
+  const agentRateLimiter = createSlidingRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    bucketName: 'ai',
+    errorMessageVi: 'Bạn thao tác quá nhanh trên Edge AI Agent. Vui lòng thử lại sau ít giây.',
+  });
+
+  app.post('/api/agent/execute', agentRateLimiter, async (req: Request, res: Response) => {
+    const authReq = req as AuthenticatedRequest;
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (!isValidAgentTaskType(body.taskType)) {
+      res.status(400).json({
+        ok: false,
+        error: 'taskType không hợp lệ.',
+        supportedTaskTypes: Object.keys(AGENT_TASK_DESCRIPTORS),
+      });
+      return;
+    }
+
+    const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+    const context =
+      body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+        ? (body.context as Record<string, unknown>)
+        : undefined;
+    const wantsStream =
+      body.stream === true ||
+      String(req.headers.accept || '').toLowerCase().includes('text/event-stream');
+
+    const authUser = authReq.authUser;
+    const mappedRole: 'superadmin' | 'admin' | 'teacher' | 'student' | 'parent' | 'guest' =
+      authUser?.isSuperAdmin
+        ? 'superadmin'
+        : authUser?.isAdmin
+        ? 'admin'
+        : authUser?.isTeacher
+        ? 'teacher'
+        : authUser
+        ? 'student'
+        : 'guest';
+
+    const agentReq = {
+      taskType: body.taskType,
+      prompt,
+      context,
+      actor: {
+        authenticated: Boolean(authUser),
+        email: authUser?.email || '',
+        displayName: authUser?.name || authUser?.email || 'Khách',
+        role: mappedRole,
+      },
+    };
+
+    const agentEnv = {
+      geminiApiKey: (process.env.GEMINI_API_KEY || '').trim() || undefined,
+      policy: loadLocalAiGovernancePolicy(),
+      toolAdapter: {
+        readLocalZpdMastery: (studentEmail: string) => {
+          const store = loadStore();
+          const target = studentEmail.trim().toLowerCase();
+          return store.zpdMastery
+            .filter(
+              (r) =>
+                r.studentId.toLowerCase() === target ||
+                r.studentName.toLowerCase().includes(target)
+            )
+            .map((r) => ({
+              studentEmail: target,
+              studentName: r.studentName,
+              grade: r.grade,
+              topicLabel: r.topicLabel,
+              masteryScore: r.masteryScore,
+              zpdZone: r.zpdZone,
+            }));
+        },
+        searchLocalLibraryResources: (grade: string, keyword: string) => [
+          {
+            id: `res_local_${Date.now()}`,
+            title: `Chuyên đề ${keyword || 'Toán GDPT 2018'} (${grade || 'Lớp 9–12'})`,
+            grade: grade || 'Lớp 9–12',
+            topic: keyword || 'Toán học Khai Sáng',
+          },
+        ],
+      },
+      onLocalUsageLog: (record: AiUsageLogRecord) => {
+        const store = loadStore();
+        store.aiUsageLogs = [record, ...store.aiUsageLogs].slice(0, 500);
+        saveStore(store);
+      },
+    };
+
+    if (wantsStream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.write(
+        `event: meta\ndata: ${JSON.stringify({
+          taskType: agentReq.taskType,
+          timeoutGuardMs: TIMEOUT_GUARD_MS,
+          startedAt: Date.now(),
+        })}\n\n`
+      );
+      const result = await executeEdgeAgent(agentReq, agentEnv);
+      for (const tool of result.toolTrace) {
+        res.write(`event: tool\ndata: ${JSON.stringify(tool)}\n\n`);
+      }
+      res.write(`event: result\ndata: ${JSON.stringify(result)}\n\n`);
+      res.write(
+        `event: done\ndata: ${JSON.stringify({
+          ok: result.ok,
+          latencyMs: result.latencyMs,
+          degradedMode: result.degradedMode,
+        })}\n\n`
+      );
+      res.end();
+      return;
+    }
+
+    const result = await executeEdgeAgent(agentReq, agentEnv);
+    const status = result.ok ? 200 : result.blockedRule === 'role_forbidden' ? 403 : 400;
+    res.status(status).json(result);
+  });
+
+  app.get('/api/agent/telemetry', requireVerifiedAdmin, (req: Request, res: Response) => {
+    const rawHours = Number(req.query.windowHours ?? 24);
+    const windowHours = Number.isFinite(rawHours) ? Math.max(1, Math.min(168, Math.round(rawHours))) : 24;
+    const store = loadStore();
+    res.json({
+      ok: true,
+      runtime: 'local-express-parity',
+      summary: summarizeAiUsageTelemetry(store.aiUsageLogs, windowHours),
+      tasks: Object.values(AGENT_TASK_DESCRIPTORS).map((t) => ({
+        taskType: t.taskType,
+        taskGroup: t.taskGroup,
+        labelVi: t.labelVi,
+        mappedPolicyModule: t.mappedPolicyModule,
+        requiresStaffRole: t.requiresStaffRole,
+      })),
+    });
+  });
+
+  app.post('/api/agent/self-test', requireVerifiedAdmin, async (_req: Request, res: Response) => {
+    const report = await runAgentVerificationSuite();
+    res.json({ ok: true, report });
   });
 }

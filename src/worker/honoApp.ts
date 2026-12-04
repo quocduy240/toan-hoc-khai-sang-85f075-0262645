@@ -12,10 +12,29 @@
 
 import { Hono } from 'hono';
 import {
+  checkEdgeRateLimit,
+  isAdminRole,
   isStaffRole,
   resolveEdgeAuthContext,
   type EdgeAuthContext,
 } from './edgeAuth';
+import {
+  AI_GOVERNANCE_COLLECTION_KEY,
+  createDefaultAiGovernancePolicy,
+  normalizeAiGovernancePolicy,
+  type AiGovernancePolicy,
+} from '../core/policy/aiGovernancePolicy';
+import {
+  AGENT_TASK_DESCRIPTORS,
+  createEdgeAgentSseStream,
+  executeEdgeAgent,
+  isValidAgentTaskType,
+  mapD1RowToAiUsageLog,
+  runAgentVerificationSuite,
+  summarizeAiUsageTelemetry,
+  type AgentKvLike,
+  type AgentR2Like,
+} from '../services/agent';
 
 export interface HonoD1PreparedStatement {
   bind(...values: unknown[]): HonoD1PreparedStatement;
@@ -713,6 +732,191 @@ export function createEdgeHonoApp<E extends HonoWorkerEnv>(
     } catch {
       return c.json({ ok: false, error: 'Failed to delete print template.' }, 500, headers);
     }
+  });
+
+  async function loadEdgeAiGovernancePolicy(env: HonoWorkerEnv): Promise<AiGovernancePolicy> {
+    if (!env.DB) return createDefaultAiGovernancePolicy();
+    try {
+      const row = await env.DB.prepare(
+        `SELECT payload_json FROM tks_d1_collections WHERE collection_key = ? LIMIT 1`
+      )
+        .bind(AI_GOVERNANCE_COLLECTION_KEY)
+        .first<{ payload_json?: string }>();
+      if (row && typeof row.payload_json === 'string') {
+        return normalizeAiGovernancePolicy(JSON.parse(row.payload_json));
+      }
+    } catch {
+      // Fall back safely to default 100% deterministic policy
+    }
+    return createDefaultAiGovernancePolicy();
+  }
+
+  // ===========================================================================
+  // EDGE AI AGENT BRIDGE (Zero-Node.js · 3000ms Timeout Guard · Graceful Fallback)
+  // ===========================================================================
+  app.post('/api/agent/execute', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const rateCheck = await checkEdgeRateLimit(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof checkEdgeRateLimit>[1],
+      'agent_execute',
+      30,
+      60
+    );
+    if (!rateCheck.allowed) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Bạn thao tác quá nhanh trên Edge AI Agent. Vui lòng thử lại sau ít giây.',
+          retryAfterSec: rateCheck.retryAfterSec,
+        },
+        429,
+        {
+          ...headers,
+          'Retry-After': String(rateCheck.retryAfterSec),
+        }
+      );
+    }
+
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ ok: false, error: 'Payload JSON không hợp lệ.' }, 400, headers);
+    }
+
+    if (!isValidAgentTaskType(body.taskType)) {
+      return c.json(
+        {
+          ok: false,
+          error: 'taskType không hợp lệ.',
+          supportedTaskTypes: Object.keys(AGENT_TASK_DESCRIPTORS),
+        },
+        400,
+        headers
+      );
+    }
+
+    const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+    const context =
+      body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+        ? (body.context as Record<string, unknown>)
+        : undefined;
+    const wantsStream =
+      body.stream === true ||
+      (c.req.header('Accept') || '').toLowerCase().includes('text/event-stream');
+
+    const policy = await loadEdgeAiGovernancePolicy(c.env);
+    const execCtx: ExecutionContextLike =
+      (c.executionCtx as unknown as ExecutionContextLike | undefined) || {
+        waitUntil: (p: Promise<unknown>) => {
+          void p.catch(() => {});
+        },
+        passThroughOnException: () => {},
+      };
+
+    const agentEnv = {
+      geminiApiKey: typeof c.env.GEMINI_API_KEY === 'string' ? c.env.GEMINI_API_KEY : undefined,
+      policy,
+      db: c.env.DB,
+      kv: c.env.KV as AgentKvLike | undefined,
+      r2: c.env.R2 as AgentR2Like | undefined,
+      waitUntil: (p: Promise<unknown>) => execCtx.waitUntil(p),
+    };
+
+    const agentReq = {
+      taskType: body.taskType,
+      prompt,
+      context,
+      actor: {
+        authenticated: authCtx.authenticated,
+        email: authCtx.email,
+        displayName: authCtx.displayName,
+        role: authCtx.role,
+      },
+    };
+
+    if (wantsStream) {
+      const stream = createEdgeAgentSseStream(agentReq, agentEnv);
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          ...headers,
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+        },
+      });
+    }
+
+    const result = await executeEdgeAgent(agentReq, agentEnv);
+    const status = result.ok ? 200 : result.blockedRule === 'role_forbidden' ? 403 : 400;
+    return c.json(result, status, headers);
+  });
+
+  app.get('/api/agent/telemetry', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+    if (!isAdminRole(authCtx)) {
+      return c.json({ ok: false, error: 'Admin authentication required.' }, 401, headers);
+    }
+
+    const windowHours = clampInt(c.req.query('windowHours'), 1, 168, 24);
+    const cutoffMs = Date.now() - windowHours * 3600 * 1000;
+    let logs: ReturnType<typeof mapD1RowToAiUsageLog>[] = [];
+
+    if (c.env.DB) {
+      try {
+        const res = await c.env.DB.prepare(
+          `SELECT * FROM ai_usage_logs WHERE created_at >= ? ORDER BY created_at DESC LIMIT 200`
+        )
+          .bind(cutoffMs)
+          .all<Record<string, unknown>>();
+        logs = (res.results || []).map(mapD1RowToAiUsageLog);
+      } catch {
+        logs = [];
+      }
+    }
+
+    return c.json(
+      {
+        ok: true,
+        runtime: 'cloudflare-workers-edge',
+        summary: summarizeAiUsageTelemetry(logs, windowHours),
+        tasks: Object.values(AGENT_TASK_DESCRIPTORS).map((t) => ({
+          taskType: t.taskType,
+          taskGroup: t.taskGroup,
+          labelVi: t.labelVi,
+          mappedPolicyModule: t.mappedPolicyModule,
+          requiresStaffRole: t.requiresStaffRole,
+        })),
+      },
+      200,
+      headers
+    );
+  });
+
+  app.post('/api/agent/self-test', async (c) => {
+    const headers = buildCorsHeaders(c.req.raw, c.env);
+    const authCtx = await resolveEdgeAuthContext(
+      c.req.raw,
+      c.env as unknown as Parameters<typeof resolveEdgeAuthContext>[1]
+    );
+    if (!isAdminRole(authCtx)) {
+      return c.json({ ok: false, error: 'Admin authentication required.' }, 401, headers);
+    }
+    const report = await runAgentVerificationSuite({
+      db: c.env.DB,
+      kv: c.env.KV as AgentKvLike | undefined,
+    });
+    return c.json({ ok: true, report }, 200, headers);
   });
 
   // All remaining /api/* routes delegate cleanly to the unified Edge API dispatcher (100% backward compatible)
